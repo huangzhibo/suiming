@@ -14,8 +14,8 @@ concurrency:
 
 jobs:
   check-and-test:
-    # 目前只在 macOS 上开发和验证过；Linux / Windows 上能否全部通过还没试，验证之前不在 CI 里声明支持。
-    runs-on: macos-latest
+    # 日常检查使用 Ubuntu ARM64，桌面安装包、签名与公证仍在 macOS 上验证。
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     env:
       # 桌面 E2E 需要真实 Electron 与图形会话，不在 CI 跑；npm test 不含它，省掉 Electron 二进制下载。
