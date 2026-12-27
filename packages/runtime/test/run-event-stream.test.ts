@@ -178,3 +178,57 @@ test("Pi 发布的流式前缀先保存，恢复用完整响应补齐尾部并�
 	assert.equal(persisted.at(-1)?.event.type, EventType.TEXT_MESSAGE_END);
 	assert.equal(restored.messageText("message"), `${"第一段".repeat(200)}尾部`);
 });
+
+test("Activity 局部修改先校验再持久化完整快照，重复投递、重连和重开保留同一结果与原次序", async () => {
+	const saved: import("@suiming/sdk").SessionEvent[] = [];
+	const events = new SessionEventStream("session", undefined, { persist: (item) => saved.push(item) });
+	const live: SessionEventBody[] = [];
+	events.subscribe(({ event }) => live.push(event));
+	events.emit({ type: EventType.RUN_STARTED, threadId: "session", runId: "turn" });
+	const base = { activityType: "suiming.action", messageId: "act" };
+	const delta: SessionEventBody = {
+		type: EventType.ACTIVITY_DELTA,
+		...base,
+		patch: [{ op: "replace", path: "/status", value: "completed" }],
+	};
+	assert.throws(() => events.emit(delta), /Activity/u);
+	events.emit({ type: EventType.ACTIVITY_SNAPSHOT, ...base, content: { label: "read", status: "running" } });
+	events.message("note", "核对中", true, {});
+	assert.throws(() => events.emit({ ...delta, activityType: "suiming.progress" }), /Activity/u);
+	assert.throws(() => events.emit({ ...delta, subagentRunId: "unknown" }), /Activity/u);
+	assert.throws(() => events.emit({ ...delta, patch: [{ op: "remove", path: "/status" }] }), /suiming.action/u);
+	assert.throws(() => events.emit({ ...delta, patch: [{ op: "replace", path: "/missing", value: "x" }] }));
+	const first = events.emit(delta, "done");
+	events.emit({ ...delta, patch: [{ op: "add", path: "/target", value: "文稿" }] }, "target");
+	assert.deepEqual(events.emit(delta, "done"), first);
+	assert.throws(() => events.emit({ ...delta, patch: [{ op: "replace", path: "/status", value: "failed" }] }, "done"));
+	assert.deepEqual(
+		live,
+		saved.map(({ event }) => event),
+	);
+	assert.equal(saved.length, 7);
+	assert.equal(
+		live.some((e) => e.type === EventType.ACTIVITY_DELTA),
+		false,
+	);
+	const restored = new SessionEventStream("session", undefined, { history: saved });
+	assert.deepEqual(restored.emit(delta, "done"), first);
+	const snapshot = productEventSnapshot(restored.durableEventsAfter(0));
+	const action = snapshot.find((item) => item.type === EventType.ACTIVITY_SNAPSHOT);
+	assert.deepEqual(action?.content, { label: "read", status: "completed", target: "文稿" });
+	assert.equal(action?.metadata?.suiming?.sequence, 2);
+	assert.equal((saved[1]?.event as typeof action)?.content.status, "running");
+	await lastValueFrom(verifyEvents()(from(snapshot as BaseEvent[])).pipe(toArray()));
+	const duplicate = restored.emit({
+		type: EventType.ACTIVITY_SNAPSHOT,
+		...base,
+		replace: false,
+		content: { label: "read", status: "running" },
+	});
+	assert.equal(duplicate.event.type, EventType.ACTIVITY_SNAPSHOT);
+	assert.deepEqual(duplicate.event.content, action?.content);
+	restored.emit({ type: EventType.RUN_ERROR, code: "model_error", message: "模型中断" });
+	restored.emit({ type: EventType.RUN_STARTED, threadId: "session", runId: "next" });
+	assert.throws(() => restored.emit(delta), /snapshot in this turn/u);
+	assert.deepEqual(restored.emit(delta, "done"), first);
+});

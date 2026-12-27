@@ -26,6 +26,7 @@
 		"@suiming/sdk": "0.1.0",
 		"@suiming/story": "0.1.0",
 		"diff": "10.0.1",
+		"fast-json-patch": "3.2.1",
 		"isomorphic-git": "1.45.16",
 		"onnxruntime-node": "1.31.1",
 		"proper-lockfile": "4.1.2",

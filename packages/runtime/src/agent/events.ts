@@ -13,6 +13,7 @@ import {
 	type SessionEventListener,
 	validateProductEvent,
 } from "@suiming/sdk";
+import jsonPatch from "fast-json-patch";
 
 type TextStart = Extract<SessionEventBody, { type: EventType.TEXT_MESSAGE_START }>;
 type Activity = Extract<SessionEventBody, { type: EventType.ACTIVITY_SNAPSHOT }>;
@@ -87,10 +88,42 @@ export class SessionEventStream {
 		this.#listeners.add(listener);
 		return () => this.#listeners.delete(listener);
 	}
+	/** 增量只在写入边界展开一次。重试从原事件之前找依据，不能把同一个补丁再套在最新结果上。 */
+	#snapshot(
+		event: Extract<SessionEventBody, { type: EventType.ACTIVITY_DELTA }> | Activity,
+		before: number,
+	): Activity {
+		for (let i = this.#events.length - 1; i >= 0; i--) {
+			const item = this.#events[i];
+			if (!item || item.sequence >= before) continue;
+			const base = item.event;
+			if (
+				base.type === EventType.RUN_STARTED ||
+				base.type === EventType.RUN_FINISHED ||
+				base.type === EventType.RUN_ERROR
+			)
+				break;
+			if (base.type !== EventType.ACTIVITY_SNAPSHOT || base.messageId !== event.messageId) continue;
+			if (base.activityType !== event.activityType || base.subagentRunId !== event.subagentRunId)
+				throw new Error("Activity type or owner changed during update");
+			if (event.type === EventType.ACTIVITY_SNAPSHOT) return base;
+			const { newDocument } = jsonPatch.applyPatch(base.content, structuredClone(event.patch), true, false);
+			const updated = { ...base, replace: true, content: newDocument };
+			validateProductEvent(updated);
+			return updated;
+		}
+		if (event.type === EventType.ACTIVITY_SNAPSHOT) return event;
+		throw new Error("Activity update requires a snapshot in this turn");
+	}
 	emit(event: SessionEventBody, id: string = randomUUID()): SessionEvent {
 		this.assertWritable();
 		validateProductEvent(event);
 		const previous = this.#ids.get(id);
+		if (
+			event.type === EventType.ACTIVITY_DELTA ||
+			(event.type === EventType.ACTIVITY_SNAPSHOT && event.replace === false)
+		)
+			event = this.#snapshot(event, previous?.sequence ?? this.#sequence + 1);
 		if (previous !== undefined) {
 			if (JSON.stringify(previous.event) !== JSON.stringify(event))
 				throw new Error(`Event ${id} changed during replay`);
