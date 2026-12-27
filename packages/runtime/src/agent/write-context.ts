@@ -567,6 +567,7 @@ export async function compileWriteContext(
 		throw new AgentError("invalid_writer_scope", "远处原文预算须为非负整数。");
 	let candidates: StorySearchHit[] = [];
 	const locations = new Map<StoryReference, { textId: string; range: StorySearchTextRange }>();
+	const visibleScenes = new Map<string, string>();
 	const prior = ["## prior_story_text"];
 	const seed =
 		[...beats.map((b) => b.title ?? ""), ...aliases, ...beats.map((b) => b.text)].join(" ").trim() || seams.seed;
@@ -587,7 +588,10 @@ export async function compileWriteContext(
 			},
 			{
 				references,
-				onResolution: (ref, textId, range) => locations.set(ref, { textId, range }),
+				onResolution: (ref, doc, range) => {
+					locations.set(ref, { textId: doc.identity.localId, range });
+					visibleScenes.set(doc.path, doc.content);
+				},
 				guide: authorGuide(book, order),
 				...(options.reranker ? { reranker: options.reranker } : {}),
 				...(options.embedding ? { embedding: options.embedding } : {}),
@@ -655,7 +659,7 @@ export async function compileWriteContext(
 		if (!hits.length) lines.push(seams.through ? "未补入远处原文，不能据此判定没有关联。" : "（没有更早的相关正文）");
 		return [...sections, lines.join("\n"), ...seams.sections].join("\n\n");
 	}
-	let packed = packEvidence(candidates, remaining, options);
+	let packed = packEvidence(candidates, remaining, options, visibleScenes);
 	let text = render(packed.hits);
 	// 显式子问题、补读提示和分隔符也会占窗口。每次缩减都小于已经实际选中的用量，只重新选段，不重复检索。
 	while (Number.isFinite(window)) {
@@ -663,7 +667,7 @@ export async function compileWriteContext(
 		if (over <= 0) break;
 		if (!packed.tokens)
 			throw new AgentError("write_context_too_large", "写作依据和回查提示已超过窗口，请缩小选段或分开提问。");
-		packed = packEvidence(candidates, Math.max(0, packed.tokens - over), options);
+		packed = packEvidence(candidates, Math.max(0, packed.tokens - over), options, visibleScenes);
 		text = render(packed.hits);
 	}
 	const priorTexts = packed.hits.map((hit) => {

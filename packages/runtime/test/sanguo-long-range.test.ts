@@ -166,6 +166,8 @@ test("没有额外取证问题，固定额度先保留承诺现场，再用自�
 	for (const [target, chapter, line] of [
 		["beat-0102", "beat-0062", "吾当自缚往操营"],
 		["beat-0208", "beat-0120", "致书与袁术取玉玺"],
+		["beat-0220", "beat-0203", "天子手书血字密诏"],
+		["beat-0240", "beat-0230", "汉寿亭侯印悬于堂上"],
 	] as const) {
 		const context = await compileWriteContext(candidate, target, { priorTokenBudget: 2400 });
 		assert(context.priorTokens <= 2400);

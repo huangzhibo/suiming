@@ -84,6 +84,7 @@ export function packEvidence(
 	hits: StorySearchHit[],
 	remaining: number,
 	options: { priorTokenBudget?: number; query?: string; questions?: readonly string[] },
+	visibleScenes: ReadonlyMap<string, string>,
 ) {
 	// 从情节或接缝自动生成的词只负责补充。没有人额外提问时，优先交付承诺现场。
 	const asked = Boolean(options.query?.trim() || options.questions?.length);
@@ -119,7 +120,31 @@ export function packEvidence(
 	for (const [i, { scene, lead, core }] of all.entries()) if (scene || lead) place(i, core);
 	for (const [i, { lead, full }] of all.entries()) if (lead) place(i, full);
 	for (const [i, { scene, full }] of all.entries()) if (scene && (!asked || budget >= allowance)) place(i, full);
-	for (const [i, { full, core }] of all.entries()) if (!selected.has(i) && !place(i, full)) place(i, core);
-	for (const [i, { full }] of all.entries()) if (selected.has(i)) place(i, full);
+	// 没有另提问题时，先用余量把能读完的承诺现场读完。人物的反应或转述可能隔了几段。
+	// 只接收检索时已截到接缝前的正文。同章多次变化可共用一段，长章放不下仍保留各自锚点。
+	const complete = new Set<string>();
+	if (!asked) {
+		const byPath = Map.groupBy([...selected.entries()], ([, { hit }]) => hit.path);
+		const expansions = [];
+		for (const [path, items] of byPath) {
+			const first = items[0];
+			const excerpt = visibleScenes.get(path);
+			if (!first || !excerpt || estimate(excerpt) > budget) continue;
+			const [i, { hit }] = first;
+			const whole = passage({ ...hit, excerpt, excerptRange: { start: 0, end: Array.from(excerpt).length } });
+			const cost = whole.tokens - items.reduce((sum, [, item]) => sum + item.tokens, 0);
+			expansions.push({ path, items, i, whole, cost });
+		}
+		for (const { path, items, i, whole, cost } of expansions.sort((a, b) => a.cost - b.cost)) {
+			if (tokens + cost > budget) continue;
+			for (const [key] of items) selected.delete(key);
+			selected.set(i, whole);
+			tokens += cost;
+			complete.add(path);
+		}
+	}
+	for (const [i, { full, core }] of all.entries())
+		if (!complete.has(full.hit.path) && !selected.has(i) && !place(i, full)) place(i, core);
+	for (const [i, { full }] of all.entries()) if (!complete.has(full.hit.path) && selected.has(i)) place(i, full);
 	return { hits: [...selected].sort(([i], [j]) => i - j).map(([, part]) => part.hit), tokens, budget };
 }

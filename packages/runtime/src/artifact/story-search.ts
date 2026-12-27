@@ -31,7 +31,7 @@ export interface SearchOptions {
 	guide?: AuthorGuide;
 	references?: readonly StoryReference[];
 	/** 保留每次期待变化对应的实际定位，用于按最终交付的原文核对缺口。 */
-	onResolution?: (ref: StoryReference, textId: string, range: StorySearchTextRange) => void;
+	onResolution?: (ref: StoryReference, doc: Document, range: StorySearchTextRange) => void;
 }
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const excludedSourceKinds = new Set(["source-material", "source-input", "source-descriptor"]);
@@ -444,7 +444,7 @@ export async function searchStoryCandidate(
 			if (ref.role === "resolve") {
 				const range = ref.anchor ?? ref.scene;
 				item.location ??= range;
-				for (const source of ref.resolves) options.onResolution?.(source, item.part.doc.identity.localId, range);
+				for (const source of ref.resolves) options.onResolution?.(source, item.part.doc, range);
 			}
 		}
 	}

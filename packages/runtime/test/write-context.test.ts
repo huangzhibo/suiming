@@ -317,6 +317,29 @@ test("等待语义召回时原文被就地修改，写手不能拿到旧稿本�
 	);
 });
 
+test("回应期待时连同动作后的确认一起读，完整短章不重复占用接缝", async () => {
+	const before = `黄盖当众顶撞，周瑜下令杖责五十。\n\n${"潮声远去。".repeat(96)}\n\n夜里使者核过印信，取走降书。🍂\n\n${"灯影摇动。".repeat(350)}来人已进营。`;
+	const candidate = candidateFromOpenStoryFiles([...sampleWorkFiles(), file("text/beat-0001.md", before)], "echo");
+	const context = await compileWriteContext(candidate, "beat-0002", { priorTokenBudget: 1250 });
+	const [lead] = context.priorTexts;
+	assert(lead);
+	assert.equal(lead.referenceRole, "resolve");
+	assert.match(lead.excerpt, /杖责五十.*核过印信/su);
+	assert.doesNotMatch(lead.excerpt, /来人已进营/u);
+	assert.equal(context.text.match(/来人已进营/gu)?.length, 1);
+	assert.equal(context.priorTexts.length, 1);
+	assert(context.priorTokens <= 1250);
+	const tail = context.passages.find(
+		(p) => p.identity.localId === "beat-0001" && p.range.end === Array.from(before).length,
+	);
+	assert(tail);
+	assert.equal(lead.excerptRange.end, tail.range.start);
+	assert.equal(Array.from(before).slice(lead.excerptRange.start, lead.excerptRange.end).join(""), lead.excerpt);
+	const narrow = await compileWriteContext(candidate, "beat-0002", { priorTokenBudget: 340 });
+	assert(narrow.priorTokens <= 340);
+	assert(narrow.priorTexts.some((h) => h.excerpt.includes("杖责五十")));
+});
+
 test("一章承担期待的建立与推进，只找回其中一处时明确提示另一处缺口", async () => {
 	const index = "outline/story/index.yaml";
 	const source = [
