@@ -17,8 +17,8 @@ import {
 	type JsonObject,
 } from "@earendil-works/pi-ai";
 import { from, lastValueFrom, toArray } from "rxjs";
-import { agentTurn } from "../src/harness/agent.js";
-import { productEventSnapshot } from "../src/harness/event-snapshot.js";
+import { agentTurn } from "../src/agent/agent.js";
+import { productEventSnapshot } from "../src/agent/event-snapshot.js";
 import {
 	LocalProjectService,
 	ModelGateway,

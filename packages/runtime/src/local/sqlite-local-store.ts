@@ -14,8 +14,8 @@ import type {
 	SessionRecord,
 	TaskRecord,
 } from "../execution/types.js";
-import { openActivities, openTextMessages, type SessionEvent } from "../harness/events.js";
-import type { ConfirmedStateEvent } from "../harness/state-events.js";
+import { openActivities, openTextMessages, type SessionEvent } from "../agent/events.js";
+import type { ConfirmedStateEvent } from "../agent/state-events.js";
 import { ContentAddressedObjectStore } from "./content-addressed-object-store.js";
 import { executionObjectId, shouldInlineExecutionObject } from "./execution-object-storage.js";
 import { leaseHolderAlive } from "./project-lock.js";

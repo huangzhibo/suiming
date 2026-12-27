@@ -4,14 +4,14 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { type Context, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { codePointCount, sliceCodePoints } from "../src/artifact/code-points.js";
-import { agentTurn } from "../src/harness/agent.js";
+import { agentTurn } from "../src/agent/agent.js";
 import {
 	findInMaterial,
 	materialSegments,
 	materialSpan,
 	renderMaterialSpan,
 	sourceMaterialText,
-} from "../src/harness/material.js";
+} from "../src/agent/material.js";
 import {
 	composeReviewFile,
 	type LocalProjectService,
@@ -295,7 +295,7 @@ test("按字找原文：命中给码点区间与前后文，区间能直接交�
 		assert.match(results[0] ?? "", /共 3 处/u);
 		assert.match(results[1] ?? "", /\n\n火船$/u);
 	});
-	const { reviewerSystemPrompt } = await import("../src/harness/review-context.js");
+	const { reviewerSystemPrompt } = await import("../src/agent/review-context.js");
 	assert.match(reviewerSystemPrompt("source"), /search_material/u);
 	assert.doesNotMatch(reviewerSystemPrompt("source", "host"), /search_material|read_material/u);
 });
@@ -432,7 +432,7 @@ test("委派的 source-extractor 拿到 Story Language 原文与抽取方法；�
 			const doc = STORY_LANGUAGE_DOCS.find((item) => item.topic === topic);
 			assert.ok(doc !== undefined && system.includes(JSON.stringify(doc.text).slice(1, -1)), `带着 ${topic} 原文`);
 		}
-		const { SOURCE_EXTRACTION_METHOD } = await import("../src/harness/writing-methods.js");
+		const { SOURCE_EXTRACTION_METHOD } = await import("../src/agent/writing-methods.js");
 		assert.ok(system.includes(JSON.stringify(SOURCE_EXTRACTION_METHOD).slice(1, -1)));
 		// 抽取特有的：忠实、自检
 		assert.match(SOURCE_EXTRACTION_METHOD, /只记原作写了的/u);
@@ -462,7 +462,7 @@ test("委派的 source-extractor 拿到 Story Language 原文与抽取方法；�
 		for (const restated of [/一场冲突/u, /core\.md/u, /deadline/u, /title 只写/u, /相邻顺序和主题相似/u])
 			assert.doesNotMatch(SOURCE_EXTRACTION_METHOD, restated);
 		// 章节括注的另一半原因在根 Agent：作者要它报章节对应，它把映射要求写进了委派给抽取子任务的 goal
-		const { AGENT_PROMPT } = await import("../src/harness/agent.js");
+		const { AGENT_PROMPT } = await import("../src/agent/agent.js");
 		assert.match(AGENT_PROMPT, /章节对应、进度、出处、核对过程这类工作信息在回复里交代，不写进作品/u);
 		// 10-03：第一轮 Source 审稿建议「比对记录留在 notes」，之后两轮修改写了 29 份核对笔记
 		assert.match(AGENT_PROMPT, /材料笔记只记原文写了什么/u);
@@ -527,8 +527,8 @@ test("委派的 source-reader 与 source-extractor：Reader 判断标准与 host
 			"读并抽取访谈",
 		);
 		assert.equal(outcome.failure, undefined);
-		const { SOURCE_READER_METHOD } = await import("../src/harness/writing-methods.js");
-		const { SOURCE_RANGE_HOST_SYSTEM_PROMPT } = await import("../src/harness/host-context.js");
+		const { SOURCE_READER_METHOD } = await import("../src/agent/writing-methods.js");
+		const { SOURCE_RANGE_HOST_SYSTEM_PROMPT } = await import("../src/agent/host-context.js");
 		assert.ok(SOURCE_RANGE_HOST_SYSTEM_PROMPT.includes(SOURCE_READER_METHOD), "host 的 Reader 契约用同一份判断标准");
 		assert.ok(seen[0]?.system.includes(JSON.stringify(SOURCE_READER_METHOD).slice(1, -1)));
 		// 10-03 小样本：「宁详勿略」之后笔记是原文的 62%–79%，逐段复述场面，另有约五分之一是读取区间、
@@ -552,7 +552,7 @@ test("委派的 source-reader 与 source-extractor：Reader 判断标准与 host
 
 test("Source 审稿也查抽取是否合 Story Language 语义；host 版指向随 Skill 安装的 story-language/", async () => {
 	// 2026-10-02 GPT 版的 Source 审稿只查忠实度：速记 Beat、群体人物档、World 流程档、零个秘密一条没提。
-	const { reviewerSystemPrompt } = await import("../src/harness/review-context.js");
+	const { reviewerSystemPrompt } = await import("../src/agent/review-context.js");
 	const engine = reviewerSystemPrompt("source");
 	assert.match(engine, /Story Language 的语义/u);
 	assert.match(engine, /story_guide/u);

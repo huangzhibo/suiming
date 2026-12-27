@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { reviewerSystemPrompt } from "../src/harness/review-context.js";
+import { reviewerSystemPrompt } from "../src/agent/review-context.js";
 
 // 设计审稿清单 2026-10-19 从旧仓 suim-review 补回（docs/validation/2026-10-19-old-skills-audit）：斗破续写的设计审稿给了 pass，
 // 放过了 20 处日常账目、只有原作一半的推进，篇幅意图一万字配 1,200 字的 Design 也没人指出。
@@ -20,7 +20,7 @@ test("设计审稿有清单：推进、容量、意图不靠宣言、不改作�
 // 审正文时带上范围前一节与后一节的开头，只查衔接（2026-10-19 补回）：斗破留出两次共 7 次 permission_denied，
 // 都是 Reviewer 想看范围外的邻节；整卷拆块审时块间接缝原来没人审。
 test("正文审稿带上范围前一节与后一节的开头，可读但不计入审稿主体", async () => {
-	const { compileReviewContext } = await import("../src/harness/review-context.js");
+	const { compileReviewContext } = await import("../src/agent/review-context.js");
 	const { candidateFromOpenStoryFiles } = await import("../src/index.js");
 	const { sampleWorkFiles } = await import("./sample-work.js");
 	const encoder = new TextEncoder();
@@ -66,7 +66,7 @@ test("正文审稿带上范围前一节与后一节的开头，可读但不计�
 
 test("审的几节不连续时，每一段都带上前一节与后一节，夹在两段之间的那节给全文", async () => {
 	// 2026-10-21 原创长篇把第一卷五章与第二卷六章放在一起审，只给两头的邻节，Reviewer 去读中间缺的几章被拒五次。
-	const { compileReviewContext } = await import("../src/harness/review-context.js");
+	const { compileReviewContext } = await import("../src/agent/review-context.js");
 	const { candidateFromOpenStoryFiles } = await import("../src/index.js");
 	const { syntheticWorkFiles } = await import("./synthetic-work.js");
 	const encoder = new TextEncoder();
@@ -93,7 +93,7 @@ test("审的几节不连续时，每一段都带上前一节与后一节，夹�
 // 抽取方法从旧仓 suim-source 补回三条（2026-10-19）：人物基底的时间边界、相邻节的状态接续、笔记 span 只写实际读完的范围。
 test("抽取方法写明人物基底只放进入故事前的事实、相邻节状态接得上、笔记 span 只写读完的范围", async () => {
 	const { SOURCE_EXTRACTION_METHOD, SOURCE_SEGMENT_METHOD, SOURCE_COMPLETION_METHOD } = await import(
-		"../src/harness/writing-methods.js"
+		"../src/agent/writing-methods.js"
 	);
 	assert.match(SOURCE_EXTRACTION_METHOD, /只放进入故事前已经成立的身份、经历、关系与能力/u);
 	assert.match(SOURCE_EXTRACTION_METHOD, /逐个人物核对基底有没有混进后来的经历/u);

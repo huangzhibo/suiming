@@ -17,10 +17,10 @@ import type { TelemetryContext } from "@earendil-works/pi-telemetry";
 import { EventType, type SessionEventBody } from "@suiming/sdk";
 import { from, lastValueFrom, toArray } from "rxjs";
 import { taskSummaries } from "../src/execution/session-summary.js";
-import { agentTurn } from "../src/harness/agent.js";
-import { productEventSnapshot } from "../src/harness/event-snapshot.js";
-import type { LoopCheckpoint } from "../src/harness/loop.js";
-import type { TurnOptions } from "../src/harness/suiming-harness.js";
+import { agentTurn } from "../src/agent/agent.js";
+import { productEventSnapshot } from "../src/agent/event-snapshot.js";
+import type { LoopCheckpoint } from "../src/agent/loop.js";
+import type { TurnOptions } from "../src/agent/suiming-harness.js";
 import type { ExecutionStateDelta, SessionRecord } from "../src/index.js";
 import {
 	InMemoryExecutionState,

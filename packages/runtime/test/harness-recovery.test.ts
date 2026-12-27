@@ -5,10 +5,10 @@ import { join } from "node:path";
 import test from "node:test";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { ConfinedExecutionEnv } from "../src/harness/confined-env.js";
-import { type LoopCheckpoint, runTaskLoop } from "../src/harness/loop.js";
-import type { HarnessSession } from "../src/harness/suiming-harness.js";
-import { fileTools } from "../src/harness/tools.js";
+import { ConfinedExecutionEnv } from "../src/agent/confined-env.js";
+import { type LoopCheckpoint, runTaskLoop } from "../src/agent/loop.js";
+import type { HarnessSession } from "../src/agent/suiming-harness.js";
+import { fileTools } from "../src/agent/tools.js";
 import type { ExecutionStateDelta, SessionRecord } from "../src/index.js";
 import { ModelGateway } from "../src/model/model-gateway.js";
 
@@ -303,7 +303,7 @@ test("子任务完成后父 checkpoint 确认丢失：父 Agent 看到子任务�
 	const { LocalProjectService, materializeOpenStoryDirectorySnapshot, SuimingHarness } = await import(
 		"../src/index.js"
 	);
-	const { agentTurn } = await import("../src/harness/agent.js");
+	const { agentTurn } = await import("../src/agent/agent.js");
 	const { sampleWorkFiles } = await import("./sample-work.js");
 	const root = await mkdtemp(join(tmpdir(), "suiming-child-handoff-"));
 	await materializeOpenStoryDirectorySnapshot(root, sampleWorkFiles());
@@ -379,7 +379,7 @@ test("同一 turn 两次阶段提交；第一次 revision 已确认但动作结�
 	const { LocalProjectService, materializeOpenStoryDirectorySnapshot, SuimingHarness } = await import(
 		"../src/index.js"
 	);
-	const { agentTurn } = await import("../src/harness/agent.js");
+	const { agentTurn } = await import("../src/agent/agent.js");
 	const { sampleWorkFiles } = await import("./sample-work.js");
 	const root = await mkdtemp(join(tmpdir(), "suiming-stage-commit-"));
 	await materializeOpenStoryDirectorySnapshot(root, sampleWorkFiles());
@@ -459,7 +459,7 @@ for (const [edit, content] of [
 		const { LocalProjectService, materializeOpenStoryDirectorySnapshot, SuimingHarness } = await import(
 			"../src/index.js"
 		);
-		const { agentTurn } = await import("../src/harness/agent.js");
+		const { agentTurn } = await import("../src/agent/agent.js");
 		const { sampleWorkFiles } = await import("./sample-work.js");
 		const root = await mkdtemp(join(tmpdir(), "suiming-commit-hook-"));
 		await materializeOpenStoryDirectorySnapshot(root, sampleWorkFiles());

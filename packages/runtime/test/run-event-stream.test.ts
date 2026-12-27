@@ -4,9 +4,9 @@ import test from "node:test";
 import { type BaseEvent, verifyEvents } from "@ag-ui/client";
 import { EventType, type SessionEventBody } from "@suiming/sdk";
 import { from, lastValueFrom, toArray } from "rxjs";
-import { agentTurn } from "../src/harness/agent.js";
-import { productEventSnapshot } from "../src/harness/event-snapshot.js";
-import { SessionEventStream } from "../src/harness/events.js";
+import { agentTurn } from "../src/agent/agent.js";
+import { productEventSnapshot } from "../src/agent/event-snapshot.js";
+import { SessionEventStream } from "../src/agent/events.js";
 import { SuimingHarness } from "../src/index.js";
 import { fauxGateway, reply, withSampleProject } from "./harness-fixtures.js";
 

@@ -3,8 +3,8 @@ import test from "node:test";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, type Message } from "@earendil-works/pi-ai";
 import { getSystemMessageText } from "@earendil-works/pi-ai/utils/text";
 import { Type } from "typebox";
-import { type LoopCheckpoint, runTaskLoop } from "../src/harness/loop.js";
-import type { HarnessTool } from "../src/harness/tool.js";
+import { type LoopCheckpoint, runTaskLoop } from "../src/agent/loop.js";
+import type { HarnessTool } from "../src/agent/tool.js";
 import { ModelGateway } from "../src/model/model-gateway.js";
 
 /**
@@ -237,7 +237,7 @@ test("压缩和别的工具在同一次回复里：同一批读到的结果压�
 			return fauxAssistantMessage("接着说");
 		},
 	]);
-	const { compactContextTool } = await import("../src/harness/tools.js");
+	const { compactContextTool } = await import("../src/agent/tools.js");
 	await runTaskLoop({
 		model,
 		systemPrompt: "测试",

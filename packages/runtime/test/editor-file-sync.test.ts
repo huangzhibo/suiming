@@ -5,8 +5,8 @@ import { join } from "node:path";
 import test from "node:test";
 import type { EditorFileHandler } from "@suiming/sdk";
 import { sha256Hex } from "@suiming/story";
-import { ConfinedExecutionEnv } from "../src/harness/confined-env.js";
-import { fileTools } from "../src/harness/tools.js";
+import { ConfinedExecutionEnv } from "../src/agent/confined-env.js";
+import { fileTools } from "../src/agent/tools.js";
 
 // 用真实文件与原文件工具验证调用时机；窗口的保存 CAS 与双边合并另由 Electron 验收。
 test("按目标同步覆盖 read/write/delete/copy/move，prepare 后的新输入阻止旧结果落盘", async () => {

@@ -39,8 +39,8 @@ import type {
 	SessionRecord,
 	TaskRecord,
 } from "../execution/types.js";
-import type { SessionEvent } from "../harness/events.js";
-import { executionProductEvents } from "../harness/state-events.js";
+import type { SessionEvent } from "../agent/events.js";
+import { executionProductEvents } from "../agent/state-events.js";
 import { LocalCheckoutSynchronizer } from "./checkout-synchronizer.js";
 import { LocalProjectLock, leaseHolderAlive } from "./project-lock.js";
 import { scaffoldOpenStoryDirectory } from "./starter-project.js";

@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { WorkbenchContext } from "@suiming/sdk";
-import { ConfinedExecutionEnv } from "../src/harness/confined-env.js";
-import { workbenchTools } from "../src/harness/workbench-tool.js";
+import { ConfinedExecutionEnv } from "../src/agent/confined-env.js";
+import { workbenchTools } from "../src/agent/workbench-tool.js";
 
 test("界面能力仅桌面声明，导航沿用文件边界，不保存候选或借界面绕过路径保护", async () => {
 	const root = await mkdtemp(join(tmpdir(), "suiming-ui-tool-"));

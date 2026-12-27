@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { SuimingHarness } from "../src/harness/suiming-harness.js";
+import { SuimingHarness } from "../src/agent/suiming-harness.js";
 import { call, fauxGateway, lastToolText, reply, say, withSampleProject } from "./harness-fixtures.js";
 
 const opening = "篙尖没沾水。🔥";

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { compileWriteContext } from "../src/harness/index.js";
+import { compileWriteContext } from "../src/agent/index.js";
 import {
 	artifactIdentityKey,
 	candidateFromStoryFiles,

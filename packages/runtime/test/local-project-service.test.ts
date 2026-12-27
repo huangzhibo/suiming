@@ -4,8 +4,8 @@ import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { GitCanonStore } from "../src/artifact/git-canon-store.js";
-import { agentTurn } from "../src/harness/agent.js";
-import { CheckpointArchive } from "../src/harness/checkpoint-archive.js";
+import { agentTurn } from "../src/agent/agent.js";
+import { CheckpointArchive } from "../src/agent/checkpoint-archive.js";
 import {
 	ArtifactError,
 	composeReviewFile,

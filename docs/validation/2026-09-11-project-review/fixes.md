@@ -37,8 +37,8 @@
 - [Agent](../../../packages/runtime/test/agent.test.ts)：结束竞争、终止后暂停、初始化与恢复失败。
 - [路径恢复](../../../packages/runtime/test/checkout-recovery-boundary.test.ts)：三种变更及幂等恢复。
 - [凭据并发](../../../packages/runtime/test/credential-concurrency.test.ts)：真实双进程、断开竞争、过期锁。
-- [checkpoint](../../../packages/runtime/test/checkpoint-archive.test.ts)：编码往返、可变列表和规模门。
-- [执行恢复](../../../packages/runtime/test/harness-recovery.test.ts)：消息补发与既有动作 / 子结果恢复。
+- `checkpoint-archive.test.ts`（当时版本）：编码往返、可变列表和规模门。
+- `harness-recovery.test.ts`（当时版本）：消息补发与既有动作 / 子结果恢复。
 
 执行命令：
 

@@ -3,9 +3,9 @@ import type { EditorFileHandler, GoalAction, ModelChoice, SessionGoal, Workbench
 import { ArtifactError } from "../artifact/errors.js";
 import { initialSession } from "../execution/in-memory-execution-state.js";
 import type { ExecutionStateEvent, SessionRecord } from "../execution/types.js";
-import { agentTurn } from "../harness/agent.js";
-import type { SessionEventListener } from "../harness/events.js";
-import { SuimingHarness, type TurnOutcome, type UsageWindow } from "../harness/suiming-harness.js";
+import { agentTurn } from "../agent/agent.js";
+import type { SessionEventListener } from "../agent/events.js";
+import { SuimingHarness, type TurnOutcome, type UsageWindow } from "../agent/suiming-harness.js";
 import type { ModelGateway } from "../model/model-gateway.js";
 import type { LocalProjectService } from "./local-project-service.js";
 

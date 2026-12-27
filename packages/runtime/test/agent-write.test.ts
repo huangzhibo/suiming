@@ -4,7 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 import type { fauxProvider } from "@earendil-works/pi-ai";
 import { getSystemMessageText } from "@earendil-works/pi-ai/utils/text";
-import { readProjectStatus } from "../src/harness/project-status.js";
+import { readProjectStatus } from "../src/agent/project-status.js";
 import { compileWriteContext, composeReviewFile, SuimingHarness, textCurrencies } from "../src/index.js";
 import {
 	call,
@@ -368,7 +368,7 @@ test("Write Context 与 frame 的硬状态带作用域：读者知道与人物�
 	// 2026-10-02 审查：两处打印都只有 `subject.property = value`，读者与黄盖同时得知一个秘密时打出两行一模一样的
 	// `secret:苦肉计.revealed = true`，Writer 分不出谁知道，可能让人物用上只有读者知道的事。
 	const { candidateFromStoryFiles } = await import("../src/index.js");
-	const { frameTool } = await import("../src/harness/tools.js");
+	const { frameTool } = await import("../src/agent/tools.js");
 	const encoder = new TextEncoder();
 	const beat = "outline/story/vol-0001/beat-0001.md";
 	const files = sampleWorkFiles().filter((file) => file.path !== beat);

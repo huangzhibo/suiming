@@ -103,7 +103,7 @@ test("list：列出一层目录，目录带斜杠；.git / .suiming 与 symlink 
 		await mkdir(join(root, "review"), { recursive: true });
 		await writeFile(join(root, "review", "r1.md"), "审稿\n");
 		await symlink(outside, join(root, "linked"));
-		const { fileTools } = await import("../src/harness/tools.js");
+		const { fileTools } = await import("../src/agent/tools.js");
 		const listOf = async (env: ConfinedExecutionEnv, path?: string) => {
 			const tool = fileTools(env, "read").find((item) => item.name === "list");
 			assert.ok(tool, "只读角色也有 list");
@@ -146,7 +146,7 @@ test("host 接入目录：模型的环境列不出、读不到、写不了（大
 			await writeFile(join(root, path), "用 `suim --json check` 检查\n");
 		}
 		await writeFile(join(root, "AGENTS.md"), "# 我的约束\n");
-		const { fileTools } = await import("../src/harness/tools.js");
+		const { fileTools } = await import("../src/agent/tools.js");
 		const env = new ConfinedExecutionEnv({ rootPath: root, policy: "write" });
 		const list = fileTools(env, "write").find((item) => item.name === "list");
 		assert.ok(list);
@@ -176,7 +176,7 @@ test("write / edit 的结果带写入后的字数：模型汇报篇幅以它为�
 	// 2026-10-01 斗破真实运行：Writer 写完 beat-0001 报「四章约一万字」，文件实际 6,745 码点——它手上没有确定的数。
 	const { root } = await sandbox();
 	try {
-		const { fileTools } = await import("../src/harness/tools.js");
+		const { fileTools } = await import("../src/agent/tools.js");
 		const env = new ConfinedExecutionEnv({ rootPath: root, policy: "write" });
 		const tools = fileTools(env, "write");
 		const run = async (name: string, params: Record<string, unknown>) => {
@@ -224,7 +224,7 @@ test("copy：整个目录或单个文件原样复制，Source 提升为 Target �
 	// 半个多小时，还可能抄走样。host 的 Claude Code 一条 cp 就完了。
 	const { root } = await sandbox();
 	try {
-		const { fileTools } = await import("../src/harness/tools.js");
+		const { fileTools } = await import("../src/agent/tools.js");
 		const files: Record<string, string> = {
 			"source/访谈/world/core.md": "世界\n",
 			"source/访谈/world/characters/黄盖.md": "---\nname: 黄盖\n---\n核对证据的人。\n",
@@ -284,7 +284,7 @@ test("move：一条调用把几个 Beat 挪进另一卷，或给文件 / 目录�
 	// 换卷是改 index.yaml 加 mv 文件两步，host 一条 mv 就完了。
 	const { root } = await sandbox();
 	try {
-		const { fileTools } = await import("../src/harness/tools.js");
+		const { fileTools } = await import("../src/agent/tools.js");
 		const beat = (id: string) => `outline/story/vol-0001/${id}.md`;
 		for (const id of ["beat-0101", "beat-0102", "beat-0103"]) {
 			await mkdir(join(root, "outline/story/vol-0001"), { recursive: true });

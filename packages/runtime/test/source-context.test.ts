@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import type { ArtifactCandidate } from "../src/artifact/types.js";
-import { renderSourceNotes } from "../src/harness/material.js";
-import { renderSourceRange } from "../src/harness/source-context.js";
+import { renderSourceNotes } from "../src/agent/material.js";
+import { renderSourceRange } from "../src/agent/source-context.js";
 
 test("不同 Source 同名笔记：覆盖对账与正文读取都使用完整路径", () => {
 	const candidate: ArtifactCandidate = { baseRevisionId: "base", artifacts: [] };

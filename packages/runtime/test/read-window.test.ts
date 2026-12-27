@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readWindow } from "../src/harness/read-window.js";
+import { readWindow } from "../src/agent/read-window.js";
 
 test("长行按 UTF-8 字节限制分片，码点续读无重叠无遗漏", () => {
 	const original = "正文😀é".repeat(12000);

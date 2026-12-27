@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { CheckpointArchive } from "../src/harness/checkpoint-archive.js";
-import { type LoopCheckpoint, runTaskLoop } from "../src/harness/loop.js";
+import { CheckpointArchive } from "../src/agent/checkpoint-archive.js";
+import { type LoopCheckpoint, runTaskLoop } from "../src/agent/loop.js";
 import { ModelGateway } from "../src/model/model-gateway.js";
 
 function objects() {

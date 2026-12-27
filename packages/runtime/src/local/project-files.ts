@@ -5,8 +5,8 @@ import { parseMarkdownDocument, parseYaml, sha256Buffer } from "@suiming/story";
 import { ArtifactError } from "../artifact/errors.js";
 import { validateOpenPackagePath } from "../artifact/open-package.js";
 import { classifyOpenStoryDirectoryFile } from "../artifact/open-story-directory.js";
-import { ConfinedExecutionEnv } from "../harness/confined-env.js";
-import { ToolRejection } from "../harness/tool.js";
+import { ConfinedExecutionEnv } from "../agent/confined-env.js";
+import { ToolRejection } from "../agent/tool.js";
 import { LocalProjectLock } from "./project-lock.js";
 
 type Entry = LocalCommandOutput<"workspace.files">["entries"][number];

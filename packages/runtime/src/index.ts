@@ -151,9 +151,9 @@ export type {
 	TaskRecord,
 	TaskStatus,
 } from "./execution/types.js";
-export { SuimingHarnessError } from "./harness/errors.js";
-export * from "./harness/index.js";
-export { readProjectStatus } from "./harness/project-status.js";
+export { SuimingHarnessError } from "./agent/errors.js";
+export * from "./agent/index.js";
+export { readProjectStatus } from "./agent/project-status.js";
 export { type CheckDiagnostic, type CheckSummary, checkDiagnostic, checkSummary } from "./local/check-summary.js";
 export { LocalCheckoutSynchronizer } from "./local/checkout-synchronizer.js";
 export type { StoredObjectFile } from "./local/content-addressed-object-store.js";

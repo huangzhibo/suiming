@@ -3,8 +3,8 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { ConfinedExecutionEnv } from "../src/harness/confined-env.js";
-import { fileTools } from "../src/harness/tools.js";
+import { ConfinedExecutionEnv } from "../src/agent/confined-env.js";
+import { fileTools } from "../src/agent/tools.js";
 
 async function fixture() {
 	const root = await mkdtemp(join(tmpdir(), "suiming-file-concurrency-"));

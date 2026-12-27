@@ -10,7 +10,7 @@
 
 ### R1 · P1：finish 会绕过尚未处理的作者补充要求
 
-- 位置：[loop.ts](../../../packages/runtime/src/harness/loop.ts) 第 464–466 行；[agent.ts](../../../packages/runtime/src/harness/agent.ts) 的 `finish` 校验与 `completeRun`。
+- 位置：`loop.ts`（当时版本） 第 464–466 行；`agent.ts`（当时版本） 的 `finish` 校验与 `completeRun`。
 - 触发：一次模型请求正在进行时，作者成功发送补充要求；该请求随后返回 `finish`。
 - 原因：带 `terminate` 的动作直接结束 loop，返回位置早于 `pullSteering()`；Agent 的完成条件也不检查待处理指令。
 - 复现：假模型请求内排入“请分析李牧，而不是皇档”，随后交付关于皇档的旧回答。Run 变为 `completed`；SQLite 中保留 sequence 1，但持久消息事件没有这条补充要求。界面可继续显示“已发送，等待处理”，却没有运行继续消费它；后续 Conversation 历史又只从消息事件读取。
@@ -40,7 +40,7 @@
 
 ### R4 · P2：启动物化失败后留下无法正常恢复的 running Run
 
-- 位置：[suiming-harness.ts](../../../packages/runtime/src/harness/suiming-harness.ts) 第 1081–1087 行；[agent.ts](../../../packages/runtime/src/harness/agent.ts) 的 `begin` 位于 `harness.finish` 错误处理之外。
+- 位置：`suiming-harness.ts`（当时版本） 第 1081–1087 行；`agent.ts`（当时版本） 的 `begin` 位于 `harness.finish` 错误处理之外。
 - 触发：Run 已持久化为 running，但打开 session、导出基线或创建 worktree 失败。恢复入口也有先切换状态、再执行初始化 I/O 的同类结构。
 - 原因：初始化阶段的异常没有收敛持久状态和 lease；正常执行阶段的错误处理尚未接管。
 - 复现：在 `onStarted` 后注入 worktree 创建失败（同路径已有普通文件，抛出 `EEXIST`）。调用已失败，但记录仍为 `running`、保留 lease、没有 Task；立即 `resumeRun` 得到 `run_not_resumable`。
@@ -54,7 +54,7 @@
 
 这是[当前状态](../../current-status.md)已承认的风险，本轮补充了测量，并非新发现的未记录功能。
 
-[loop.ts](../../../packages/runtime/src/harness/loop.ts) 为每次请求保存完整 `context`，所有历史请求又留在 `calls` 中；每个恢复点再次克隆和序列化全部状态。[Harness](../../../packages/runtime/src/harness/suiming-harness.ts) 把每个 checkpoint 保存成 execution object；[SQLite 对象收集](../../../packages/runtime/src/local/sqlite-local-store.ts) 保留全部 execution object 引用，旧 checkpoint 不会因不再是最新恢复点而回收。
+`loop.ts`（当时版本） 为每次请求保存完整 `context`，所有历史请求又留在 `calls` 中；每个恢复点再次克隆和序列化全部状态。`suiming-harness.ts`（当时版本） 把每个 checkpoint 保存成 execution object；[SQLite 对象收集](../../../packages/runtime/src/local/sqlite-local-store.ts) 保留全部 execution object 引用，旧 checkpoint 不会因不再是最新恢复点而回收。
 
 用真正的 `runTaskLoop`、假模型和每轮固定 10,000 字节的只读工具返回值测量：
 

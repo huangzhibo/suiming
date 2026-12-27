@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
-import { ActionDetailReader } from "../src/harness/action-detail.js";
-import { CheckpointArchive } from "../src/harness/checkpoint-archive.js";
+import { ActionDetailReader } from "../src/agent/action-detail.js";
+import { CheckpointArchive } from "../src/agent/checkpoint-archive.js";
 
 test("动作详情按需读取：不读取无关消息和其他动作结果，末项与并发查询完整可用", async () => {
 	const objects = new Map<string, Uint8Array>();
