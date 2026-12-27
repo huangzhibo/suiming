@@ -1,4 +1,4 @@
-# 当前状态（2026-12-27）
+# 当前状态（2026-12-28）
 
 本文只回答三件事：什么已经成立、证据到哪一级、还有哪些已知缺陷。形状以[系统架构](architecture.md)与 [Harness 设计](harness-design.md)为准；接下来做什么只在[路线图](roadmap.md)第 6 节维护，发生过什么见[变更记录](changelog.md)。
 
@@ -124,7 +124,7 @@
 | 长对话流式响应 | 合成 240 条历史消息 / 1320 动作；侧栏、主工作面及窄窗的输入、动作展开、停止、断线补读、重载与导出通过；当前回复覆盖约 1.4 万字符 | [流式验收](validation/2026-10-16-streaming-responsiveness/README.md)；本机输入到下一帧 P95 9.8–11.5ms，受控提供商，不代表真实长篇或数小时运行 |
 | 长正文编辑与比较 | 10 万 / 100 万字符全文编辑、撤销、跨页返回、逐块还原、单栏 / 双栏、重载与保存；修复撤销丢失和长文差异粗化 | [长正文验收](validation/2026-10-14-long-editor/README.md)；合成负载，百万字符首开阅读约 2.2 秒，输入仍有超过 100ms 的样本 |
 | 可视化与交互 | 人物保留直接可读经历、全书分布和卷导航；情节 / 地点 / 资源保留关系图；期待按宽度与节点数量换向，预览渐进披露 | [人物分布](validation/2026-10-13-character-distribution/README.md)、[页面去重](validation/2026-10-13-page-polish/README.md)、[期待预览](validation/2026-10-13-contract-preview/README.md)、[提示定位](validation/2026-10-12-tooltip-placement/README.md)；各页按用途呈现，没有统一套成一种布局 |
-| 自动检查 | 最近全仓检查通过；全仓 546 项通过、1 项因缺少本地 eval-022 作品跳过（2026-12-27），工作台单测包含在其中；缺失文件保存与恢复的 CAS 验收继续通过 | 对话、改稿、长对话流式输出与恢复定向 Electron 回归 7 / 7（修复提前显示空闲后单独复测恢复组），此前搜索与定位 1 / 1；此前组合验收见[连续创作验收](validation/2026-10-17-continuous-workbench/README.md)，Cloud 测试删除及数据保全的计数边界见[删除记录](validation/2026-10-15-remove-cloud/README.md) |
+| 自动检查 | [日常 CI](../.github/workflows/ci.yml) 选用 Ubuntu 24.04 ARM64。2026-12-28 在本地 Ubuntu 24.04 ARM64 容器和 macOS ARM64 干净副本上分别完成依赖安装、全仓检查与工作台生产构建。两边均为 546 项测试通过，1 项因缺少本地 eval-022 作品跳过，含工作台单测和缺失文件恢复的 CAS 验收 | 对话、改稿、长对话流式输出与恢复定向 Electron 回归 7 / 7（修复提前显示空闲后单独复测恢复组），此前搜索与定位 1 / 1。此前组合验收见[连续创作验收](validation/2026-10-17-continuous-workbench/README.md)，Cloud 测试删除及数据保全的计数边界见[删除记录](validation/2026-10-15-remove-cloud/README.md) |
 | macOS 预览安装 | 本机 arm64 生产包首次启动、新建、同格式构建替换与完整回退 smoke 通过 | [安装验收](validation/2026-10-15-macos-install/README.md)；真实长任务副本回读保全；已补 ad-hoc 签名演练、安装保全和[包内长短稿取材](validation/2026-12-27-evidence-fixes/README.md#桌面包内验收)；正式发行预检尚缺带私钥的 Developer ID Application 和公证凭据，未验证下载首装；其他机器和跨格式升级仍未验，见[签名验收](validation/2026-10-15-macos-signing/README.md) |
 | 桌面与窗口 | 2026-12-27 切换到 Pi 后，25 项整套通过，其余 2 项修正后定向通过。按文件选择用例见[桌面测试约定](../apps/desktop/AGENTS.md)。以往覆盖的细分布局与压力档位保留历史记录 | 历史验收包括[界面能力验收](validation/2026-10-17-agent-workbench/README.md)、[连续创作验收](validation/2026-10-17-continuous-workbench/README.md)、[按需编辑同步验收](validation/2026-10-17-agent-editor-sync/README.md)、[并发编辑验收](validation/2026-10-17-concurrent-editing/README.md)、[流式响应验收](validation/2026-10-16-streaming-responsiveness/README.md)、[键盘验收](validation/2026-10-15-keyboard-flow/README.md)、[作品入口](validation/2026-10-15-project-entry/README.md)、[安装](validation/2026-10-15-macos-install/README.md)、[执行恢复](validation/2026-10-15-harness-alignment/README.md) |
 
