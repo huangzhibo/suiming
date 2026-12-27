@@ -42,6 +42,11 @@ for (const point of ["write", "commit", "delegate"] as const) {
 			const resumed = await say(controller, "现在继续", id);
 			assert.equal(resumed.failure, undefined);
 			assert.equal(resumed.session.turn, 2);
+			const resumedEvents = project.readSessionEvents(id).map(({ event }) => event);
+			const previousEnd = resumedEvents.find((event) => event.type === "RUN_ERROR" || event.type === "RUN_FINISHED");
+			assert.equal(previousEnd?.type, "RUN_ERROR");
+			assert.equal(previousEnd.code, "process_restart");
+			assert.equal(resumedEvents.at(-1)?.type, "RUN_FINISHED");
 			assert.equal(calls, 1, "没有偷偷重跑上次的模型或工具请求");
 			assert.match(input, /讨论一下诈降的代价/u);
 			assert.match(input, /现在继续/u);

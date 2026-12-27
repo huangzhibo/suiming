@@ -3,8 +3,8 @@ import { EventType, type SessionEvent, type SessionEventBody } from "@suiming/sd
 import { openTextMessages } from "./events.js";
 /**
  * 查询持久事件的一次读取结果，不存第二份聊天状态，不产生执行命令。快照包在最近一次运行里（它的 RUN_STARTED 打头，
- * 结束了就以它的 RUN_FINISHED 收尾），符合 AG-UI 的运行生命周期；还没跑过的对话没有消息，返回空。运行还没结束时，
- * 这次运行里还在跑的子任务补上它们的 SUBAGENT_STARTED：之后的增量会有它们的结束事件，官方客户端要先见过开始。
+ * 结束了就以它的 RUN_FINISHED 或 RUN_ERROR 收尾），符合 AG-UI 的运行生命周期；还没跑过的对话没有消息，返回空。运行还没结束时，
+ * 还在跑的子任务补上它们的 SUBAGENT_STARTED：之后的增量会有它们的结束事件，官方客户端要先见过开始。
  */
 export function productEventSnapshot(events: readonly SessionEvent[]): SessionEventBody[] {
 	const messages = new Map<string, Message>();

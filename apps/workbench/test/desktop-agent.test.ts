@@ -20,6 +20,27 @@ const text = (messageId: string, role: "user" | "assistant", delta: string, suba
 	];
 };
 
+test("上一轮执行错误通过官方客户端报告，下一轮仍能继续收消息", async () => {
+	const agent = new DesktopAgent("s", () =>
+		stream([
+			run("t1"),
+			{ type: EventType.RUN_ERROR, code: "model_call_failed", message: "请求失败" },
+			run("t2"),
+			...text("m", "assistant", "接着读"),
+			finished("t2"),
+		]),
+	);
+	const caught: string[] = [];
+	agent.subscribe({
+		onRunErrorEvent: ({ event }) => {
+			caught.push(event.code ?? "");
+		},
+	});
+	await agent.connectAgent();
+	assert.deepEqual(caught, ["model_call_failed"]);
+	assert.equal(agent.messages.at(-1)?.content, "接着读");
+});
+
 const history: AGUIEvent[] = [
 	run("t1"),
 	...text("m1", "user", "第一句"),

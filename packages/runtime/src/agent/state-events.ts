@@ -1,5 +1,5 @@
 import { EventType, type SessionEventBody, validateProductEvent } from "@suiming/sdk";
-import type { ExecutionEntities } from "../execution/types.js";
+import type { ExecutionEntities, ExecutionFailure } from "../execution/types.js";
 
 export interface ConfirmedStateEvent {
 	sessionId: string;
@@ -7,13 +7,26 @@ export interface ConfirmedStateEvent {
 	event: SessionEventBody;
 }
 
+/** 正常收尾与进程恢复共用同一判断。等待作者继续的用量检查点不会触发客户端的故障处理。 */
+export function turnEnd(sessionId: string, turnId: string, failure?: ExecutionFailure): SessionEventBody {
+	const metadata = { suiming: { sessionId } };
+	if (failure && failure.code !== "run_interrupted" && failure.code !== "turn_usage_checkpoint")
+		return { type: EventType.RUN_ERROR, code: failure.code, message: failure.message, metadata };
+	return {
+		type: EventType.RUN_FINISHED,
+		threadId: sessionId,
+		runId: turnId,
+		outcome: { type: "success" },
+		...(failure ? { result: failure } : {}),
+		metadata,
+	};
+}
+
 /**
  * 从 Pi 已提交状态派生，投影落盘后才通知界面。
  *
- * AG-UI 的 threadId 是 sessionId，runId 是 turn id：一个 turn 一对 RUN_STARTED / RUN_FINISHED。
- * turn 结束回 idle 是 success，非正常结束的原因放在 result（lastFailure）。
- * 每个事件都落在某次运行之内：AG-UI 的官方客户端按运行生命周期校验整条流（第一条必须是 RUN_STARTED，
- * RUN_FINISHED 之后只能接下一次 RUN_STARTED）。所以 `suiming.session` 只在运行中与运行收尾时发；
+ * AG-UI 的 threadId 是 sessionId，runId 是 turn id。每轮以 RUN_STARTED 开始，以 RUN_FINISHED 或 RUN_ERROR 结束。
+ * 官方客户端按运行生命周期校验整条流，所以 `suiming.session` 只在运行中与运行收尾时发；
  * 新建 session 这类运行之外的变化不发，session 列表本来就走查询。
  *
  * 子任务是 AG-UI 的 subagent，`subagentRunId` 就是 task id：开始跑（新建或续跑）发 SUBAGENT_STARTED，
@@ -69,14 +82,7 @@ export function executionProductEvents(before: ExecutionEntities, after: Executi
 			events.push({
 				sessionId: session.id,
 				id: `${turnId}:finished`,
-				event: {
-					type: EventType.RUN_FINISHED,
-					threadId: session.id,
-					runId: turnId,
-					outcome: { type: "success" },
-					...(session.lastFailure === undefined ? {} : { result: session.lastFailure }),
-					metadata,
-				},
+				event: turnEnd(session.id, turnId, session.lastFailure),
 			});
 		}
 	}

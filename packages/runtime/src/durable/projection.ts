@@ -4,11 +4,11 @@ import { EventType, SuimingSessionNoticeSchema, type SuimingTurnSummary } from "
 import { Value } from "typebox/value";
 import { openActivities, openTextMessages, type SessionEventStream } from "../agent/events.js";
 import { readProjectStatus } from "../agent/project-status.js";
-import { executionProductEvents } from "../agent/state-events.js";
+import { executionProductEvents, turnEnd } from "../agent/state-events.js";
 import { textWrittenWithoutContext, turnSummary } from "../agent/turn-summary.js";
 import type { ArtifactCandidate } from "../artifact/types.js";
 import type { ExecutionEntities, SessionRecord, TaskRecord } from "../execution/types.js";
-import { AUTHOR_ENTRY, type AuthorInput, actionId, ROOT, runId, taskId } from "./records.js";
+import { AUTHOR_ENTRY, type AuthorInput, actionId, interrupted, ROOT, runId, taskId } from "./records.js";
 import type { StorySession } from "./story-session.js";
 
 export function messageText(message: AssistantMessage): string {
@@ -104,7 +104,7 @@ export class Projection {
 				event.type === EventType.RUN_ERROR,
 		)?.event;
 		if (last?.type !== EventType.RUN_STARTED) return;
-		// 空闲通知和 RUN_FINISHED 之间进程也可能退出。已落盘的结果必须原样保留。
+		// 空闲通知和终止事件之间进程也可能退出。已落盘的结果必须原样保留。
 		const notice = history.findLast(
 			({ event }) => event.type === EventType.CUSTOM && event.name === "suiming.session",
 		)?.event;
@@ -114,7 +114,7 @@ export class Projection {
 			notice.value.status === "idle" &&
 			runId(this.sessionId, notice.value.turn) === last.runId
 				? notice.value.lastFailure
-				: { code: "run_interrupted" };
+				: interrupted;
 		this.#closePartial(undefined, history);
 		const children = new Set<string>();
 		for (const { event } of history) {
@@ -124,17 +124,7 @@ export class Projection {
 		}
 		for (const subagentRunId of children)
 			this.events.emit({ type: EventType.SUBAGENT_FINISHED, subagentRunId, outcome: { type: "suspended" } });
-		this.events.emit(
-			{
-				type: EventType.RUN_FINISHED,
-				threadId: this.sessionId,
-				runId: last.runId,
-				outcome: { type: "success" },
-				...(result === undefined ? {} : { result }),
-				metadata: this.#metadata,
-			},
-			`${last.runId}:finished`,
-		);
+		this.events.emit(turnEnd(this.sessionId, last.runId, result), `${last.runId}:finished`);
 	}
 
 	async summary(session: StorySession, start: ArtifactCandidate, stopped: boolean) {

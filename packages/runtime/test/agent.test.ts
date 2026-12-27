@@ -767,6 +767,9 @@ test("一轮的折算用量到检查点：下一次请求之前停下回 idle，
 		const stopped = await f.say("看看作品状态，然后一直做下去");
 		assert.equal(stopped.session.status, "idle");
 		assert.equal(stopped.failure?.code, "turn_usage_checkpoint");
+		const boundary = f.project.readSessionEvents(stopped.sessionId).at(-1)?.event;
+		assert.equal(boundary?.type, "RUN_FINISHED");
+		assert.equal(boundary.result.code, "turn_usage_checkpoint");
 		assert.match(stopped.failure?.message ?? "", /折合 \d+ 万 token/u, "说清这一轮用了多少");
 		assert.match(stopped.failure?.message ?? "", /\$10\.\d{2}/u, "也说估算花了多少");
 		assert.match(stopped.failure?.message ?? "", /继续/u);
@@ -1569,6 +1572,10 @@ test("模型调用失败：turn 回 idle 记 lastFailure；已确认的文件动
 		assert.equal(failed.failure?.code, "model_call_failed");
 		assert.equal(failed.session.status, "idle");
 		assert.equal(failed.session.lastFailure?.retryable, true);
+		const terminal = f.project.readSessionEvents(failed.sessionId).at(-1)?.event;
+		assert.equal(terminal?.type, "RUN_ERROR");
+		assert.equal(terminal.code, failed.failure?.code);
+		assert.equal(terminal.message, failed.failure?.message);
 		f.provider.setResponses([
 			async (context) => {
 				assert.match(JSON.stringify(context.messages), /骗局的每一环/);

@@ -210,39 +210,55 @@ test("工作台查询无需模型；读写只有 workspace.file.* 一组：编�
 		assert.equal((await workspace.invoke("project.rollback", { revisionId: restored.revision.id })).created, false);
 	}));
 
-test("事件落盘失败不发布成功，Pi 已确认的结果仍可读，重发命令不重跑模型", async () =>
-	fixture(async (project) => {
-		const database = new DatabaseSync(project.paths.databasePath);
-		const { gateway, provider } = fauxGateway([reply("完成"), reply("第二轮完成")]);
-		const controller = new LocalSessionController({ project, models: gateway });
-		const input = { commandId: "event-failure", text: "开始" };
-		database.exec(
-			"CREATE TRIGGER fail_terminal BEFORE INSERT ON session_events WHEN json_extract(NEW.event_json, '$.event.type')='RUN_FINISHED' BEGIN SELECT RAISE(ABORT,'event storage failed'); END",
-		);
-		try {
-			const sent = await controller.send(input);
-			await assert.rejects(controller.completion(sent.sessionId), /event storage failed/);
-			assert.equal(
-				project.readSessionEvents(sent.sessionId).some((item) => item.event.type === "RUN_FINISHED"),
-				false,
+for (const terminal of ["RUN_FINISHED", "RUN_ERROR"] as const) {
+	test(`${terminal} 落盘失败不发布，重发不重跑模型，下一轮补齐原有结果`, async () =>
+		fixture(async (project) => {
+			const database = new DatabaseSync(project.paths.databasePath);
+			const { gateway, provider } = fauxGateway([
+				terminal === "RUN_ERROR"
+					? { ...reply(""), stopReason: "error", errorMessage: "Request rejected" }
+					: reply("完成"),
+				reply("第二轮完成"),
+			]);
+			const controller = new LocalSessionController({ project, models: gateway });
+			const input = { commandId: "event-failure", text: "开始" };
+			database.exec(
+				"CREATE TRIGGER fail_terminal BEFORE INSERT ON session_events WHEN json_extract(NEW.event_json, '$.event.type') IN ('RUN_FINISHED','RUN_ERROR') BEGIN SELECT RAISE(ABORT,'event storage failed'); END",
 			);
-			assert.equal(await project.lastReply(sent.sessionId), "完成");
-			database.exec("DROP TRIGGER fail_terminal");
-			assert.deepEqual(await controller.send(input), sent);
-			assert.equal(provider.state.callCount, 1);
-			await controller.send({ commandId: "next", sessionId: sent.sessionId, text: "再问一句" });
-			await controller.completion(sent.sessionId);
-			const finished = project
-				.readSessionEvents(sent.sessionId)
-				.map(({ event }) => event)
-				.filter((event) => event.type === "RUN_FINISHED");
-			assert.equal(finished.length, 2);
-			assert.equal(finished[0]?.result, undefined, "上轮已确认成功，补齐事件不能误报成模型中断");
-			assert.equal(provider.state.callCount, 2);
-		} finally {
-			database.close();
-		}
-	}));
+			try {
+				const sent = await controller.send(input);
+				await assert.rejects(controller.completion(sent.sessionId), /event storage failed/);
+				assert.equal(
+					project.readSessionEvents(sent.sessionId).some((item) => item.event.type === terminal),
+					false,
+				);
+				if (terminal === "RUN_FINISHED") assert.equal(await project.lastReply(sent.sessionId), "完成");
+				else
+					assert.equal(
+						(await project.loadExecutionEntities(sent.sessionId)).sessions[0]?.lastFailure?.code,
+						"model_call_failed",
+					);
+				database.exec("DROP TRIGGER fail_terminal");
+				assert.deepEqual(await controller.send(input), sent);
+				assert.equal(provider.state.callCount, 1);
+				await controller.send({ commandId: "next", sessionId: sent.sessionId, text: "再问一句" });
+				await controller.completion(sent.sessionId);
+				const finished = project
+					.readSessionEvents(sent.sessionId)
+					.map(({ event }) => event)
+					.filter((event) => event.type === "RUN_FINISHED" || event.type === "RUN_ERROR");
+				assert.deepEqual(
+					finished.map((event) => event.type),
+					[terminal, "RUN_FINISHED"],
+				);
+				if (finished[0]?.type === "RUN_ERROR") assert.equal(finished[0].code, "model_call_failed");
+				else assert.equal(finished[0]?.result, undefined, "已确认成功的结果不能误报中断");
+				assert.equal(provider.state.callCount, 2);
+			} finally {
+				database.close();
+			}
+		}));
+}
 
 test("本地登记库只认 v7：旧版保留原件，移出执行目录后能重新登记 Git 中的历史", async () => {
 	const root = await mkdtemp(join(tmpdir(), "suiming-old-store-"));
