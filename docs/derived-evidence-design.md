@@ -21,10 +21,11 @@
 Canon 是带历史的版本库：每个 revision 是一整棵树，祖先链是历史（当前实现是 git）。于是：
 
 - (a) = **X 最后一次变化所在的 revision**（`writtenAt(path)`），那个 revision 下的树就是当时的 Design。不需要另存一份 hash 表——树本身就是 hash 表。
-- (b) 按正文 id 比较两个版本间可能影响它的文件。一章对应零到多个情节。有关联时取各情节的 Design 闭包并集，包括引用的人物、地点、资源、World、硬状态涉及的人物和物品、Contract、适用的 Intent、世界核心设定和故事索引。无关联的章节只跟随全书 Intent。检查章节与情节的关联变化，不要求每章补一个情节。`designClosurePaths` 和 Write Context 共用 `beatDesign` 的选择。
+- (b) 分别在正文写成时和当前版本上，按正文 id 计算适用的 Intent、世界核心、章节关联和各项明确的设计依据。无大纲章节同样可以受阅读范围约束。关联情节的闭包包括直接指明的因果前提、引用的人物、地点、资源、World、状态涉及的对象、Contract 和故事索引。加入、撤销或重排后改变适用范围也要复核。
+- 对 `uses_state` 额外比较两版各自进入该场时的值，未知与已知有别。早期转手被后来一次转手覆盖，进入值没有变化，就不会单凭前一次转手让此章过时。若依赖赠剑这件事本身，直接引用相应 Beat。临时读过的雨景、搜索结果和索引不参加比较。
 - (c) = 一组路径加上它们当时的样子。Reviewer 审的是哪些文件、当时内容的摘要，记在审稿文件自己的 frontmatter 里（`subjects`；为什么记摘要而不是 revision，见第 5 节）。
 
-初读另从指定版本或试写按阅读顺序取一段前缀。冻结范围内原文和内容摘要，缺章列入 `missing`，有缺口不调用读者模型。模型只见已取原文，不能读取作者目的、设计、其他章节、工具或历史消息。返回的是模型对这次阅读的假设，不参与审稿时效与发布资格判断。
+初读另从指定版本或试写按阅读顺序取一段前缀。冻结范围内原文和内容摘要，缺章列入 `missing`，有缺口不调用读者模型。[分页初读](harness-design.md)在下一页仅携带读者自己先前的读后记。模型不能读取作者目的、设计、未选原文、工具或父对话。返回的是模型对这次阅读的假设，不参与审稿时效与发布资格判断。
 
 所以 DesignCommit、lineage、ContextSnapshot 三种记录整个消失；审稿与 Source 笔记从「Runtime 生成的 evidence」降为**普通作品文件**；时效、覆盖率、可发布性全部是**按需计算的投影**，不落盘。
 
@@ -45,9 +46,9 @@ Checker 核对审稿和笔记的 frontmatter、正文目录与引用。目录可
 | 函数 | 定义 | 结果 |
 | --- | --- | --- |
 | `writtenAtMap(reader, head)` | 从 head 沿祖先链一次算出每个路径的 blob 最后一次变化的 revision，按 head 缓存 | 路径 → revision id |
-| `designClosurePaths(candidate, beatId)` | Writer 写这个 Beat 时读到的那部分 Design，与 Write Context 同一套选择（见上文 (b)） | 路径集 |
-| `textCurrency(reader, head, candidate, textId)` | 比较正文最后写成时和当前已采用版的关联情节及闭包。故事索引只比较相关情节的卷和相邻情节。有正文审稿确认本稿和当前完整闭包，且没有意见落在本章或关联情节上，可标复核通过。全书用 `textCurrencies` | `{ textId, state, writtenAt?, changed, reviewedIn? }`。状态为 `current`、`design-changed`、`uncommitted`、`unknown` 或 `missing` |
-| `reviewCurrency(reader, head, candidate, review)` | 以 `reviewContentCurrency` 核对主体摘要。正文审稿记录实际 `textIds`，检查阅读目录、受审正文和各自的 Design 闭包。邻章只用于读衔接。新增、缺失或摘要不同即过时。历史只负责定位这份审稿第一次进入的版本 | `{ state, changed, revision?, reason? }` |
+| `designClosurePaths(candidate, beatId)` | 按情节取得明确依赖，章节范围与时点值另由阅读投影计算 | 路径集 |
+| `textCurrency(reader, head, candidate, textId)` | 比较正文最后写成时和当前已采用版的关联情节、适用决定和声明的进入值。故事索引只比较相关情节的卷和相邻情节。有正文审稿确认本稿和当前完整闭包，且没有意见落在本章或关联情节上，可标复核通过。全书用 `textCurrencies` | `{ textId, state, writtenAt?, changed, reviewedIn? }`。状态为 `current`、`design-changed`、`uncommitted`、`unknown` 或 `missing` |
+| `reviewCurrency(reader, head, candidate, review)` | 以 `reviewContentCurrency` 核对主体摘要。正文审稿记录实际 `textIds`，检查阅读目录、受审正文和各自的 Design 闭包。正文主体摘要计入所声明的进入值。邻章只用于读衔接。新增、缺失或摘要不同即过时。历史只负责定位这份审稿第一次进入的版本 | `{ state, changed, revision?, reason? }` |
 | `sourceCoverage(candidate, sourceId)` | 取 `material_sha256` 等于当前 `material.txt` sha 的笔记，span 并集 | `{ sourceId, materialCodePoints, materialSha256, covered, gaps }` |
 | `releaseReadiness(reader, head, candidate)` | 至少有一章，目录内正文完整、符合逐字要求且时效均为 `current`。全书审稿可选，指定时需要仍对应本稿 | `{ publishable, blockers, texts, review? }`。审稿意见原样带出 |
 

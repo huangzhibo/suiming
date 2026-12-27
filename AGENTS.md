@@ -8,6 +8,7 @@
 - 质量价值：[故事创作宪法](strategies/story-constitution.md)
 - Artifact 语义与开放格式：[Story Language](story-language/README.md)
 - 当前架构与运行协议：[系统架构](docs/architecture.md)
+- 作品决定、接缝、检索与复核边界：[Story Language 与 RAG](docs/story-language-and-retrieval.md)（[ADR-0044](docs/adr/0044-story-language-and-retrieval.md)）
 - 作者工作台定位与交互：[作者工作台设计](docs/workbench-design.md)；作品可视化：[可视化设计](docs/visualization-design.md)
 - 执行模型与故障验收：[Harness 设计](docs/harness-design.md)；正文 / 审稿时效与 Source 覆盖率怎么派生：[派生状态设计](docs/derived-evidence-design.md)
 - 技术选择：[技术栈](docs/technology.md)
@@ -89,6 +90,8 @@ node --import tsx apps/cli/src/bin.ts --json status    # 从源码跑 suim
 npm run test:desktop -- author-revision   # 增量构建并只跑改稿场景，可列多个文件短名
 npm run test:desktop   # 确需完整桌面验收时跑一次，局部修复只回归受影响的场景
 cd apps/workbench && npx shadcn add <component>   # 用钉住的 shadcn 生成组件到 src/components/ui（base-vega / Base UI），之后跑 npm run format
+npm run eval:context   # 构建后只读两部公开样书，测上下文与原文定位。npm run install:embedding 后可加 -- --hybrid，仍不调用生成模型
+npm run eval:rerank   # 安装 embedding 和 reranker 后，比较同一候选池的检索效果与延迟。加 -- --writing 比较实际写作取材
 npm run regression:harness -- --only check --trials 1   # 真实模型回归，--only 可写任务名或分组（writer / design / check / smoke），节奏见下
 ```
 

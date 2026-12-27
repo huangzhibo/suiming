@@ -20,6 +20,7 @@
 | Host integrations | Codex / Claude Code / Grok 原生 instructions、Skills 与 `suim --json` | 在现有 coding-agent 产品中直接创作同一个 Local Project |
 | Local Canon | 作品目录的 git 仓（isomorphic-git）| `refs/suiming/canon` 是权威：revision = commit，快照 = tree，history = 祖先链 |
 | Local Store | SQLite（Node `node:sqlite`） | Pi 持久对话与 Local 登记、事件分库保存 |
+| 本地检索 | `@huggingface/tokenizers`、`onnxruntime-node` CPU 与可选 BGE 量化模型 | 本地编码、检索和按需精排。按作品分隔的 SQLite 只缓存可删除的向量 |
 | 界面事件 | AG-UI 标准事件 + 类型化 Suiming 扩展；已替换旧事件词汇 | 一份持久事件契约，经进程内 subscription 与桌面 IPC 消费；不长期双写两套协议 |
 | Model | `@earendil-works/pi-ai` | 多 provider 调用、tool calling、structured output 与 streaming |
 | Agent Harness | `@earendil-works/pi-durable` | 唯一的模型与工具循环、子对话、请求投递、取消、重试和压缩 |
@@ -74,6 +75,12 @@ host-native 模式使用 Codex / Claude Code / Grok 已配置的模型、凭据�
 界面事件用 AG-UI 标准消息、工具、Step / Activity 和交互生命周期承载通用事件，以 TypeBox 校验的 Suiming 扩展表达作品版本与持久 session 状态；标准 schema 复用上游，不手抄字段表。选它而不是继续自定义 RunEvent，也不是在 RunEvent 之外另建一层 AG-UI 投影：前者要自己维护通用协议、消息状态和界面集成，后者要长期维护两套事件词汇与映射；原生 AG-UI 加受校验的扩展只留一份界面事件契约，还能复用通用客户端。采用标准不消除业务定制，也不保证总成本一定低于自研。
 
 事件契约与恢复规则（持久序号、先持久后发布、attach 只读、`threadId` / `runId` 的对应）见[系统架构](architecture.md) 6.5 与 [Harness 设计](harness-design.md)第 11 节。
+
+### 本地语义检索
+
+检索模型使用 [BGE-small-zh-v1.5](https://huggingface.co/BAAI/bge-small-zh-v1.5) 的 [ONNX 量化版](https://huggingface.co/Xenova/bge-small-zh-v1.5/tree/75c43b069aac4d136ba6bc1122f995fedcfd2781)。安装脚本固定版本并校验模型与分词文件，推理仅读取本机资产。量化模型一次只编码一段，单次编码上限为 512 个分词 token。显式问题的词面检索保留全文。实测同一段在不同批次中合并推理可能产生不同向量，缓存复用会让隐藏后文影响可见前缀。缓存键含编码版本与内容，值校验键和向量，写入合批。用 `npm run eval:context -- --hybrid` 复核。
+
+精排使用 [BGE-reranker-base](https://huggingface.co/BAAI/bge-reranker-base) 的[固定版 ONNX 权重与分词器](https://huggingface.co/Xenova/bge-reranker-base/tree/280bcc27a84e0b898c251e06fddb25171bd9b101)。模型本体约 279 MB，分词文件约 17 MB。两个模型共用离线安装、SHA-256 校验和推理模块，按需各开一个 CPU 会话。向量编码用两个线程。精排至多用六个线程，在多核机器上给前台至少留出一个逻辑核的余量。精排以原问题和单个候选组成 XLM-R 句对，最多 512 个 token，预留四个特殊标记。超长输入先保留至多 380 个原文 token 的空间，问题超过剩余额度时保留首尾，原文用余量。精排只改变位置，返回的引文始终来自未改写的稿本。回放用 `npm run eval:rerank`，方法见 [ADR-0045](adr/0045-local-reranker.md)。
 
 ### Local SQLite 与 Open Story Directory
 
@@ -174,7 +181,7 @@ maxTokens = 32768
 | MCP Apps（`ui://` 资源 → 沙箱 iframe） | 需要 MCP Apps 宿主与自托管 sandbox-proxy 页，撞全功能 MCP 冻结，也与「renderer 打不开外部窗口、链接渲染成 span」的安全模型冲突 | 全功能 MCP 解冻后另行评估 |
 | TanStack Router（及其他 URL 路由库） | 桌面没有地址栏，作者既看不到也不会分享 URL；工作台是多标签的，每个标签有自己的后退记录，一个 URL 与浏览器的一条全局历史装不下，导航状态于是全在 `WorkbenchState`。2026-10-05 删掉之前它只建了一个根路由、渲染整个工作台，没有别的路由，也没有别处引用 | 做 Cloud Web、作品对象要有能在浏览器里打开和分享的链接。那时的工作量在 `WorkbenchState` 与 URL 互相转换，不在路由库本身；桌面的系统链接（`suiming://`）用不着它，收到后直接调打开文档的函数 |
 | TanStack Start / Next.js | 作者端不需要同构全栈框架 | 独立入口出现明确 SSR/SEO 需求 |
-| pgvector / 专用向量数据库 | Story Search 是正式能力，但语义路由的存储与运行引擎尚未证明长篇收益 | 中文长篇消融证明语义召回在质量、Context 或成本上显著增益 |
+| pgvector / 专用向量数据库 | 工作稿和试写可就地枚举可见片段，按内容复用本机编码 | 中文长篇消融证明语义召回在质量、Context 或成本上显著增益 |
 | CRDT / WebSocket | 首期不做多人同文档实时协作，单作者单写入者足够 | 多人实时编辑成为核心需求 |
 | 无沙箱的通用 shell | managed 创作由领域能力与受限文件工具覆盖，Canon 写入走 ChangeSet。需要算的（统计用词、推演资源曲线、核对日期）由切片 F 的 `run_command` 在 Seatbelt 沙箱里跑，未实现（[Harness 设计](harness-design.md)第 8.5 节） | 不做无沙箱版本；Seatbelt 不在的平台上这个工具不出现 |
 | Kubernetes / 微服务 | 模块化单体足以验证产品 | 独立扩缩、故障隔离或团队边界形成实证需求 |

@@ -20,9 +20,12 @@ npm run package:mac
 
 - 作品目录：作品文件、未提交候选、`.git` 中的 Canon 历史、整个 `.suiming` 中的本地登记库、事件和 Pi 对话。
 - 用户配置：默认 `~/.suiming/config.toml` 与 `auth.json`，或显式配置的 `SUIMING_CONFIG_PATH` / `SUIMING_AUTH_PATH`。不能随安装包分发。
+- 可选的[本地检索模型](../README.md#回查旧情节)默认单独放在 `~/.suiming/models/bge-small-zh-v1.5`。安装包内含推理库，不含权重。没有模型也能打开作品、查原句和按词查找。`~/.suiming/cache/passages` 仅为可重建的向量缓存，不用于作品恢复。
 - 应用数据：Electron 的 `userData`（默认 macOS Application Support 下的 Suiming 目录），含最近作品、标签、尚未落到作品文件的编辑现场与未发送消息草稿。安装包名称与 bundle ID 固定，升级不能借改名改变这些位置。
 
 2026-12-27 已用相同 Story Language 与 Local v7 的两个本地构建验收完整替换与回退。早期 v6 构建的同格式验收只适用于[当时的安装包](validation/2026-10-15-macos-install/README.md)。没有自动更新器。Local v7 采用 Pi Durable，不能直接读取 v6 的会话。打开旧执行库会提示不兼容，保留原文件。要接着写旧作品，请先按[完整备份与迁移](repository-recovery.md#完整备份与迁移)保全原目录，在另一份副本中移出旧 `.suiming`，保留 `.git` 和手稿，重新登记。旧对话仍用兼容版本查看。
+
+[ADR-0044](adr/0044-story-language-and-retrieval.md) 之后的预览包在隔离副本上验证了替换与整目录回退。旧包没有读写新增章节范围和 `uses_state` 的能力。回退时还原升级前的作品和应用数据备份，新版里另写的稿子应事先独立保存。
 
 ## 替换安装
 

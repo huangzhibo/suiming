@@ -163,6 +163,25 @@ suim change adopt --revert REV --command-id undo-revision
 
 不带子命令运行 `suim` 显示全部命令；命令的输出始终是带版本的 JSON 信封，给程序用也稳定，`--json` 只为兼容保留。
 
+### 回查旧情节
+
+工作台按 ⌘ / Ctrl K 打开搜索。记得原话就点「查原句」，只记得发生过什么就点「找情节」。点击摘录回到已保存的工作稿。Agent 也可以直接按问题查旧文，或从指定章节、选段和作者决定出发编译写作依据。
+
+默认按标识和词面搜索。需要本地语义时，在本仓的 Node 24 环境运行一次 `npm run install:embedding`，也可用 `npm run install:embedding -- --from <本地模型目录>` 离线导入[指定版本](docs/technology.md#本地语义检索)。模型默认放在 `~/.suiming/models/bge-small-zh-v1.5`，可用 `SUIMING_EMBEDDING_DIR` 改目录。只下载模型文件，编码在本机完成。未安装时「找情节」会说明仅按词查找。日常打开作品不会下载模型或索引全书。
+
+需要在相似情节中细找证据时，可另装[本地精排模型](docs/technology.md#本地语义检索)。运行 `npm run install:reranker`，或用 `npm run install:reranker -- --from <本地模型目录>` 离线导入。默认目录为 `~/.suiming/models/bge-reranker-base`，可用 `SUIMING_RERANKER_DIR` 指定。工作台打开「精排」再点「找情节」，CLI 给搜索或写作回查加 `--rerank`。它逐段比较前 20 条候选，有额外等待，默认关闭。只查原句会跳过精排。未安装时保留原排序并给出提示。见[检索对照](docs/validation/2026-12-27-local-rerank/README.md)。
+
+以下命令在已接入的《渡钱》副本中运行。
+
+```sh
+suim search "船娘为何让人白坐船" --through chapter-toll --mode hybrid
+suim search "船娘为何让人白坐船" --through chapter-home --mode hybrid --rerank
+suim search "怕过病" --mode literal
+suim context compile write-text:chapter-toll --selection 0:5 --query "船钱" --mode hybrid
+```
+
+`--through` 只查正文，可加 `--end N` 将截止章限制到前 N 个 Unicode 码点。选段从 0 起算，左闭右开。`search` 默认查已保存的工作稿，可用 `--revision <完整版本号>` 查某次采用稿，或用 `--preview <改稿.json>` 查试写。控制可见范围和独立初读的区别见[检索设计](docs/story-language-and-retrieval.md)。检索候选可能无关，判断要回到原文。本地向量缓存位于 `~/.suiming/cache/passages/`，不随作品导出。
+
 ### 在 Codex / Claude Code / Grok 里写
 
 ```sh

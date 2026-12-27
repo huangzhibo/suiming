@@ -47,5 +47,7 @@ ADR 记录重要架构选择在当时的背景、理由和后果。当前规范�
 | [0041](0041-zod-agui-dependency-alignment.md) | Accepted | Zod 与 AG-UI、shadcn 协同升级；只对已核对版本保留定向覆盖，按上游依赖修复和组合验收删除 |
 | [0042](0042-author-led-revision.md) | Amended by [0043](0043-pi-durable.md) | 以读者体验和作者决定组织改稿。执行选择由 0043 更新 |
 | [0043](0043-pi-durable.md) | Accepted | Pi Durable 独占模型、工具、子对话与恢复，Suiming 负责作品语义、权限和界面投影 |
+| [0044](0044-story-language-and-retrieval.md) | Accepted | Story Language 保存跨重写的选择，按创作问题混合检索原文，分开处理必要依赖、临时参考与潜在影响 |
+| [0045](0045-local-reranker.md) | Accepted | 本地精排只比较可见的原文候选，保留明确引用和精确定位，按需启用 |
 
 2026-09-13 起的几项大改没有单独立 ADR：Session 取代 Conversation / Run / Attempt、去掉 per-session worktree、去掉预算、evidence 改为从 Canon 历史派生、删除 Cloud 执行与 TUI。决定与理由见 [Harness 设计](../harness-design.md)第 2、10、15、16 节与 [派生状态设计](../derived-evidence-design.md)。
