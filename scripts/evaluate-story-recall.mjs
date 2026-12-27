@@ -8,6 +8,7 @@ import { parseArgs } from "node:util";
 import { estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import * as runtime from "@suiming/runtime";
 import { localStoryReranker } from "../packages/runtime/dist/model/story-reranker.js";
+import { retrievalThreads as rerankerThreads } from "../packages/runtime/dist/model/story-retrieval-model.js";
 
 const { candidateFromStoryFiles, readOpenStoryDirectory } = runtime;
 
@@ -316,12 +317,19 @@ async function engine(id, root, api) {
 		]),
 	);
 	if (!api) api = await import(pathToFileURL(join(dir, "index.js")).href);
+	const model = await import(pathToFileURL(join(dir, "model/story-retrieval-model.js")).href);
 	return {
 		id,
 		api,
 		checked: 0,
 		rows: cases.map((c) => ({ id: c.id, set: c.set })),
 		meta: {
+			get embeddingThreads() {
+				return model.retrievalThreads;
+			},
+			get rerankerThreads() {
+				return rerank ? rerankerThreads : undefined;
+			},
 			build: sha256Hex(JSON.stringify(code)),
 			interleaved: Boolean(against),
 			node: process.version,

@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { availableParallelism } from "node:os";
+import { availableParallelism, loadavg } from "node:os";
 import { join } from "node:path";
 import { sha256Buffer } from "@suiming/story";
 import type { embeddingFiles } from "./story-retrieval-files.js";
@@ -39,15 +39,23 @@ async function openModel(dir: string, files: ModelFiles, intraOpNumThreads: numb
 	return { tokenizer, run };
 }
 
-// 分段编码与逐对打分均保持单样本输入，仅在模型内部并行。本机实测到六线程仍有收益。
-export const retrievalThreads = Math.min(6, Math.max(1, availableParallelism() - 1));
+// 负载达到可用逻辑核数时，多线程同步会拖慢逐段推理。留出前台余量，单核也能运行。
+export function retrievalThreadCount(cores: number, load: number) {
+	return Math.max(1, Math.min(cores - 1, load >= cores ? 2 : 6));
+}
+
+// 第一次实际使用本地模型时选定。向量与精排共享线程上限，不因负载波动重复加载权重。
+export let retrievalThreads: number | undefined;
 
 /** 每个模型只开一个会话。首次查找失败后，下次可直接读到补装的文件。 */
 export function localModel(directory: () => string, files: ModelFiles) {
 	let active: { dir: string; model: ReturnType<typeof openModel> } | undefined;
 	return async () => {
 		const dir = directory();
-		if (active?.dir !== dir) active = { dir, model: openModel(dir, files, retrievalThreads) };
+		if (active?.dir !== dir) {
+			retrievalThreads ??= retrievalThreadCount(availableParallelism(), loadavg()[0] ?? 0);
+			active = { dir, model: openModel(dir, files, retrievalThreads) };
+		}
 		const current = active;
 		try {
 			return await current.model;

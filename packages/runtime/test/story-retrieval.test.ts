@@ -3,6 +3,15 @@ import test from "node:test";
 import { PassageIndex } from "../src/artifact/story-passages.js";
 import { type ArtifactCandidate, candidateFromStoryFiles, searchStoryCandidate } from "../src/index.js";
 import type { StoryEmbedder } from "../src/model/story-embedding.js";
+import { retrievalThreadCount } from "../src/model/story-retrieval-model.js";
+
+test("本地推理在处理器繁忙时减少线程，双核和单核始终只用一个线程", () => {
+	assert.equal(retrievalThreadCount(8, 3), 6);
+	assert.equal(retrievalThreadCount(8, 24), 2);
+	assert.equal(retrievalThreadCount(4, 4), 2);
+	assert.equal(retrievalThreadCount(4, 0), 3);
+	for (const n of [1, 2]) for (const load of [0, 8]) assert.equal(retrievalThreadCount(n, load), 1);
+});
 
 const basis = { kind: "checkout" as const, projectRevisionId: "test" };
 const utf8 = new TextEncoder();

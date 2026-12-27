@@ -16,6 +16,7 @@ import {
 } from "../packages/runtime/src/index.ts";
 import { localStoryEmbedder } from "../packages/runtime/src/model/story-embedding.ts";
 import { embeddingDirectory } from "../packages/runtime/src/model/story-retrieval-files.ts";
+import { retrievalThreads } from "../packages/runtime/src/model/story-retrieval-model.ts";
 
 const {
 	values: { hybrid },
@@ -234,6 +235,7 @@ async function collect() {
 	}
 	assert.equal(resolutions.length, labels.length);
 	return {
+		retrievalThreads,
 		direct,
 		writing,
 		total,
