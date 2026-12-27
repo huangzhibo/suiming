@@ -35,7 +35,8 @@ async function read(socket: Socket): Promise<unknown> {
 	socket.setTimeout(15000, () => socket.destroy(new Error("IPC timeout")));
 	socket.setEncoding("utf8");
 	let data = "";
-	for await (const chunk of socket) data += chunk;
+	// 对方发完请求只关闭写端。Node 24.24 的默认迭代器会连同本端尚未写回的回执一起销毁。
+	for await (const chunk of socket.iterator({ destroyOnReturn: false })) data += chunk;
 	return JSON.parse(data);
 }
 
