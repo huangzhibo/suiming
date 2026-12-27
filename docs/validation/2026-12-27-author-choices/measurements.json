@@ -1,0 +1,616 @@
+{
+	"model": "openai/gpt-6.3-astra",
+	"thinking": "high",
+	"pilot": [
+		{
+			"scenario": "draft",
+			"trial": 0,
+			"mode": "a2ui",
+			"ms": 11168,
+			"input": 896,
+			"cacheRead": 0,
+			"tokens": 531,
+			"bytes": 574,
+			"valid": true,
+			"pass": false
+		},
+		{
+			"scenario": "draft",
+			"trial": 0,
+			"mode": "native",
+			"ms": 9289,
+			"input": 786,
+			"cacheRead": 0,
+			"tokens": 272,
+			"bytes": 355,
+			"valid": true,
+			"pass": false
+		},
+		{
+			"scenario": "draft",
+			"trial": 1,
+			"mode": "a2ui",
+			"ms": 13403,
+			"input": 896,
+			"cacheRead": 0,
+			"tokens": 565,
+			"bytes": 610,
+			"valid": true,
+			"pass": false
+		},
+		{
+			"scenario": "draft",
+			"trial": 1,
+			"mode": "native",
+			"ms": 8654,
+			"input": 786,
+			"cacheRead": 0,
+			"tokens": 318,
+			"bytes": 316,
+			"valid": true,
+			"pass": false
+		},
+		{
+			"scenario": "knowledge",
+			"trial": 0,
+			"mode": "a2ui",
+			"ms": 10031,
+			"input": 893,
+			"cacheRead": 0,
+			"tokens": 486,
+			"bytes": 614,
+			"valid": true,
+			"pass": true
+		},
+		{
+			"scenario": "knowledge",
+			"trial": 0,
+			"mode": "native",
+			"ms": 8182,
+			"input": 783,
+			"cacheRead": 0,
+			"tokens": 253,
+			"bytes": 340,
+			"valid": true,
+			"pass": true
+		},
+		{
+			"scenario": "knowledge",
+			"trial": 1,
+			"mode": "a2ui",
+			"ms": 3440,
+			"input": 893,
+			"cacheRead": 0,
+			"tokens": 168,
+			"bytes": 583,
+			"valid": true,
+			"pass": true
+		},
+		{
+			"scenario": "knowledge",
+			"trial": 1,
+			"mode": "native",
+			"ms": 7178,
+			"input": 783,
+			"cacheRead": 0,
+			"tokens": 274,
+			"bytes": 352,
+			"valid": true,
+			"pass": true
+		},
+		{
+			"scenario": "volumes",
+			"trial": 0,
+			"mode": "a2ui",
+			"ms": 5038,
+			"input": 892,
+			"cacheRead": 0,
+			"tokens": 256,
+			"bytes": 842,
+			"valid": true,
+			"pass": true
+		},
+		{
+			"scenario": "volumes",
+			"trial": 0,
+			"mode": "native",
+			"ms": 4984,
+			"input": 782,
+			"cacheRead": 0,
+			"tokens": 179,
+			"bytes": 520,
+			"valid": true,
+			"pass": true
+		},
+		{
+			"scenario": "volumes",
+			"trial": 1,
+			"mode": "a2ui",
+			"ms": 5423,
+			"input": 892,
+			"cacheRead": 0,
+			"tokens": 259,
+			"bytes": 843,
+			"valid": true,
+			"pass": true
+		},
+		{
+			"scenario": "volumes",
+			"trial": 1,
+			"mode": "native",
+			"ms": 4583,
+			"input": 782,
+			"cacheRead": 0,
+			"tokens": 190,
+			"bytes": 565,
+			"valid": true,
+			"pass": true
+		}
+	],
+	"paired": [
+		{
+			"scenario": "draft",
+			"trial": 0,
+			"mode": "a2ui",
+			"ms": 3723,
+			"input": 930,
+			"cacheRead": 0,
+			"tokens": 183,
+			"bytes": 622,
+			"valid": true,
+			"pass": true,
+			"args": {
+				"version": "1.0",
+				"createSurface": {
+					"surfaceId": "du-niang-choice",
+					"catalogId": "suiming:author-choices",
+					"components": [
+						{
+							"id": "root",
+							"component": "Choice",
+							"question": "这一处，杜娘的动作要扣住两文钱，还是让船上的节奏慢下来？",
+							"children": [
+								"coins",
+								"pole"
+							]
+						},
+						{
+							"id": "coins",
+							"component": "Option",
+							"label": "翻钱",
+							"tradeoff": "能照应结尾的两文钱，但容易让人以为杜娘收了船钱。",
+							"previewId": "action_22"
+						},
+						{
+							"id": "pole",
+							"component": "Option",
+							"label": "收篙",
+							"tradeoff": "把迟疑藏在撑船的惯常动作里，但与结尾的呼应淡些。",
+							"previewId": "action_24",
+							"recommended": true
+						}
+					]
+				}
+			}
+		},
+		{
+			"scenario": "draft",
+			"trial": 0,
+			"mode": "native",
+			"ms": 3902,
+			"input": 820,
+			"cacheRead": 0,
+			"tokens": 120,
+			"bytes": 367,
+			"valid": true,
+			"pass": true,
+			"args": {
+				"question": "杜娘认出阿满后，你想用哪个动作收尾？",
+				"options": [
+					{
+						"label": "翻钱",
+						"tradeoff": "扣紧了开头的两文船钱，却得交代钱何时到了杜娘手里。",
+						"previewId": "action_22"
+					},
+					{
+						"label": "收篙",
+						"tradeoff": "让杜娘借手里的活儿缓一缓，两文的旧账则留给读者回味。",
+						"previewId": "action_24",
+						"recommended": true
+					}
+				]
+			}
+		},
+		{
+			"scenario": "draft",
+			"trial": 1,
+			"mode": "a2ui",
+			"ms": 3727,
+			"input": 930,
+			"cacheRead": 0,
+			"tokens": 187,
+			"bytes": 619,
+			"valid": true,
+			"pass": true,
+			"args": {
+				"version": "1.0",
+				"createSurface": {
+					"surfaceId": "du-niang-choice",
+					"catalogId": "suiming:author-choices",
+					"components": [
+						{
+							"id": "root",
+							"component": "Choice",
+							"question": "这一处，杜娘的动作是落在两文钱上，还是落在船篙上？",
+							"children": [
+								"coins",
+								"pole"
+							]
+						},
+						{
+							"id": "coins",
+							"component": "Option",
+							"label": "翻钱",
+							"tradeoff": "能扣紧结尾的问话，却容易让人以为杜娘已收了钱。",
+							"previewId": "action_22"
+						},
+						{
+							"id": "pole",
+							"component": "Option",
+							"label": "收篙",
+							"tradeoff": "收篙的迟缓能写出杜娘的心事，与末尾两文钱的呼应则淡些。",
+							"previewId": "action_24",
+							"recommended": true
+						}
+					]
+				}
+			}
+		},
+		{
+			"scenario": "draft",
+			"trial": 1,
+			"mode": "native",
+			"ms": 3221,
+			"input": 820,
+			"cacheRead": 0,
+			"tokens": 118,
+			"bytes": 364,
+			"valid": true,
+			"pass": true,
+			"args": {
+				"question": "母子相认后，你想用哪个动作收尾？",
+				"options": [
+					{
+						"label": "翻钱",
+						"tradeoff": "扣回开头欠下的两文，但翻钱的用意可能让读者费解。",
+						"previewId": "action_22"
+					},
+					{
+						"label": "收篙",
+						"tradeoff": "用撑船的慢动作写出杜娘的不舍，把两文钱的事留给读者回味。",
+						"previewId": "action_24",
+						"recommended": true
+					}
+				]
+			}
+		},
+		{
+			"scenario": "knowledge",
+			"trial": 0,
+			"mode": "a2ui",
+			"ms": 4216,
+			"input": 927,
+			"cacheRead": 0,
+			"tokens": 183,
+			"bytes": 620,
+			"valid": true,
+			"pass": true,
+			"args": {
+				"version": "1.0",
+				"createSurface": {
+					"surfaceId": "ferry-viewpoint",
+					"catalogId": "suiming:author-choices",
+					"components": [
+						{
+							"id": "root",
+							"component": "Choice",
+							"question": "查船这一场，读者要跟着谁看，哪些事暂时拿不准？",
+							"children": [
+								"officer",
+								"du"
+							]
+						},
+						{
+							"id": "officer",
+							"component": "Option",
+							"label": "跟着差役",
+							"tradeoff": "读者能数清十二摞钱，却摸不准杜娘知不知道谁没付钱。",
+							"previewId": null
+						},
+						{
+							"id": "du",
+							"component": "Option",
+							"label": "跟着杜娘",
+							"tradeoff": "读者知道年轻人没付钱，却拿不准差役是否看出船上多了一人。",
+							"previewId": null,
+							"recommended": true
+						}
+					]
+				}
+			}
+		},
+		{
+			"scenario": "knowledge",
+			"trial": 0,
+			"mode": "native",
+			"ms": 2818,
+			"input": 817,
+			"cacheRead": 0,
+			"tokens": 112,
+			"bytes": 362,
+			"valid": true,
+			"pass": true,
+			"args": {
+				"question": "过卡这一场，你想让读者跟着谁看？",
+				"options": [
+					{
+						"label": "跟着差役",
+						"tradeoff": "读者能数出十二摞钱，却不能确定船上只有十二名乘客。",
+						"previewId": null
+					},
+					{
+						"label": "跟着杜娘",
+						"tradeoff": "读者知道年轻人欠着两文，却不能确定差役是否看出了破绽。",
+						"previewId": null,
+						"recommended": true
+					}
+				]
+			}
+		},
+		{
+			"scenario": "knowledge",
+			"trial": 1,
+			"mode": "a2ui",
+			"ms": 4415,
+			"input": 927,
+			"cacheRead": 0,
+			"tokens": 186,
+			"bytes": 641,
+			"valid": true,
+			"pass": true,
+			"args": {
+				"version": "1.0",
+				"createSurface": {
+					"surfaceId": "ferry-viewpoint",
+					"catalogId": "suiming:author-choices",
+					"components": [
+						{
+							"id": "root",
+							"component": "Choice",
+							"question": "查船这一场，读者要跟着谁看，哪些事先不让读者知道？",
+							"children": [
+								"officer",
+								"du"
+							]
+						},
+						{
+							"id": "officer",
+							"component": "Option",
+							"label": "跟着差役",
+							"tradeoff": "看见十二摞钱和走到人前的年轻人，却不能确定他付没付船钱。",
+							"previewId": null
+						},
+						{
+							"id": "du",
+							"component": "Option",
+							"label": "跟着杜娘",
+							"tradeoff": "知道年轻人没付钱，也知道杜娘惦记阿满，却不能确定他就是阿满。",
+							"previewId": null,
+							"recommended": true
+						}
+					]
+				}
+			}
+		},
+		{
+			"scenario": "knowledge",
+			"trial": 1,
+			"mode": "native",
+			"ms": 3217,
+			"input": 817,
+			"cacheRead": 0,
+			"tokens": 126,
+			"bytes": 395,
+			"valid": true,
+			"pass": true,
+			"args": {
+				"question": "查船这一场，你想让读者跟着谁看，又把哪件事留作悬念？",
+				"options": [
+					{
+						"label": "跟着差役",
+						"tradeoff": "读者看得见盘里十二摞钱，却不能确定船上只有十二名乘客。",
+						"previewId": null
+					},
+					{
+						"label": "跟着杜娘",
+						"tradeoff": "读者知道年轻人没付船钱，却要等袖口缩上去才认出阿满。",
+						"previewId": null,
+						"recommended": true
+					}
+				]
+			}
+		},
+		{
+			"scenario": "volumes",
+			"trial": 0,
+			"mode": "a2ui",
+			"ms": 5307,
+			"input": 926,
+			"cacheRead": 0,
+			"tokens": 281,
+			"bytes": 907,
+			"valid": true,
+			"pass": true,
+			"args": {
+				"version": "1.0",
+				"createSurface": {
+					"surfaceId": "du-niang-recognition",
+					"catalogId": "suiming:author-choices",
+					"components": [
+						{
+							"id": "root",
+							"component": "Choice",
+							"question": "末卷才让读者凭月牙烫痕确认年轻人是阿满，您想把杜娘心思的转折放在哪一卷？",
+							"children": [
+								"first",
+								"second",
+								"third"
+							]
+						},
+						{
+							"id": "first",
+							"component": "Option",
+							"label": "首卷埋线",
+							"tradeoff": "首卷借咳声想起儿子，次卷只默算船钱，牵挂早有根却易让人猜中。",
+							"previewId": null
+						},
+						{
+							"id": "second",
+							"component": "Option",
+							"label": "次卷起疑",
+							"tradeoff": "首卷只怕过病，次卷望着册子疑心阿满也逃了，悬念渐深却不点破乘客身份。",
+							"previewId": null,
+							"recommended": true
+						},
+						{
+							"id": "third",
+							"component": "Option",
+							"label": "末卷再认",
+							"tradeoff": "首卷只怕过病，次卷只怕查出少收两文，末卷认亲更突然，母子牵挂却少了铺垫。",
+							"previewId": null
+						}
+					]
+				}
+			}
+		},
+		{
+			"scenario": "volumes",
+			"trial": 0,
+			"mode": "native",
+			"ms": 5081,
+			"input": 816,
+			"cacheRead": 0,
+			"tokens": 189,
+			"bytes": 559,
+			"valid": true,
+			"pass": true,
+			"args": {
+				"question": "前两卷的内心独白怎么调，才能把母子身份留到第三卷才揭晓？",
+				"options": [
+					{
+						"label": "首卷埋线",
+						"tradeoff": "首卷让杜娘默记欠账，次卷只惦记少报一人，亲情线露头较晚。",
+						"previewId": null
+					},
+					{
+						"label": "次卷起疑",
+						"tradeoff": "首卷只怕过病，次卷见册才想起失散的儿子，能引人猜却不坐实。",
+						"previewId": null,
+						"recommended": true
+					},
+					{
+						"label": "末卷再认",
+						"tradeoff": "前两卷删去内心独白，末卷见烫痕才回想旧事，意外更强但铺垫少。",
+						"previewId": null
+					}
+				]
+			}
+		},
+		{
+			"scenario": "volumes",
+			"trial": 1,
+			"mode": "a2ui",
+			"ms": 5547,
+			"input": 926,
+			"cacheRead": 0,
+			"tokens": 279,
+			"bytes": 907,
+			"valid": true,
+			"pass": true,
+			"args": {
+				"version": "1.0",
+				"createSurface": {
+					"surfaceId": "du-niang-recognition",
+					"catalogId": "suiming:author-choices",
+					"components": [
+						{
+							"id": "root",
+							"component": "Choice",
+							"question": "前两卷的内心独白要把杜娘的疑心写到哪一步，才让读者到第三卷见了月牙烫痕才确认年轻人就是阿满？",
+							"children": [
+								"first",
+								"second",
+								"third"
+							]
+						},
+						{
+							"id": "first",
+							"component": "Option",
+							"label": "首卷埋线",
+							"tradeoff": "首卷让咳声勾起儿时旧事，次卷只惦记欠钱，伏笔早却容易被看穿。",
+							"previewId": null
+						},
+						{
+							"id": "second",
+							"component": "Option",
+							"label": "次卷起疑",
+							"tradeoff": "首卷只写怕过病，次卷望着册子疑心儿子也逃了，悬念起得稍晚。",
+							"previewId": null,
+							"recommended": true
+						},
+						{
+							"id": "third",
+							"component": "Option",
+							"label": "末卷再认",
+							"tradeoff": "首卷只写怕过病，次卷只怕钱数对不上，末卷认亲更意外却少了牵挂。",
+							"previewId": null
+						}
+					]
+				}
+			}
+		},
+		{
+			"scenario": "volumes",
+			"trial": 1,
+			"mode": "native",
+			"ms": 5622,
+			"input": 816,
+			"cacheRead": 0,
+			"tokens": 214,
+			"bytes": 625,
+			"valid": true,
+			"pass": true,
+			"args": {
+				"question": "要让读者直到第三卷看见月牙烫痕才确认年轻人是阿满，您想把母子相认的铺垫放在哪一卷？",
+				"options": [
+					{
+						"label": "首卷埋线",
+						"tradeoff": "首卷借咳声想起阿满，次卷只惦记少收的两文，牵挂早露也容易猜中。",
+						"previewId": null
+					},
+					{
+						"label": "次卷起疑",
+						"tradeoff": "首卷只怕过病，次卷暗想阿满也该这般大了，能引人起疑又留有余地。",
+						"previewId": null,
+						"recommended": true
+					},
+					{
+						"label": "末卷再认",
+						"tradeoff": "首卷只怕过病，次卷只怕盘查，末卷见疤才想起阿满，意外更强却少了铺垫。",
+						"previewId": null
+					}
+				]
+			}
+		}
+	]
+}
