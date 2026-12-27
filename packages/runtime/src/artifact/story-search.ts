@@ -198,7 +198,7 @@ function candidates(
 			let best: Ranked | undefined;
 			for (const i of group) {
 				const item = items[i] as Ranked;
-				const alias = via.names.find((name) => item.part.raw.includes(name));
+				const alias = via.aliasIn(item.part.raw);
 				if (alias) {
 					item.terms.push(alias);
 					item.score += 0.025;

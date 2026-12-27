@@ -40,6 +40,26 @@ const ask = (c: ArtifactCandidate, embedding: StoryEmbedder) =>
 		{ embedding },
 	);
 
+test("句中别名要和其他线索相互印证，单独查别名和用本名回查仍可导航", async () => {
+	const c = story("沈掌柜留下一封书信。", "平安夜的钟声传到码头。");
+	const guide = { aliases: [["沈掌柜", "平安"]], chapters: new Map([["chapter-c", "沈掌柜留信"]]) };
+	const find = async (query: string) =>
+		(await searchStoryCandidate(c, basis, { query, kinds: ["story-text"] }, { guide })).hits.find(
+			(h) => h.identity.localId === "chapter-c",
+		);
+	const night = await find("平安夜听到了什么钟声");
+	assert(!night?.channels.includes("navigation"));
+	assert(!night?.matchedTerms.includes("沈掌柜"));
+	assert((await find("平安"))?.matchedTerms.includes("沈掌柜"));
+	assert((await find("沈平安去了哪里"))?.matchedTerms.includes("沈掌柜"));
+	assert((await find("平安写的书信在哪里"))?.matchedTerms.includes("沈掌柜"));
+	assert(
+		(await searchStoryCandidate(story("平安不见了。"), basis, { query: "沈掌柜出门带着谁" }, { guide })).hits.some(
+			(h) => h.matchedTerms.includes("平安") && h.channels.includes("navigation"),
+		),
+	);
+});
+
 test("先限原文再编码。隐藏别名、后文与同章截止点外的字不能影响命中、分数或片段", async () => {
 	const seen: string[] = [];
 	const result = await ask(story(), probe(seen));

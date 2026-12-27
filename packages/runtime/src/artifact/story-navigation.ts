@@ -29,8 +29,33 @@ export interface StoryReference {
 }
 
 export function routeToText(index: PassageIndex, guide: AuthorGuide, query: string) {
-	const names = guide.aliases.filter((group) => group.some((name) => query.includes(name))).flat();
-	const words = [...new Set([...phrases(query), ...names])];
+	// 本名、单独询问的别名或带姓的称呼可直接展开。句中碰巧含有小名时，须在同段原文里另有线索佐证。
+	const direct = new Set<string>();
+	const incidental: { names: string[]; clues: string[] }[] = [];
+	for (const group of guide.aliases) {
+		const primary = group[0];
+		if (!primary) continue;
+		const found = group.filter((name) => query.includes(name));
+		if (!found.length) continue;
+		const other = group.filter((name) => !found.includes(name));
+		const initial = Array.from(primary)[0];
+		if (found.some((name) => name === primary || name === query || query.includes(`${initial}${name}`))) {
+			for (const name of other) direct.add(name);
+		} else {
+			const rest = found.reduce((text, name) => text.replaceAll(name, " "), query);
+			incidental.push({ names: other, clues: phrases(rest) });
+		}
+	}
+	function aliasIn(raw: string) {
+		for (const name of direct) if (raw.includes(name)) return name;
+		for (const { names, clues } of incidental) {
+			const alias = names.find((name) => raw.includes(name));
+			if (!alias) continue;
+			const folded = raw.toLowerCase();
+			if (clues.some((word) => folded.includes(word))) return alias;
+		}
+	}
+	const words = [...new Set([...phrases(query), ...direct])];
 	const titles = index.docs.map((doc) => guide.chapters.get(doc.identity.localId)?.toLowerCase() ?? "");
 	const scores = new Float64Array(titles.length);
 	for (const word of words) {
@@ -39,7 +64,7 @@ export function routeToText(index: PassageIndex, guide: AuthorGuide, query: stri
 		for (const i of matches) scores[i] = (scores[i] ?? 0) + weight;
 	}
 	const ranks = reciprocalRanks(scores);
-	return { ranks, names: names.filter((name) => !query.includes(name)) };
+	return { ranks, aliasIn };
 }
 
 export interface ReferenceMatch {
