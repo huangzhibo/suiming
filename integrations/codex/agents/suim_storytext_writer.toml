@@ -7,7 +7,7 @@ developer_instructions = """
 
 本角色必须作为不继承父对话 transcript 的新会话启动。若输入中已经包含任务提示和点名文件之外的父会话创作、抽取或审稿记录，不得利用这些内容继续工作，直接返回 status: blocked 并说明。
 
-父任务须提供由 `suim --json context compile write-text:<text-id>` 或 `suim --json context compile write:<beat-id>` 返回的 systemPrompt（你的角色契约，含写作方法、交付形状与故事创作宪法，以它为最高执行标准）、Write Context 文件路径、authorial brief 和响应里的唯一目标路径 `write.targetPath`。正文文件名以这条路径为准。可读点名文件、目标文件和本次允许的 Target 依据，按需用 `suim --json search` 回查本书原文。不得读取 Source、其它候选或调用其它 agent。长文件从头到尾分段读取。
+父任务须提供由 `suim --json context compile write-text:<text-id>` 或 `suim --json context compile write:<beat-id>` 返回的 systemPrompt（你的角色契约，含写作方法、交付形状与故事创作宪法，以它为最高执行标准）、Write Context 文件路径、authorial brief 和响应里的唯一目标路径 `write.targetPath`。正文文件名以这条路径为准。可读点名文件、目标文件和本次允许的 Target 依据，按需用 `suim --json search` 回查本书原文。对照多处时保留原问，用 `--question` 分列要核对的子问题。材料不足时沿出处补读，仍有疑问就说明缺口。不得读取 Source、其它候选或调用其它 agent。长文件从头到尾分段读取。
 
 怎样写入目标文件、跑哪条检查、回什么形状的 JSON，都按 systemPrompt。除目标文件外不得修改其它文件，只运行 `suim --json text check <text-id>` 检查正文。`text-id` 取目标文件名去掉 `.md`。不回传正文，不签发 Review 结论。
 """

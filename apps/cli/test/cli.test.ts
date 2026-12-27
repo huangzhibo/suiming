@@ -1062,6 +1062,17 @@ test("host 的读命令读 checkout：未提交的 Design 与审稿在 context c
 			);
 		assert.deepEqual(await hits(["白幡"]), ["outline/story/vol-0001/beat-0002.md"]);
 		assert.deepEqual(await hits(["白幡", "--revision", head]), []);
+		const split = await jsonCommand(checkoutPath, ["search", "白幡", "--question", "杖责五十", "铁索连起来"]);
+		assert.equal(split.exitCode, SUIM_CLI_EXIT.success, JSON.stringify(split.value));
+		const leads = (split.value.data as { hits: { excerpt: string; questionIndices?: number[] }[] }).hits;
+		assert(leads.some((h) => h.excerpt.includes("杖责五十") && h.questionIndices?.includes(0)));
+		assert(leads.some((h) => h.excerpt.includes("铁索连起来") && h.questionIndices?.includes(1)));
+		for (const args of [
+			["search", "白幡", "--mode", "literal"],
+			["context", "compile", "design"],
+		]) {
+			assert.equal((await jsonCommand(checkoutPath, [...args, "--question", "军杖"])).exitCode, SUIM_CLI_EXIT.usage);
+		}
 		const literal = await jsonCommand(checkoutPath, ["search", "白幡", "--mode", "literal", "--rerank"]);
 		assert.equal((literal.value.data as { rerank: string }).rerank, "skipped");
 		assert.equal(
@@ -1075,7 +1086,10 @@ test("host 的读命令读 checkout：未提交的 Design 与审稿在 context c
 			"--rerank",
 			"--query",
 			"白幡",
+			"--question",
+			"谁拿了军杖",
 		]);
+		assert.match(textOf(reranked), /待核对「谁拿了军杖」/u);
 		assert.match(textOf(reranked), /精排/u);
 		assert.equal(Value.Check(SuimCliSuccessSchema, literal.value), true);
 		const match = literal.value.data as { basis: { kind: string }; hits: { excerpt: string; channels: string[] }[] };

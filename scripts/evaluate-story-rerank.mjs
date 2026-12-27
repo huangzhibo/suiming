@@ -11,13 +11,14 @@ import {
 	readOpenStoryDirectory,
 	searchStoryCandidate,
 } from "../packages/runtime/src/index.ts";
-import { localStoryReranker, rerankerThreads } from "../packages/runtime/src/model/story-reranker.ts";
+import { localStoryReranker } from "../packages/runtime/src/model/story-reranker.ts";
 import {
 	embeddingDirectory,
 	embeddingFiles,
 	rerankerDirectory,
 	rerankerFiles,
 } from "../packages/runtime/src/model/story-retrieval-files.ts";
+import { retrievalThreads as rerankerThreads } from "../packages/runtime/src/model/story-retrieval-model.ts";
 
 const {
 	values: { out, writing },
@@ -179,8 +180,14 @@ async function evaluateWriting() {
 	const { book, texts } = corpus.sanguo;
 	const rows = [];
 	for (const c of cases.filter((c) => main(c) || c.id === "probe01")) {
-		const compile = async (rerank) => {
-			const options = { query: c.query, mode: "hybrid", projectId: c.book, rerank };
+		const compile = async (rerank, priorTokenBudget) => {
+			const options = {
+				query: c.query,
+				mode: "hybrid",
+				projectId: c.book,
+				rerank,
+				...(priorTokenBudget === undefined ? {} : { priorTokenBudget }),
+			};
 			const result = await compileWriteContext(book, target, options);
 			assert.doesNotMatch(result.text, /本地语义检索不可用/u);
 			if (rerank) assert.match(result.text, /已用本地精排/u);
@@ -190,16 +197,38 @@ async function evaluateWriting() {
 		};
 		const x = await compile(false);
 		const y = await compile(true);
+		// 分开检查直接检索的深度与写作取材。只在诊断时放开原文预算，问题、位置、结构导航与候选数不变。
+		const wide = await compile(false, Number.MAX_SAFE_INTEGER);
+		const { hits } = await search(c, false, 100);
 		const rest = (s) => s.replace(/## prior_story_text[\s\S]*?## outgoing_story_text_boundary/u, "");
 		assert.equal(rest(x.text), rest(y.text), "两组必须保留相同的决定和接缝");
+		assert.equal(rest(x.text), rest(wide.text));
+		for (const h of x.priorTexts)
+			assert(
+				wide.priorTexts.some(
+					(other) =>
+						other.path === h.path &&
+						other.excerptRange.start <= h.excerptRange.start &&
+						other.excerptRange.end >= h.excerptRange.end,
+				),
+			);
 		const xs = x.priorTexts,
 			ys = y.priorTexts;
 		rows.push({
 			id: c.id,
+			anchors: c.gold.map(([id, quote]) => {
+				const points = texts.get(`text/${id}.md`).points;
+				const start = Array.from(points.join("").split(quote)[0]).length;
+				return { id, start, end: start + Array.from(quote).length };
+			}),
+			search100: ranks(hits, c.gold),
+			wide: ranks(wide.priorTexts, c.gold),
 			before: ranks(xs, c.gold),
 			after: ranks(ys, c.gold),
-			included: [xs.length, ys.length],
-			lengths: [xs, ys].map((hits) => hits.reduce((sum, h) => sum + Array.from(h.excerpt).length, 0)),
+			included: [xs.length, ys.length, wide.priorTexts.length],
+			lengths: [xs, ys, wide.priorTexts].map((hits) =>
+				hits.reduce((sum, h) => sum + Array.from(h.excerpt).length, 0),
+			),
 		});
 		if (rows.length % 10 === 0) console.error(`已复核 ${rows.length} 对写作依据`);
 	}
@@ -221,6 +250,7 @@ async function evaluateWriting() {
 		corpus: corpus.sanguo.digest,
 		checked,
 		n: primary.length,
+		wide: summarize("wide", 2),
 		before: summarize("before", 0),
 		after: summarize("after", 1),
 		rows,

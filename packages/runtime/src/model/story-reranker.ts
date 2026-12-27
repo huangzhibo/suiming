@@ -1,4 +1,3 @@
-import { availableParallelism } from "node:os";
 import { rerankerDirectory, rerankerFiles } from "./story-retrieval-files.js";
 import { localModel } from "./story-retrieval-model.js";
 
@@ -7,9 +6,7 @@ export interface StoryReranker {
 	score(query: string, passages: readonly string[], signal?: AbortSignal): Promise<number[]>;
 }
 
-// 在本机实测到六线程仍能缩短等待。给前台留出处理能力，逐对打分不同时启动多次推理。
-export const rerankerThreads = Math.min(6, Math.max(1, availableParallelism() - 1));
-const loadModel = localModel(rerankerDirectory, rerankerFiles, rerankerThreads);
+const loadModel = localModel(rerankerDirectory, rerankerFiles);
 
 export const localStoryReranker: StoryReranker = {
 	async score(query, passages, signal) {

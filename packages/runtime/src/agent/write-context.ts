@@ -1,4 +1,3 @@
-import { estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import {
 	type BoundDesign,
 	describeIntentTarget,
@@ -6,6 +5,7 @@ import {
 	type ReadingChapter,
 	type StateAssignment,
 	type StoryBeat,
+	sha256Buffer,
 	sha256Hex,
 	stateKey,
 	verifyStoryText,
@@ -14,6 +14,7 @@ import { beatDesign, readingBasis } from "../artifact/beat-design.js";
 import { bodyCharCount } from "../artifact/code-points.js";
 import { artifactIdentityKey, isTargetArtifactIdentity, targetArtifactIdentity } from "../artifact/identity.js";
 import { chaptersOf, inspectStoryDesignCandidate } from "../artifact/story-design-validator.js";
+import { authorGuide, type StoryReference } from "../artifact/story-navigation.js";
 import {
 	type SearchOptions,
 	type StorySearchHit,
@@ -22,6 +23,7 @@ import {
 } from "../artifact/story-search.js";
 import type { ArtifactCandidate, ArtifactIdentity, CandidateArtifact } from "../artifact/types.js";
 import { AgentError } from "./errors.js";
+import { estimate, packEvidence, priorLine } from "./write-evidence.js";
 import { type WriterHost, writerSystemPrompt } from "./writing-methods.js";
 
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -30,6 +32,9 @@ export interface WriteContextOptions
 	extends Pick<SearchOptions, "projectId" | "signal" | "embedding" | "reranker" | "rescan"> {
 	host?: WriterHost;
 	query?: string;
+	questions?: string[];
+	/** 显式限制远处原文的估算 token，先扣除决定与接缝。 */
+	priorTokenBudget?: number;
 	mode?: "hybrid" | "lexical";
 	rerank?: boolean;
 	selection?: StorySearchTextRange;
@@ -46,6 +51,8 @@ export interface CompiledWriteContext {
 	previousStoryBeatId?: string;
 	nextStoryBeatId?: string;
 	priorTexts: StorySearchHit[];
+	priorBudget: number;
+	priorTokens: number;
 	hasCurrentText: boolean;
 }
 
@@ -273,11 +280,11 @@ function decisions(
 		if (other.length)
 			design.push(`这一变化还关联 ${other.map((ch) => ch.id).join("、")}，按原文分清各章承担的部分。`);
 	}
-	const references = new Map<string, { weight: number; clue: string }>();
+	const references: StoryReference[] = [];
 	for (const beat of uniqueByPath(reads.flatMap((read) => read.prerequisites)).filter((b) => !labels.includes(b.id))) {
 		artifacts.push(targetArtifactIdentity("story-beat", beat.id));
 		const written = order.filter((ch) => ch.beatIds.includes(beat.id) && texts.get(ch.id)?.trim());
-		for (const ch of written) references.set(ch.id, { weight: 0.05, clue: beat.text });
+		if (written.length) references.push({ textIds: written.map((ch) => ch.id), clue: beat.text, role: "prior" });
 		design.push(
 			`### 必要前提 ${beat.path}（${written.length ? `有关联原文 ${written.map((c) => c.id).join("、")}，实现情况待核` : "只有设计，尚无原文"}）`,
 			beat.text.trim(),
@@ -321,10 +328,16 @@ function decisions(
 			for (const beat of previous) {
 				const latest = beat === previous.at(-1);
 				const opening = beat.contracts.open.includes(contract.id);
-				const weight = phase === "resolve" && (latest || opening) ? 0.2 : latest ? 0.12 : 0.035;
-				for (const ch of order)
-					if (ch.beatIds.includes(beat.id) && weight > (references.get(ch.id)?.weight ?? 0))
-						references.set(ch.id, { weight, clue: opening ? beat.text : relatedClue(beat, contract.subjects) });
+				const role = phase === "resolve" && (latest || opening) ? "resolve" : latest ? "latest" : "prior";
+				const textIds = order.filter((ch) => ch.beatIds.includes(beat.id)).map((ch) => ch.id);
+				if (textIds.length || role === "resolve")
+					references.push({
+						beatId: beat.id,
+						textIds,
+						role,
+						contract,
+						clue: opening ? beat.text : relatedClue(beat, contract.subjects),
+					});
 			}
 		}
 	if (lookahead.length === 1) lookahead.push("（本章没有关联期待）");
@@ -493,18 +506,36 @@ function adjacent(
 	};
 }
 
-function estimate(text: string) {
-	return Math.ceil((estimateTextTokens(text) * Buffer.byteLength(text)) / Math.max(1, text.length));
+// 同一稿本上常会连续追问或只动正文。只复用最近一次写作的设计绑定，不复用正文、选段、接缝或取材结果。
+// 每次对当次可读的设计、目录、样章和审稿逐项核对。不能按 revision 或候选对象地址复用工作稿。
+let lastDesign: { key: string; book: BoundDesign } | undefined;
+function writingDesign(candidate: ArtifactCandidate) {
+	const key = JSON.stringify(
+		candidate.artifacts
+			.filter((a) => isTargetArtifactIdentity(a.identity) && a.identity.kind !== "story-text")
+			.map((a) => [a.path, artifactIdentityKey(a.identity), sha256Buffer(a.bytes)]),
+	);
+	if (lastDesign?.key !== key) lastDesign = { key, book: inspectStoryDesignCandidate(candidate).design };
+	return lastDesign.book;
+}
+
+function manuscript(candidate: ArtifactCandidate) {
+	return new Map(
+		candidate.artifacts
+			.filter((item) => isTargetArtifactIdentity(item.identity) && item.identity.kind !== "review")
+			.map((item) => [item.path, sha256Buffer(item.bytes)]),
+	);
 }
 
 /** 明确决定和接缝先占窗口，检索只分配余量。正文仅作本次参考，不注册新的复核依赖。 */
 export async function compileWriteContext(
-	candidate: ArtifactCandidate,
+	input: ArtifactCandidate,
 	target: WriteTarget,
 	options: WriteContextOptions = {},
 ): Promise<CompiledWriteContext> {
 	options.signal?.throwIfAborted();
-	const book = inspectStoryDesignCandidate(candidate).design;
+	const candidate = { ...input };
+	const book = writingDesign(candidate);
 	const order = chaptersOf(candidate, book);
 	const at = writerChapterIndex(order, target);
 	const chapter = order[at] as ReadingChapter;
@@ -519,86 +550,142 @@ export async function compileWriteContext(
 	const systemPrompt = writerSystemPrompt(options.host ?? "engine");
 	const opening = [systemPrompt, ...sections, ...seams.sections].join("\n\n");
 	// 留给工具、生成和会话的空间沿用委派预算，实际请求仍由 Pi 核算。
-	const remaining = options.contextWindow
-		? Math.floor(options.contextWindow * 0.6) - estimate(opening)
-		: Number.POSITIVE_INFINITY;
+	const window =
+		options.contextWindow === undefined ? Number.POSITIVE_INFINITY : Math.floor(options.contextWindow * 0.6);
+	const remaining = window - estimate(opening);
 	if (remaining < 0)
 		throw new AgentError(
 			"write_context_too_large",
 			"当前范围的明确决定与原文已超过写作窗口，请缩小选段或分段核对后再写。没有省略保护项。",
 		);
-	let available = Math.min(2400, remaining);
+	const questions = options.questions?.map((q) => q.trim()) ?? [];
+	if (questions.some((q) => !q)) throw new AgentError("invalid_writer_scope", "取材的子问题不能为空。");
+	if (
+		options.priorTokenBudget !== undefined &&
+		(!Number.isSafeInteger(options.priorTokenBudget) || options.priorTokenBudget < 0)
+	)
+		throw new AgentError("invalid_writer_scope", "远处原文预算须为非负整数。");
+	let candidates: StorySearchHit[] = [];
+	const locations = new Map<StoryReference, { textId: string; range: StorySearchTextRange }>();
 	const prior = ["## prior_story_text"];
-	const priorTexts: StorySearchHit[] = [];
 	const seed =
 		[...beats.map((b) => b.title ?? ""), ...aliases, ...beats.map((b) => b.text)].join(" ").trim() || seams.seed;
-	const query = options.query?.trim() || Array.from(seed).slice(0, 240).join("");
-	if (seams.through && available > 0 && query) {
+	const query = options.query?.trim() || Array.from(seed).slice(0, 240).join("") || questions.join(" ");
+	if (seams.through && remaining > 0 && options.priorTokenBudget !== 0 && query) {
+		const before =
+			options.rescan && (options.mode === "hybrid" || options.rerank) ? manuscript(candidate) : undefined;
 		const result = await searchStoryCandidate(
 			candidate,
 			{ kind: "checkout", projectRevisionId: candidate.baseRevisionId },
 			{
 				query,
+				...(questions.length ? { questions } : {}),
 				through: seams.through,
 				mode: options.mode ?? "lexical",
 				...(options.rerank ? { rerank: true } : {}),
-				limit: 12,
+				limit: Math.min(100, 12 + questions.length * 2),
 			},
 			{
 				references,
+				onResolution: (ref, textId, range) => locations.set(ref, { textId, range }),
+				guide: authorGuide(book, order),
 				...(options.reranker ? { reranker: options.reranker } : {}),
 				...(options.embedding ? { embedding: options.embedding } : {}),
 				...(options.projectId ? { projectId: options.projectId } : {}),
 				...(options.signal ? { signal: options.signal } : {}),
 			},
 		);
+		if (before && options.rescan) {
+			const latest = await options.rescan();
+			options.signal?.throwIfAborted();
+			const after = manuscript(latest);
+			if (
+				candidate.baseRevisionId !== latest.baseRevisionId ||
+				before.size !== after.size ||
+				[...before].some(([path, digest]) => after.get(path) !== digest)
+			)
+				throw new AgentError("search_input_changed", "读取写作依据期间稿本发生变化，请重新取材");
+		}
 		if (result.semantic === "unavailable") prior.push("本地语义检索不可用，仅按词和关联召回。");
 		if (result.rerank === "used") prior.push("已用本地精排，仍需核对原文。");
 		if (result.rerank === "unavailable") prior.push("本地精排不可用，保留原排序。");
 		if (result.rerank === "skipped") prior.push("可比较的片段不足，已跳过精排。");
-		for (const hit of result.hits) {
-			const { identity, path, excerptRange: range, excerpt } = hit;
-			const line = `### ${path} [${range.start},${range.end})（${hit.channels.join("+")}，历史原文，仅供核对）\n${excerpt}`;
-			const size = estimate(line);
-			if (size > available) continue;
-			available -= size;
-			const contentSha256 = sha256Hex(texts.get(identity.localId) ?? "");
-			prior.push(line);
-			priorTexts.push({ ...hit, contentSha256 });
-			passages.push({ identity, range, contentSha256 });
-			artifacts.push(identity);
-		}
-		if (priorTexts.length < result.hits.length) prior.push("其余候选未展开，可按问题补读。");
+		candidates = result.hits;
 	} else if (options.rerank) prior.push("没有可供精排的片段。");
-	if (!priorTexts.length)
-		prior.push(seams.through ? "未补入远处原文，不能据此判定没有关联。" : "（没有更早的相关正文）");
-	if (options.rescan && seams.through && (options.mode === "hybrid" || options.rerank)) {
-		const latest = await options.rescan();
-		options.signal?.throwIfAborted();
-		const targetFiles = (snapshot: ArtifactCandidate) =>
-			snapshot.artifacts.filter(
-				(item) => isTargetArtifactIdentity(item.identity) && item.identity.kind !== "review",
+	// 同一章可能承担多次变化。已带入的现场必须含有该次变化的锚点，不能只按章节销账。
+	const gaps = references.filter(
+		(ref) =>
+			ref.role === "resolve" &&
+			!(
+				ref.textIds.length &&
+				ref.textIds.every((id) =>
+					passages.some(
+						(p) =>
+							p.identity.localId === id &&
+							p.range.start === 0 &&
+							p.range.end === Array.from(texts.get(id) ?? "").length,
+					),
+				)
+			),
+	);
+	function render(hits: StorySearchHit[]) {
+		const lines = [...prior, ...hits.map(priorLine)];
+		if (hits.length < candidates.length) lines.push("其余候选未展开，可按问题补读。");
+		for (const [i, question] of questions.entries()) {
+			const leads = hits.filter((h) => h.questionIndices?.includes(i));
+			lines.push(
+				`待核对「${question}」：${leads.length ? leads.map((h) => `${h.path} [${h.excerptRange.start},${h.excerptRange.end})`).join("、") : "未带入对应线索，请补读"}`,
 			);
-		const after = new Map(targetFiles(latest).map((item) => [item.path, item.bytes]));
-		const before = targetFiles(candidate);
-		if (
-			latest.baseRevisionId !== candidate.baseRevisionId ||
-			before.length !== after.size ||
-			before.some((file) => !Buffer.from(file.bytes).equals(after.get(file.path) ?? new Uint8Array()))
-		)
-			throw new AgentError("search_input_changed", "读取写作依据期间稿本发生变化，请重新取材");
+		}
+		for (const ref of gaps) {
+			const at = locations.get(ref);
+			if (
+				at &&
+				hits.some(
+					(h) =>
+						h.identity.localId === at.textId &&
+						h.excerptRange.start <= at.range.start &&
+						h.excerptRange.end >= at.range.end,
+				)
+			)
+				continue;
+			const hint = ref.textIds.length ? `请在可读范围内补读 ${ref.textIds.join("、")}` : "没有关联章节";
+			lines.push(`期待 ${ref.contract?.id} 在 ${ref.beatId} 的关联现场未带入，${hint}。`);
+		}
+		if (!hits.length) lines.push(seams.through ? "未补入远处原文，不能据此判定没有关联。" : "（没有更早的相关正文）");
+		return [...sections, lines.join("\n"), ...seams.sections].join("\n\n");
 	}
+	let packed = packEvidence(candidates, remaining, options);
+	let text = render(packed.hits);
+	// 显式子问题、补读提示和分隔符也会占窗口。每次缩减都小于已经实际选中的用量，只重新选段，不重复检索。
+	while (Number.isFinite(window)) {
+		const over = estimate(`${systemPrompt}\n\n${text}`) - window;
+		if (over <= 0) break;
+		if (!packed.tokens)
+			throw new AgentError("write_context_too_large", "写作依据和回查提示已超过窗口，请缩小选段或分开提问。");
+		packed = packEvidence(candidates, Math.max(0, packed.tokens - over), options);
+		text = render(packed.hits);
+	}
+	const priorTexts = packed.hits.map((hit) => {
+		const { identity, excerptRange: range } = hit;
+		const contentSha256 = sha256Hex(texts.get(identity.localId) ?? "");
+		passages.push({ identity, range, contentSha256 });
+		artifacts.push(identity);
+		return { ...hit, contentSha256 };
+	});
 	const previous = order[at - 1]?.beatIds;
 	const next = order[at + 1]?.beatIds;
 	return {
 		textId: chapter.id,
-		storyBeatIds: chapter.beatIds,
+		storyBeatIds: [...chapter.beatIds],
 		targetPath: `text/${chapter.id}.md`,
 		systemPrompt,
-		text: [...sections, prior.join("\n"), ...seams.sections].join("\n\n"),
+		text,
 		artifacts: [...new Map(artifacts.map((item) => [artifactIdentityKey(item), item])).values()],
 		passages,
 		priorTexts,
+		priorTokens: packed.tokens,
+		priorBudget: packed.budget,
 		hasCurrentText: texts.has(chapter.id),
 		...(previous?.length === 1 ? { previousStoryBeatId: previous[0] as string } : {}),
 		...(next?.length === 1 ? { nextStoryBeatId: next[0] as string } : {}),

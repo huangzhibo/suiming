@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { sha256Buffer } from "@suiming/story";
 import type { embeddingFiles } from "./story-retrieval-files.js";
@@ -38,12 +39,15 @@ async function openModel(dir: string, files: ModelFiles, intraOpNumThreads: numb
 	return { tokenizer, run };
 }
 
+// 分段编码与逐对打分均保持单样本输入，仅在模型内部并行。本机实测到六线程仍有收益。
+export const retrievalThreads = Math.min(6, Math.max(1, availableParallelism() - 1));
+
 /** 每个模型只开一个会话。首次查找失败后，下次可直接读到补装的文件。 */
-export function localModel(directory: () => string, files: ModelFiles, threads = 2) {
+export function localModel(directory: () => string, files: ModelFiles) {
 	let active: { dir: string; model: ReturnType<typeof openModel> } | undefined;
 	return async () => {
 		const dir = directory();
-		if (active?.dir !== dir) active = { dir, model: openModel(dir, files, threads) };
+		if (active?.dir !== dir) active = { dir, model: openModel(dir, files, retrievalThreads) };
 		const current = active;
 		try {
 			return await current.model;

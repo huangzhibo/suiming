@@ -108,12 +108,21 @@ test("C4 依赖方向：第 331 节的 refs.beat 指向一百多节之后的第 
 test("华容道回看余恩的建立与上次推进，两处受袍动作都能回到原文", async () => {
 	const candidate = candidateFromStoryFiles("sanguo", scan.files);
 	const context = await compileWriteContext(candidate, "beat-0440", { query: "关羽如何既领情又戒备" });
-	for (const { priorTexts } of [context, await compileWriteContext(candidate, "beat-0440")]) {
+	const limited = await compileWriteContext(candidate, "beat-0440", {
+		query: "桃园结义时三人如何说",
+		priorTokenBudget: 1150,
+	});
+	assert(limited.priorTokens <= 1150);
+	assert(
+		limited.priorTexts.some((h) => h.identity.localId === "beat-0002" && h.excerpt.includes("但愿同年同月同日死")),
+	);
+	for (const { priorTexts } of [context, await compileWriteContext(candidate, "beat-0440"), limited]) {
 		assert.ok(priorTexts.some((item) => item.path === "text/beat-0224.md" && item.excerpt.includes("旧袍罩之")));
 		const scene = priorTexts.find((item) => item.path === "text/beat-0231.md" && item.excerpt.includes("刀尖挑锦袍"));
 		assert.ok(scene);
 		assert.ok(scene.channels.includes("reference"));
 		assert.match(scene.excerpt, /不敢下马.*称谢/u);
+		if (priorTexts !== limited.priorTexts) assert.match(scene.excerpt, /皆无军器.*不敢下马.*不可追/su);
 	}
 	assert.doesNotMatch(
 		context.text.split("## hard_state")[1]?.split("## authorial_lookahead")[0] ?? "",
@@ -140,5 +149,29 @@ test("长篇上 Writer 读到的 Design 就是正文时效比较的闭包：有�
 			.sort();
 		const closure = designClosurePaths(candidate, beat.id).filter((path) => path !== "outline/story/index.yaml");
 		assert.deepEqual(read, closure, beat.id);
+	}
+});
+
+test("没有附加问题时按期待定位原话，同一节里篇幅更长的追兵或交战不能挤掉伏龙凤雏", async () => {
+	const candidate = candidateFromStoryFiles("sanguo", scan.files);
+	const { priorTexts } = await compileWriteContext(candidate, "beat-0331");
+	assert(priorTexts.some((h) => h.identity.localId === "beat-0327" && h.excerpt.includes("两人得一，可安天下")));
+	assert(
+		priorTexts.some((h) => h.identity.localId === "beat-0328" && h.excerpt.includes("此人莫非水镜所言伏龙、凤雏乎")),
+	);
+});
+
+test("没有额外取证问题，固定额度先保留承诺现场，再用自动生成的检索词找其他线索", async () => {
+	const candidate = candidateFromStoryFiles("sanguo", scan.files);
+	for (const [target, chapter, line] of [
+		["beat-0102", "beat-0062", "吾当自缚往操营"],
+		["beat-0208", "beat-0120", "致书与袁术取玉玺"],
+	] as const) {
+		const context = await compileWriteContext(candidate, target, { priorTokenBudget: 2400 });
+		assert(context.priorTokens <= 2400);
+		assert(
+			context.priorTexts.some((h) => h.identity.localId === chapter && h.excerpt.includes(line)),
+			target,
+		);
 	}
 });

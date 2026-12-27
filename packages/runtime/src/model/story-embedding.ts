@@ -57,6 +57,17 @@ function unpack(key: string, value: unknown) {
 	return new Float32Array(Uint8Array.from(data).buffer);
 }
 
+// 一次只读事务查完整个请求，避免为上千个片段分别获取读锁。等待模型前释放事务。
+function lookupBatch(db: DatabaseSync, keys: string[]) {
+	const get = db.prepare("SELECT value FROM vectors WHERE id=?");
+	db.exec("BEGIN");
+	try {
+		return keys.map((key) => unpack(key, get.get(key)?.value));
+	} finally {
+		db.exec("COMMIT");
+	}
+}
+
 export function localStoryEmbedder(projectId?: string): StoryEmbedder {
 	return {
 		async encode(texts, kind, signal) {
@@ -65,7 +76,8 @@ export function localStoryEmbedder(projectId?: string): StoryEmbedder {
 			const model = await loadModel();
 			const db = kind === "passage" && projectId ? await vectorCache(projectId) : undefined;
 			try {
-				const lookup = db?.prepare("SELECT value FROM vectors WHERE id=?");
+				const keys = db ? texts.map((text) => sha256Hex(`${version}\n${text}`)) : [];
+				const loaded = db ? lookupBatch(db, keys) : [];
 				const save = db?.prepare("INSERT OR REPLACE INTO vectors VALUES (?,?)");
 				const pending = new Map<string, Float32Array>();
 				const flush = () => {
@@ -80,17 +92,17 @@ export function localStoryEmbedder(projectId?: string): StoryEmbedder {
 					pending.clear();
 				};
 				const result: Float32Array[] = [];
-				for (const text of texts) {
+				for (const [i, text] of texts.entries()) {
 					signal?.throwIfAborted();
-					const key = sha256Hex(`${version}\n${text}`);
-					let vector = pending.get(key) ?? unpack(key, lookup?.get(key)?.value);
+					const key = keys[i];
+					let vector = loaded[i] ?? (key ? pending.get(key) : undefined);
 					if (!vector) {
 						vector = await encodeOne(
 							model,
 							kind === "query" ? `为这个句子生成表示以用于检索相关文章：${text}` : text,
 						);
 						signal?.throwIfAborted();
-						if (save) pending.set(key, vector);
+						if (key) pending.set(key, vector);
 						if (pending.size >= 32) flush();
 					}
 					result.push(vector);

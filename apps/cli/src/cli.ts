@@ -776,6 +776,7 @@ export async function runSuimCli(argv: readonly string[], io: SuimCliIo): Promis
 		.option("--revision <id>", "查这个已提交版本，不查作品目录")
 		.option("--preview <file>", "查这份改稿 JSON 产生的试写")
 		.option("--mode <mode>", "literal 查原文，lexical 查词与标识（默认），hybrid 加本地语义")
+		.option("--question <questions...>", "另列要分别核对的子问题，保留原问")
 		.option("--rerank", "对召回的候选做本地精排，逐字查找跳过")
 		.option("--through <id>", "只查至此章的正文")
 		.option("--end <n>", "截止章内保留开头几个 Unicode 码点", Number)
@@ -790,6 +791,7 @@ export async function runSuimCli(argv: readonly string[], io: SuimCliIo): Promis
 					preview?: string;
 					mode?: string;
 					rerank?: boolean;
+					question?: string[];
 					through?: string;
 					end?: number;
 				},
@@ -799,6 +801,8 @@ export async function runSuimCli(argv: readonly string[], io: SuimCliIo): Promis
 						const { mode, through, end, preview, revision } = options;
 						if (mode !== undefined && mode !== "literal" && mode !== "lexical" && mode !== "hybrid")
 							throw new ArtifactError("invalid_cli_usage", "--mode 可选 literal、lexical 或 hybrid");
+						if (options.question && mode === "literal")
+							throw new ArtifactError("invalid_cli_usage", "逐字查找不使用 --question");
 						if (end !== undefined && !through)
 							throw new ArtifactError("invalid_cli_usage", "--end 需要同时指定 --through");
 						if (preview && revision)
@@ -811,6 +815,7 @@ export async function runSuimCli(argv: readonly string[], io: SuimCliIo): Promis
 								query,
 								...(mode ? { mode } : {}),
 								...(options.rerank ? { rerank: true } : {}),
+								...(options.question ? { questions: options.question } : {}),
 								...(options.source ? { sourceId: options.source } : {}),
 								...(options.kind ? { kinds: options.kind } : {}),
 								...(options.limit === undefined ? {} : { limit: options.limit }),
@@ -833,6 +838,7 @@ export async function runSuimCli(argv: readonly string[], io: SuimCliIo): Promis
 		.option("--output <path>", "同时把输入文本写到这个文件")
 		.option("--revision <id>", "按这个已提交版本编译，不读作品目录")
 		.option("--query <question>", "写作时回查的旧事或问题")
+		.option("--question <questions...>", "写作时另列要分别核对的子问题")
 		.option("--mode <mode>", "写作回查用 lexical 或 hybrid")
 		.option("--rerank", "对回查的原文候选做本地精排")
 		.option("--selection <start:end>", "章内码点区间，起止相等为插入点")
@@ -845,16 +851,17 @@ export async function runSuimCli(argv: readonly string[], io: SuimCliIo): Promis
 					query?: string;
 					mode?: string;
 					rerank?: boolean;
+					question?: string[];
 					selection?: string;
 				},
 			) => {
 				await execute("context.compile", () =>
 					withProject(projectPath(program), async (service) => {
 						const { mode, query, selection, rerank } = options;
-						if ((mode || query || selection || rerank) && !/^write(?:-text)?:/u.test(task))
+						if ((mode || query || options.question || selection || rerank) && !/^write(?:-text)?:/u.test(task))
 							throw new ArtifactError(
 								"invalid_cli_usage",
-								"--mode、--query、--rerank 和 --selection 只用于写作依据",
+								"--mode、--query、--question、--rerank 和 --selection 只用于写作依据",
 							);
 						if (mode !== undefined && mode !== "hybrid" && mode !== "lexical")
 							throw new ArtifactError("invalid_cli_usage", "写作回查可用 hybrid 或 lexical");
@@ -865,6 +872,7 @@ export async function runSuimCli(argv: readonly string[], io: SuimCliIo): Promis
 							...(options.revision ? { revisionId: options.revision } : {}),
 							...(mode ? { mode } : {}),
 							...(query ? { query } : {}),
+							...(options.question ? { questions: options.question } : {}),
 							...(rerank ? { rerank } : {}),
 							...(selection ? { selection: { start: start as number, end: end as number } } : {}),
 						});

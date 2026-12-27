@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { PassageIndex } from "../src/artifact/story-passages.js";
 import { type ArtifactCandidate, candidateFromStoryFiles, searchStoryCandidate } from "../src/index.js";
 import type { StoryEmbedder } from "../src/model/story-embedding.js";
 
@@ -207,7 +208,11 @@ test("精排只接触本次可见的候选原文，不能移动逐字定位、�
 	assert.equal(exact.rerank, "skipped");
 	assert.equal(seen.length, 2);
 	for (const query of ["chapter-05", "编号为5", "船票谁买的"]) {
-		const options = { embedding, reranker, references: new Map([["chapter-03", { clue: "那张船票", weight: 3 }]]) };
+		const options = {
+			embedding,
+			reranker,
+			references: [{ textIds: ["chapter-03"], clue: "那张船票", role: "resolve" as const }],
+		};
 		const plain = await searchStoryCandidate(tickets(), basis, { query, mode: "hybrid" }, options);
 		const ranked = await searchStoryCandidate(tickets(), basis, { query, mode: "hybrid", rerank: true }, options);
 		assert.equal(ranked.rerank, "used");
@@ -256,4 +261,206 @@ test("精排异常整批回退，不吞掉取消或期间发生的改稿", async
 		}),
 		{ code: "search_input_changed" },
 	);
+});
+
+test("同一章第三处独立证据也可回读，原句优先且码点位置不重叠", async () => {
+	const body = ["柜底有墨，墨迹还在。", "墙上也有墨印。", "🍂他把墨瓶还给了徒弟。", "窗台底下还有一方砚。"]
+		.map((t) => t + "落雨。".repeat(68))
+		.join("\n");
+	const result = await searchStoryCandidate(story("", body), basis, { query: "墨", through: { textId: "chapter-b" } });
+	const hits = result.hits.filter((h) => h.path === "text/chapter-b.md" && h.channels.includes("literal"));
+	assert.equal(hits.length, 3);
+	assert(hits.some((h) => h.excerpt.includes("墨瓶还给了徒弟")));
+	for (const h of hits) {
+		assert(h.range);
+		assert.equal(Array.from(body).slice(h.range.start, h.range.end).join(""), "墨");
+		assert.equal(Array.from(body).slice(h.excerptRange.start, h.excerptRange.end).join(""), h.excerpt);
+	}
+});
+
+test("换说法时可用散在单字找到原文，短词和逐字查找仍保留精度", async () => {
+	const c = story("", "三更，灯灭，僧乃闭门。");
+	const req = { query: "那盏灯熄了以后谁来关门", through: { textId: "chapter-b" } };
+	const result = await searchStoryCandidate(c, basis, req);
+	assert.match(result.hits[0]?.excerpt ?? "", /灯灭/u);
+	assert(result.hits[0]?.channels.includes("lexical"));
+	assert.deepEqual((await searchStoryCandidate(c, basis, { ...req, mode: "literal" })).hits, []);
+	assert.deepEqual((await searchStoryCandidate(c, basis, { ...req, query: "灯塔" })).hits, []);
+});
+
+test("原问题与各子问题共用一次语料编码，交替取回不同证据，同一出处只展示一次", async () => {
+	const c = story("山门的名字是白云寺。", "落锁的僧人不肯回头。");
+	const batches: { kind: string; texts: readonly string[] }[] = [];
+	const embedding: StoryEmbedder = {
+		async encode(texts, kind) {
+			batches.push({ kind, texts });
+			return texts.map((t) => Float32Array.of(t.includes("岸") ? 1 : 0, 1));
+		},
+	};
+	const request = {
+		query: "手指",
+		questions: ["落锁", "僧人", "白云寺"],
+		through: { textId: "chapter-b", end: 10 },
+		mode: "hybrid" as const,
+		limit: 2,
+	};
+	const { hits } = await searchStoryCandidate(c, basis, request, { embedding });
+	assert.equal(batches.filter((b) => b.kind === "passage").length, 1);
+	assert.deepEqual(batches.find((b) => b.kind === "query")?.texts, [request.query, ...request.questions]);
+	assert.equal(hits.length, 2);
+	assert(hits.some((h) => h.path === "text/chapter-a.md" && h.excerpt.includes("手指")));
+	const lock = hits.find((h) => h.path === "text/chapter-b.md");
+	assert(lock);
+	assert(lock.excerpt.includes("落锁"));
+	assert.deepEqual(lock.questionIndices, [0, 1], "无对应原句的弱候选不能冒充精确命中");
+	assert.doesNotMatch(
+		batches
+			.filter((b) => b.kind === "passage")
+			.flatMap((b) => b.texts)
+			.join(""),
+		/白云寺/u,
+	);
+	await assert.rejects(searchStoryCandidate(c, basis, { ...request, mode: "literal" }), {
+		code: "invalid_story_search",
+	});
+	await assert.rejects(searchStoryCandidate(c, basis, { ...request, questions: ["   "] }), {
+		code: "invalid_story_search",
+	});
+});
+
+test("只改变被裁掉的同章后半和未来章节，词频、章级导航、精排和子问题结果均不改变", async () => {
+	const prefix = "船将离岸，她拿起木桨。";
+	const search = async (tail: string) => {
+		const calls: string[] = [];
+		const result = await searchStoryCandidate(
+			story(tail, prefix),
+			basis,
+			{
+				query: "岸边的老妇把什么递给旅客",
+				questions: ["木桨", "还钱"],
+				through: { textId: "chapter-b", end: Array.from(prefix).length },
+				mode: "hybrid",
+				rerank: true,
+			},
+			{
+				embedding: probe(calls),
+				reranker: {
+					async score(q, ps) {
+						calls.push(q, ...ps);
+						return ps.map(() => 0);
+					},
+				},
+			},
+		);
+		assert.doesNotMatch(calls.join(""), /旧名|渡口密信|山河/u);
+		return result;
+	};
+	assert.deepEqual(await search("旧名是渡口密信。"), await search("山河。岸边。还钱。".repeat(400)));
+});
+
+test("同一个片段既命中原问又命中子问题时，保住原句和精排保护", async () => {
+	const text = `${"他冒雨赶到省城。".repeat(17)}终于见到失散的妹妹。`;
+	const result = await searchStoryCandidate(
+		story("", text),
+		basis,
+		{
+			query: "他的妹妹是不是也在省城",
+			questions: ["失散的妹妹"],
+			mode: "hybrid",
+			through: { textId: "chapter-b" },
+			rerank: true,
+		},
+		{
+			embedding: {
+				async encode(xs) {
+					return xs.map((x) => Float32Array.of(x.includes("妹妹") ? 1 : 0, 1));
+				},
+			},
+			reranker: {
+				async score(_q, bodies) {
+					assert(bodies.every((t) => !t.includes("失散的妹妹")));
+					return bodies.map(() => 0);
+				},
+			},
+		},
+	);
+	const found = result.hits.find((h) => h.excerpt.includes("失散的妹妹"));
+	assert(found);
+	assert(found.channels.includes("literal"));
+	assert(found.matchedTerms.includes("失散的妹妹"));
+	assert.deepEqual(found.questionIndices, [0]);
+	assert(found.range);
+	assert.equal(Array.from(text).slice(found.range.start, found.range.end).join(""), "失散的妹妹");
+});
+
+test("同一出处的精确命中和结构引用合并，不能漏掉前面相关的现场", async () => {
+	const body = `${"她伸手去拿账簿，没敢翻。".repeat(14)}\n\n${"次日账簿被水浸透，封面发皱。".repeat(14)}她终于揭开账页。`;
+	const result = await searchStoryCandidate(
+		story("", body),
+		basis,
+		{ query: "终于揭开账页", through: { textId: "chapter-b" } },
+		{
+			references: [{ role: "resolve", textIds: ["chapter-b"], clue: "她伸手去拿账簿没敢翻，账簿被水浸透" }],
+		},
+	);
+	const found = result.hits.find((h) => h.excerpt.includes("终于揭开账页"));
+	assert(found);
+	assert(found.channels.includes("literal"));
+	assert(found.channels.includes("reference"));
+	assert.equal(found.referenceRole, "resolve");
+	assert.equal(result.hits.filter((h) => h.path === "text/chapter-b.md").length, 1);
+	assert(found.excerpt.includes("没敢翻"));
+});
+
+test("精排按原问和子问题分别打分，只在各自位置排序，任一批失败保留完整原序", async () => {
+	const candidate = tickets();
+	const request = { query: "船票的来历", questions: ["票据是从哪里来的", "那班船几点出发"], limit: 20 };
+	const base = (await searchStoryCandidate(candidate, basis, request)).hits;
+	const queries: string[] = [];
+	const run = (fail: boolean) =>
+		searchStoryCandidate(
+			candidate,
+			basis,
+			{ ...request, rerank: true },
+			{
+				reranker: {
+					async score(q, texts) {
+						queries.push(q);
+						return fail && queries.length === 2 ? [] : texts.map((_, i) => i);
+					},
+				},
+			},
+		);
+	const fallback = await run(true);
+	assert.equal(fallback.rerank, "unavailable");
+	assert.equal(queries.length, 2);
+	assert.deepEqual(fallback.hits, base);
+	queries.length = 0;
+	const sorted = await run(false);
+	assert.equal(sorted.rerank, "used");
+	assert.deepEqual(queries, [request.query, ...request.questions]);
+	assert.deepEqual(
+		sorted.hits.map((h) => h.questionIndices),
+		base.map((h) => h.questionIndices),
+	);
+	for (const i of [undefined, 0, 1]) {
+		const group = (hits: typeof base) => hits.filter((h) => h.questionIndices?.[0] === i).map((h) => h.path);
+		assert.ok(group(base).length >= 2);
+		assert.deepEqual(group(sorted.hits), group(base).reverse());
+	}
+});
+
+test("整章只有一段时不重复给同一词面加分，跨段线索仍能获得章级支持", () => {
+	const docs = story("", "他刚走进暗房。")
+		.artifacts.filter((a) => a.identity.kind === "story-text")
+		.map(({ path, identity }, i) => {
+			const content =
+				i === 0 ? "她把银钥匙放在了桌上。" : `她把银钥匙放在了桌上。${"天黑了。".repeat(90)}暗房锁上了。`;
+			return { path, identity, content, digest: String(i) };
+		});
+	const matches = new PassageIndex(docs).matches("银钥匙能打开暗房吗");
+	assert(matches[0]);
+	assert(matches[0].lexical);
+	assert.equal(matches[0].chapter, 0);
+	assert(matches.slice(1).some((m) => m.chapter > 0 && m.lexical > 0));
 });

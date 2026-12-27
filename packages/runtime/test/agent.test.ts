@@ -416,14 +416,24 @@ test("对账点名根 Agent 没取写作依据就整篇写入的正文；取过 
 		assert.deepEqual(withoutContext()[0], { count: 1, paths: ["text/beat-0002.md"] });
 
 		// 委派 writer 的那一节：子任务自己拿 Write Context，它的写入不算
+		let material = "";
 		f.provider.setResponses([
-			call("delegate", { profile: "writer", storyBeatId: "beat-0002", goal: "重写第二节" }),
-			call("read", { path: "text/beat-0002.md" }),
+			call("delegate", {
+				profile: "writer",
+				storyBeatId: "beat-0002",
+				goal: "重写第二节",
+				questions: ["火船由谁照看"],
+			}),
+			(context) => {
+				material = JSON.stringify(context.messages);
+				return call("read", { path: "text/beat-0002.md" });
+			},
 			call("write", { path: "text/beat-0002.md", content: "他把火船折好，藏进袖中最深处。" }),
 			call("submit_task", { summary: "写好了" }),
 			reply("交给 Writer 重写了第二节。"),
 		]);
 		await f.say("第二节交给 Writer 重写", id);
+		assert.match(material, /待核对「火船由谁照看」/u);
 		assert.deepEqual(withoutContext()[1], { count: 0, paths: [] });
 	} finally {
 		await f.close();
@@ -439,19 +449,31 @@ test("搜错截止章是可修正的工具拒绝，按情节取材按实际章�
 			"chapters:\n  - id: chapter-fire\n    beat_ids: [beat-0001]\n  - id: chapter-night\n    beat_ids: [beat-0002]\n",
 		);
 		let refused = "";
+		let searchResult = "",
+			writeContext = "";
 		f.provider.setResponses([
-			call("search", { query: "军杖", through: { textId: "chapter-absent" } }),
+			call("search", { query: "苦肉计", questions: ["杖责五十", "铁索连起来"] }),
+			(context) => {
+				searchResult = lastToolText(context);
+				return call("search", { query: "军杖", through: { textId: "chapter-absent" } });
+			},
 			(context) => {
 				refused = lastToolText(context);
-				return call("write_context", { storyBeatId: "beat-0001" });
+				return call("write_context", { storyBeatId: "beat-0001", questions: ["起火之前谁巡夜"] });
 			},
-			call("write", { path: "text/chapter-fire.md", content: "军杖落下。" }),
+			(context) => {
+				writeContext = lastToolText(context);
+				return call("write", { path: "text/chapter-fire.md", content: "军杖落下。" });
+			},
 			call("write", { path: "text/chapter-night.md", content: "他点起火。" }),
 			reply("写完。"),
 		]);
 		const result = await f.say("续写");
 		assert.equal(result.failure, undefined);
 		assert.match(refused, /chapter-absent/u);
+		assert.match(searchResult, /子问题 1.*的线索/u);
+		assert.match(searchResult, /子问题 .*2 的线索/u);
+		assert.match(writeContext, /待核对「起火之前谁巡夜」.*补读/u);
 		const event = f.project
 			.readSessionEvents(result.sessionId)
 			.map((r) => r.event)

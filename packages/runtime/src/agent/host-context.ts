@@ -205,7 +205,9 @@ async function hostCandidate(
 export async function compileHostContext(
 	project: HostContextProject,
 	taskText: string,
-	options: Pick<WriteContextOptions, "query" | "mode" | "selection" | "rerank"> & { revisionId?: string } = {},
+	options: Pick<WriteContextOptions, "query" | "questions" | "mode" | "selection" | "rerank"> & {
+		revisionId?: string;
+	} = {},
 ): Promise<CompiledHostContext> {
 	const task = parseHostContextTask(taskText);
 	const { revisionId, candidate } = await hostCandidate(project, options.revisionId);

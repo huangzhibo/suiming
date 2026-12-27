@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { compileWriteContext } from "../src/agent/index.js";
+import { estimate } from "../src/agent/write-evidence.js";
 import { artifactIdentityKey, candidateFromOpenStoryFiles, designClosurePaths } from "../src/index.js";
 import { sampleWorkFiles, sampleWorkText } from "./sample-work.js";
 
@@ -177,4 +178,170 @@ test("Write Context 标出本节 Design 与前文各节正文、Design 的字数
 		),
 		"字数不算章题，与对照原作时的口径一样",
 	);
+});
+
+test("写作在同一预算内先给不同问题留原文，出示可核对的原句和补读缺口", async () => {
+	const names = ["甲", "乙", "丙", "丁", "戊"];
+	const prose = [
+		"我已把钥匙交给掌柜。",
+		"他把收据撕成了碎片。",
+		"桥上有人等渡船。",
+		"接缝落在这里。",
+		"房门仍上着锁。",
+	];
+	const candidate = candidateFromOpenStoryFiles(
+		[
+			file("text/index.yaml", `chapters:\n${names.map((_, i) => `  - id: chapter-${i}`).join("\n")}`),
+			...prose.map((line, i) =>
+				file(`text/chapter-${i}.md`, i === 3 ? line.repeat(500) : "天黑。".repeat(40) + line + "下雨。".repeat(34)),
+			),
+		],
+		"evidence",
+	);
+	const options = { query: "钥匙", questions: ["收据"], priorTokenBudget: 340 };
+	const get = (size: number) =>
+		compileWriteContext(candidate, { textId: "chapter-4" }, { ...options, priorTokenBudget: size });
+	const normal = await get(340);
+	assert(normal.priorTokens <= 340);
+	for (const word of ["钥匙", "收据"]) assert(normal.priorTexts.some((h) => h.excerpt.includes(word)));
+	for (const hit of normal.priorTexts) {
+		assert(hit.range && hit.excerptRange.start <= hit.range.start && hit.excerptRange.end >= hit.range.end);
+		const raw = candidate.artifacts.find((a) => a.path === hit.path);
+		assert(raw);
+		assert.equal(
+			hit.excerpt,
+			Array.from(new TextDecoder().decode(raw.bytes)).slice(hit.excerptRange.start, hit.excerptRange.end).join(""),
+		);
+		assert(normal.text.includes(hit.excerpt));
+	}
+	const tiny = await get(20);
+	assert.equal(tiny.priorTexts.length, 0);
+	assert.equal(tiny.priorTokens, 0);
+	assert.match(tiny.text, /补读/u);
+	assert.match(tiny.text, /收据/u);
+	assert.equal(
+		tiny.text.split("## immediate_story_text_input")[1],
+		normal.text.split("## immediate_story_text_input")[1],
+	);
+	await assert.rejects(get(-1), /预算/u);
+	const window = Math.ceil((estimate(`${tiny.systemPrompt}\n\n${tiny.text}`) + 160) / 0.6);
+	const narrow = await compileWriteContext(candidate, { textId: "chapter-4" }, { ...options, contextWindow: window });
+	assert(estimate(`${narrow.systemPrompt}\n\n${narrow.text}`) <= Math.floor(window * 0.6));
+	await assert.rejects(
+		compileWriteContext(
+			candidate,
+			{ textId: "chapter-4" },
+			{ ...options, questions: ["收据".repeat(1000)], contextWindow: window },
+		),
+		{ code: "write_context_too_large" },
+	);
+});
+
+test("作者用情节导航到异名章节，不把设计文案当成原话或带入检索正文", async () => {
+	const candidate = candidateFromOpenStoryFiles(
+		[
+			...sampleWorkFiles(),
+			file(
+				"text/index.yaml",
+				"chapters:\n  - id: chapter-river\n    beat_ids: [beat-0001]\n  - id: chapter-bridge\n  - id: chapter-last\n",
+			),
+			file("text/chapter-river.md", "老将默默解开上衣。木杖落下，血一点点浸透了衣背。"),
+			file("text/chapter-bridge.md", "四野静悄悄。".repeat(440)),
+			file("text/chapter-last.md", "等来了东风。"),
+		],
+		"navigation",
+	);
+	const query = "黄盖为什么当众顶撞周瑜";
+	const { priorTexts } = await compileWriteContext(candidate, { textId: "chapter-last" }, { query });
+	const h = priorTexts.find((hit) => hit.identity.localId === "chapter-river");
+	assert(h);
+	assert(h.channels.includes("navigation"));
+	assert.match(h.excerpt, /木杖落下/u);
+	assert.doesNotMatch(h.excerpt, /黄盖|当众顶撞/u);
+});
+
+test("同一基线反复取材时，重排目录、修改设计和只改原文都立即生效", async () => {
+	const build = (order: string[], word: string, decision: string) =>
+		candidateFromOpenStoryFiles(
+			[
+				file("text/index.yaml", `chapters:\n${order.map((id) => `  - id: chapter-${id}`).join("\n")}`),
+				file("text/chapter-a.md", `昨天${word}。`),
+				file("text/chapter-b.md", "今天水落了。"),
+				file("text/chapter-c.md", "明天风起。"),
+				file("intent/取材.md", `---\ntarget: {text_ids: [chapter-b]}\napplies_to: text\n---\n${decision}`),
+			],
+			"same",
+		);
+	const order = ["a", "b", "c"];
+	const candidate = build(order, "风高", "保留钟声");
+	const get = async () => (await compileWriteContext(candidate, { textId: "chapter-b" })).text;
+	assert.match(await get(), /保留钟声.*昨天风高/su);
+	candidate.artifacts = build(order, "雨急", "保留钟声").artifacts;
+	assert.match(await get(), /昨天雨急/u);
+	candidate.artifacts = build(order, "雨急", "改成蝉声").artifacts;
+	assert.match(await get(), /改成蝉声/u);
+	candidate.artifacts = build(["c", "b", "a"], "雨急", "改成蝉声").artifacts;
+	const prior = (await get()).split("## immediate_story_text_input")[1] ?? "";
+	assert.match(prior, /明天风起/u);
+	assert.doesNotMatch(prior, /昨天雨急/u);
+});
+
+test("等待语义召回时原文被就地修改，写手不能拿到旧稿本的证据", async () => {
+	const candidate = candidateFromOpenStoryFiles(
+		[
+			file("text/index.yaml", "chapters:\n  - id: chapter-a\n  - id: chapter-b\n"),
+			file("text/chapter-a.md", "铜铃落地。".repeat(410)),
+			file("text/chapter-b.md", "墙脚响了。"),
+		],
+		"unstable",
+	);
+	const bytes = candidate.artifacts.find((a) => a.path === "text/chapter-a.md")?.bytes;
+	assert(bytes);
+	await assert.rejects(
+		compileWriteContext(
+			candidate,
+			{ textId: "chapter-b" },
+			{
+				query: "铜铃",
+				mode: "hybrid",
+				embedding: {
+					async encode(texts) {
+						bytes.set(new TextEncoder().encode("风铃"));
+						return texts.map(() => Float32Array.of(1));
+					},
+				},
+				rescan: async () => candidate,
+			},
+		),
+		{ code: "search_input_changed" },
+	);
+});
+
+test("一章承担期待的建立与推进，只找回其中一处时明确提示另一处缺口", async () => {
+	const index = "outline/story/index.yaml";
+	const source = [
+		...sampleWorkFiles().filter((f) => f.path !== index),
+		file(index, sampleWorkText(index).replace("beat-0001, beat-0002", "beat-0001, beat-0003, beat-0002")),
+		file("outline/story/vol-0001/beat-0003.md", "---\ncontracts:\n  advance: [诈降]\n---\n使者展示带漆印的封套。"),
+		file(
+			"text/index.yaml",
+			"chapters:\n  - id: chapter-first\n    beat_ids: [beat-0001, beat-0003]\n  - id: chapter-bridge\n  - id: chapter-last\n    beat_ids: [beat-0002]",
+		),
+		file("text/chapter-bridge.md", "江水奔流。".repeat(400)),
+	];
+	const get = (later: string) =>
+		compileWriteContext(
+			candidateFromOpenStoryFiles(
+				[...source, file("text/chapter-first.md", `黄盖当众顶撞，周瑜下令杖责五十。${later}`)],
+				"shared",
+			),
+			"beat-0002",
+			{ query: "青龙旗" },
+		);
+	const missing = await get("");
+	assert(missing.priorTexts.some((h) => h.referenceRole === "resolve" && h.excerpt.includes("杖责五十")));
+	assert.match(missing.text, /期待 诈降.*beat-0003.*补读.*chapter-first/u);
+	assert.doesNotMatch(missing.text, /期待 诈降.*beat-0001.*补读/u);
+	const both = await get("使者展示带漆印的封套。");
+	assert.doesNotMatch(both.text, /期待 诈降.*补读/u);
 });

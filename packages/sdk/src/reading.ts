@@ -9,12 +9,19 @@ const searchRangeSchema = Type.Object(
 	{ additionalProperties: false },
 );
 export const searchModeSchema = Type.Union([Type.Literal("literal"), Type.Literal("lexical"), Type.Literal("hybrid")]);
+const questions = Type.Optional(
+	Type.Array(Type.String({ minLength: 1 }), {
+		minItems: 1,
+		description: "需要分别核对的子问题，保留原问，按起因与后果、建立与回应等实际需要拆开。逐字查询不用。",
+	}),
+);
 const rerank = Type.Optional(
 	Type.Boolean({ description: "需要细分相似候选时用本地模型精排。额外耗时，默认关闭，逐字查找跳过。" }),
 );
 export const writingOptionsSchema = Type.Object(
 	{
 		query: Type.Optional(Type.String({ minLength: 1, description: "要回查的旧事或创作问题。缺省从情节或接缝取词" })),
+		questions,
 		rerank,
 		mode: Type.Optional(Type.Union([Type.Literal("hybrid"), Type.Literal("lexical")])),
 		selection: Type.Optional(
@@ -36,6 +43,7 @@ export const searchQuerySchema = Type.Object(
 		sourceId: Type.Optional(
 			Type.String({ minLength: 1, description: "只查该 Source 的抽取与笔记。原始材料另用 search_source" }),
 		),
+		questions,
 		rerank,
 		mode: Type.Optional(searchModeSchema),
 		through: Type.Optional(
@@ -73,6 +81,17 @@ export const searchResultSchema = Type.Object(
 					contentSha256: Type.String({ pattern: "^[a-f0-9]{64}$" }),
 					match: Type.Union([Type.Literal("content"), Type.Literal("identity")]),
 					matchedTerms: Type.Array(id),
+					referenceRole: Type.Optional(
+						Type.Union([Type.Literal("resolve"), Type.Literal("latest"), Type.Literal("prior")], {
+							description: "原文由当前期待的回应、最近推进或关联前提引出。",
+						}),
+					),
+					questionIndices: Type.Optional(
+						Type.Array(Type.Integer({ minimum: 0 }), {
+							minItems: 1,
+							description: "这条线索来自哪些子问题，按输入数组从零编号。仅用于定位，未判定答案。",
+						}),
+					),
 					range: Type.Optional(searchRangeSchema),
 					channels: Type.Array(
 						Type.Union([
@@ -81,6 +100,7 @@ export const searchResultSchema = Type.Object(
 							Type.Literal("identity"),
 							Type.Literal("semantic"),
 							Type.Literal("reference"),
+							Type.Literal("navigation"),
 						]),
 						{ minItems: 1 },
 					),
