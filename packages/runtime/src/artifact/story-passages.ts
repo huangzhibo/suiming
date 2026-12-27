@@ -131,11 +131,12 @@ export function matchedPhraseFrequency(hits: readonly { matchedTerms: readonly s
 	return frequency;
 }
 
+export const RANK_OFFSET = 10;
 export function reciprocalRanks(scores: ArrayLike<number>) {
 	const order = Array.from({ length: scores.length }, (_, i) => i).filter((i) => (scores[i] ?? 0) > 0);
 	order.sort((a, b) => (scores[b] as number) - (scores[a] as number));
 	const ranks = new Float64Array(scores.length);
-	for (const [n, i] of order.entries()) ranks[i] = 1 / (10 + n);
+	for (const [n, i] of order.entries()) ranks[i] = 1 / (RANK_OFFSET + n);
 	return ranks;
 }
 

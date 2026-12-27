@@ -13,6 +13,7 @@ import {
 	overlap,
 	type Passage,
 	PassageIndex,
+	RANK_OFFSET,
 	reciprocalRanks,
 } from "./story-passages.js";
 import type { ArtifactCandidate, ArtifactNamespace } from "./types.js";
@@ -182,6 +183,13 @@ function candidates(
 ) {
 	const sparse = index.matches(query);
 	const via = guide && routeToText(index, guide, query);
+	// 换词后可能只剩一个具体细节。若同字只在约 2% 以内的可见篇章出现，最多增加一份语义分，
+	// 补到单路首位为止。已经命中词组或多路强匹配的片段沿用原分数。
+	const rare = new Map<string, boolean>();
+	function unusual(word: string) {
+		if (!rare.has(word)) rare.set(word, index.rarity(word) >= Math.log(50));
+		return rare.get(word);
+	}
 	const items: Ranked[] = sparse.map(({ part, terms, lexical, chapter, identity, exact }, i) => {
 		const semantic = dense?.[i] ?? 0;
 		const channels: SearchChannel[] = [];
@@ -190,8 +198,16 @@ function candidates(
 		if (identity) channels.push("identity");
 		if (semantic) channels.push("semantic");
 		// 整章只补一部分票，保留未命中章级线索的原文入口。精确定位和身份独立优先。
-		const score =
-			lexical + semantic + (lexical || semantic ? chapter * 0.2 : 0) + (exact ? 2 : 0) + (identity ? 1 : 0);
+		const base = lexical + semantic;
+		const detail =
+			semantic &&
+			base < 1 / RANK_OFFSET &&
+			part.doc.identity.kind === "story-text" &&
+			terms.every((t) => Array.from(t).length === 1) &&
+			terms.some(unusual)
+				? Math.min(semantic, 1 / RANK_OFFSET - base)
+				: 0;
+		const score = base + detail + (base ? chapter * 0.2 : 0) + (exact ? 2 : 0) + (identity ? 1 : 0);
 		return { part, terms, score, channels, ...(exact ? { location: exact } : {}) };
 	});
 	if (via) {

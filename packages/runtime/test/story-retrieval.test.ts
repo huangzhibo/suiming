@@ -332,6 +332,38 @@ test("同一章第三处独立证据也可回读，原句优先且码点位置�
 	}
 });
 
+test("换说法时，语义命中和少见的单字相互印证，仍给完整短语留在前面", async () => {
+	const chapters = [
+		...Array.from({ length: 27 }, (_, i) => `第${i}家修鞋铺的徒弟在夜里收拾旧楼梯。${"雨落下来。".repeat(33)}`),
+		"老鲁点燃小半截洋蜡，摸黑上了台阶。" + "他默默等着。".repeat(40),
+		...Array.from({ length: 70 }, (_, i) => `落日西斜，铺子已关门。第${i}页。${"深巷无人。".repeat(75)}`),
+	];
+	const book = candidateFromStoryFiles(
+		"light",
+		chapters.map((text, i) => ({
+			path: `text/chapter-${i}.md`,
+			mediaType: "text/markdown",
+			bytes: utf8.encode(text),
+		})),
+	);
+	const embedding: StoryEmbedder = {
+		async encode(texts, kind) {
+			return texts.map((text) => {
+				const index = chapters.indexOf(text);
+				if (kind === "query") return Float32Array.of(1, 0);
+				if (text.includes("小半截")) return Float32Array.of(1, 0.3);
+				return Float32Array.of(1, index < 0 ? 1 : index < 12 ? 0.2 : 0.6);
+			});
+		},
+	};
+	const query = "夜里是谁把蜡烛拿去给旧楼上的修鞋人照亮楼梯？";
+	const { hits } = await searchStoryCandidate(book, basis, { query, mode: "hybrid", limit: 20 }, { embedding });
+	assert(hits[0]?.excerpt.includes("修鞋铺"));
+	const answer = hits.find((h) => h.excerpt.includes("老鲁"));
+	assert(answer?.matchedTerms.includes("蜡"));
+	assert(answer.channels.includes("semantic"));
+});
+
 test("换说法时可用散在单字找到原文，短词和逐字查找仍保留精度", async () => {
 	const c = story("", "三更，灯灭，僧乃闭门。");
 	const req = { query: "那盏灯熄了以后谁来关门", through: { textId: "chapter-b" } };
