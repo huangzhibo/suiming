@@ -2,9 +2,11 @@ import { BookParseError } from "./book-error.js";
 import { STORY_BEAT_ID_PATTERN, VOLUME_ID_PATTERN } from "./book-patterns.js";
 import { StoryBeatHeaderSchema, StoryIndexYamlSchema } from "./book-schema.js";
 import type { DiagnosticCollector } from "./collector.js";
+import type { StateAssignment } from "./ir/types.js";
 import { parseMarkdownDocument } from "./markdown.js";
 import { flattenReferenceGroups, groupedReferencePointer, type ReferenceGroups } from "./reference-groups.js";
 import { checkedBookSchema } from "./schema-check.js";
+import { splitStatePath } from "./state-projection.js";
 import { validateStoryDependencies } from "./story-dependencies.js";
 
 export { STORY_BEAT_ID_PATTERN, VOLUME_ID_PATTERN } from "./book-patterns.js";
@@ -38,8 +40,10 @@ export interface StoryBeat {
 	volumeId: string;
 	title?: string;
 	refs: string[];
-	/** Derived from compiled hard-state changes; never rendered or persisted as authored refs. */
+	/** 由明确的状态前提和变化派生，不写回作者的 refs。 */
 	stateRefs: string[];
+	/** 必须复核的进入状态，只记读取项，不复制值。 */
+	usesState: Omit<StateAssignment, "value">[];
 	contracts: {
 		open: string[];
 		advance: string[];
@@ -98,7 +102,7 @@ export function parseStoryBeat(volumeId: string, beatId: string, path: string, m
 	if (!VOLUME_ID.test(volumeId)) throw new BookParseError("invalid_document", `卷 id 不合法：${volumeId}`);
 	if (!STORY_BEAT_ID.test(beatId)) throw new BookParseError("invalid_document", `StoryBeat id 不合法：${beatId}`);
 	const document = parseMarkdownDocument(markdown, path);
-	checkedBookSchema(StoryBeatHeaderSchema, document.frontmatter, `${path} frontmatter`, {
+	const header = checkedBookSchema(StoryBeatHeaderSchema, document.frontmatter, `${path} frontmatter`, {
 		path,
 		pointerPrefix: "/frontmatter",
 	});
@@ -181,6 +185,17 @@ export function parseStoryBeat(volumeId: string, beatId: string, path: string, m
 		...(title === undefined ? {} : { title }),
 		refs,
 		stateRefs: [],
+		usesState: (header.uses_state ?? []).map((item, index) => {
+			try {
+				const { scope, path: key } = typeof item === "string" ? { scope: "world", path: item } : item;
+				return { scope, ...splitStatePath(key) };
+			} catch {
+				const message = "uses_state 需要对象和属性，例如 火船.holder";
+				throw new BookParseError("invalid_document", message, [
+					{ path, pointer: `/frontmatter/uses_state/${index}`, message },
+				]);
+			}
+		}),
 		contracts: {
 			open: [...(contractOperations.open ?? [])],
 			advance: [...(contractOperations.advance ?? [])],

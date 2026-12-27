@@ -64,7 +64,11 @@ export interface StoryContract {
 	body: string;
 }
 
-export type IntentTarget = { kind: "book" } | { kind: "range"; fromStoryBeatId: string; toStoryBeatId: string };
+export type IntentTarget =
+	| { kind: "book" }
+	| { kind: "range"; fromStoryBeatId: string; toStoryBeatId: string }
+	| { kind: "texts"; textIds: readonly string[] }
+	| { kind: "after"; textId: string };
 
 export interface CreativeIntent {
 	id: string;
@@ -216,7 +220,7 @@ export function parseCreativeIntent(markdown: string, id: string, path = `intent
 	if (!INTENT_ID.test(id)) throw new BookParseError("invalid_document", `Intent id 不合法：${id}`);
 	requireNfc(id, "Intent id");
 	const document = parseMarkdownDocument(markdown, path);
-	checkedBookSchema(CreativeIntentSchema, document.frontmatter, `${path} frontmatter`, {
+	const header = checkedBookSchema(CreativeIntentSchema, document.frontmatter, `${path} frontmatter`, {
 		path,
 		pointerPrefix: "/frontmatter",
 	});
@@ -225,7 +229,7 @@ export function parseCreativeIntent(markdown: string, id: string, path = `intent
 			{ path, pointer: "/body", message: "Intent 的正文不能为空" },
 		]);
 	}
-	const rawTarget = document.frontmatter.target;
+	const rawTarget = header.target;
 	const styleRefs = [...((document.frontmatter.style_refs as string[] | undefined) ?? [])];
 	const subjects = flattenReferenceGroups((document.frontmatter.subjects as ReferenceGroups | undefined) ?? {});
 	for (const [index, subject] of subjects.entries()) {
@@ -234,14 +238,11 @@ export function parseCreativeIntent(markdown: string, id: string, path = `intent
 	for (const ref of styleRefs) {
 		if (!STYLE_ID.test(ref)) throw new BookParseError("invalid_document", `style_ref 不合法：${ref}`);
 	}
-	const target: IntentTarget =
-		rawTarget === undefined || rawTarget === "book"
-			? { kind: "book" }
-			: {
-					kind: "range",
-					fromStoryBeatId: (rawTarget as Record<string, string>).from_beat_id as string,
-					toStoryBeatId: (rawTarget as Record<string, string>).to_beat_id as string,
-				};
+	let target: IntentTarget;
+	if (rawTarget === undefined || rawTarget === "book") target = { kind: "book" };
+	else if ("text_ids" in rawTarget) target = { kind: "texts", textIds: rawTarget.text_ids };
+	else if ("after_text_id" in rawTarget) target = { kind: "after", textId: rawTarget.after_text_id };
+	else target = { kind: "range", fromStoryBeatId: rawTarget.from_beat_id, toStoryBeatId: rawTarget.to_beat_id };
 	let exactFragments: string[];
 	try {
 		exactFragments = extractExactIntentFragments(document.body, path);

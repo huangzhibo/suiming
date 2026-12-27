@@ -20,7 +20,14 @@ test("Target Story Language 机器结构带 Intent frontmatter 与硬状态属�
 	const guide = renderTargetStoryLanguageSchemaGuide();
 	assert.match(guide, /^## intent\/<intent-id>\.md frontmatter/mu);
 	assert.match(guide, /style_refs: \[<string>, \.\.\.\] # optional/u);
-	assert.match(guide, /target: <"book" \| \{ from_beat_id: <beat-id>, to_beat_id: <beat-id> \}> # optional/u);
+	assert.match(
+		guide,
+		/target: <"book" \| \{ text_ids: \[<text-id>, \.\.\.\] \} \| \{ after_text_id: <text-id> \} \| \{ from_beat_id: <beat-id>, to_beat_id: <beat-id> \}> # optional/u,
+	);
+	assert.match(
+		guide,
+		/uses_state: \[<non-empty string \| \{ scope: <non-empty string>, path: <non-empty string> \}>, \.\.\.\] # optional/u,
+	);
 	assert.match(guide, /^## outline\/story\/index\.yaml/mu);
 	assert.match(guide, /^## world\/characters\/<character-id>\.md frontmatter/mu);
 	assert.match(guide, /dead: 主体 character；值 boolean/u);

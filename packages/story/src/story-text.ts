@@ -29,19 +29,54 @@ export interface StoryTextVerificationResult {
 	failures: StoryTextVerificationFailure[];
 }
 
-/**
- * 这条 Intent 管不管这一节：全书 Intent 管每一节，区间 Intent 管首尾之间（含两端）。写作依据选 Intent、正文时效取
- * Design 闭包、`impact` 找受影响的节都用这一条，三处必须一致——写的时候读到的，才是改了会让正文过时的。
- */
+/** 仅判断故事变化。按阅读顺序约束的要求由 intentTextIds 定位。 */
 export function intentCoversBeat(
 	intent: CreativeIntent,
 	beat: StoryBeat,
 	ordinals: ReadonlyMap<string, number>,
 ): boolean {
 	if (intent.target.kind === "book") return true;
+	if (intent.target.kind !== "range") return false;
 	const from = ordinals.get(intent.target.fromStoryBeatId);
 	const to = ordinals.get(intent.target.toStoryBeatId);
 	return from !== undefined && to !== undefined && beat.ordinal >= from && beat.ordinal <= to;
+}
+
+export function describeIntentTarget({ target }: CreativeIntent): string {
+	switch (target.kind) {
+		case "book":
+			return "全书";
+		case "range":
+			return `${target.fromStoryBeatId} → ${target.toStoryBeatId}`;
+		case "texts":
+			return target.textIds.join("、");
+		case "after":
+			return `${target.textId} 之后（含新增章节）`;
+	}
+}
+
+/** 明确选章绑定身份，开放结尾绑定阅读位置。新章插入时不回写 Intent。 */
+export function intentTextIds(intent: CreativeIntent, story: StoryOutline, order: readonly ReadingChapter[]): string[] {
+	const { target } = intent;
+	const ids = order.map((item) => item.id);
+	if (target.kind === "book") return ids;
+	if (target.kind === "texts" || target.kind === "after") {
+		const chosen = target.kind === "texts" ? target.textIds : [target.textId];
+		for (const id of chosen)
+			if (!ids.includes(id)) throw new SuimError("unknown_intent_text", `${intent.path} 的适用范围找不到章节 ${id}`);
+		return target.kind === "after"
+			? ids.slice(ids.indexOf(target.textId) + 1)
+			: ids.filter((id) => chosen.includes(id));
+	}
+	const from = story.beats.findIndex((b) => b.id === target.fromStoryBeatId);
+	const to = story.beats.findIndex((b) => b.id === target.toStoryBeatId);
+	if (from < 0 || to < from)
+		throw new SuimError(
+			"invalid_intent_range",
+			`${intent.path} 的情节区间不存在或顺序颠倒，${describeIntentTarget(intent)}`,
+		);
+	const beats = new Set(story.beats.slice(from, to + 1).map((b) => b.id));
+	return order.filter((c) => c.beatIds.some((id) => beats.has(id))).map((c) => c.id);
 }
 
 /** 未写完时也能判断已经落过笔的逐字要求。缺章隔开前后文，不能跨缺口拼出一句话。 */
@@ -51,19 +86,22 @@ export function* exactTextChecks(
 	texts: ReadonlyMap<string, string>,
 	order: readonly ReadingChapter[],
 ) {
-	const ordinals = new Map(story.beats.map((beat) => [beat.id, beat.ordinal]));
 	for (const intent of intents) {
+		const covered = new Set(intentTextIds(intent, story, order));
 		if (!intent.exactFragments.length) continue;
-		const beats = new Set(
-			story.beats.filter((beat) => intentCoversBeat(intent, beat, ordinals)).map((beat) => beat.id),
-		);
-		const range =
-			intent.target.kind === "book" ? order : order.filter((item) => item.beatIds.some((id) => beats.has(id)));
+		const range = order.filter((item) => covered.has(item.id));
 		const segments: string[] = [""];
-		for (const item of range) {
+		let complete = range.length > 0;
+		for (const item of order) {
 			const text = texts.get(item.id);
-			if (!text?.trim()) segments.push("");
-			else segments[segments.length - 1] += text;
+			if (!covered.has(item.id)) {
+				segments.push("");
+				continue;
+			}
+			if (!text?.trim()) {
+				segments.push("");
+				complete = false;
+			} else segments[segments.length - 1] += text;
 		}
 		const visible = segments.map(normalizeExactText);
 		for (const [index, fragment] of intent.exactFragments.entries()) {
@@ -72,7 +110,7 @@ export function* exactTextChecks(
 				fragment,
 				index,
 				range,
-				complete: segments.length === 1,
+				complete,
 				present: visible.some((text) => text.includes(normalizeExactText(fragment))),
 			};
 		}

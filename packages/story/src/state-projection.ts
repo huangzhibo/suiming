@@ -62,7 +62,7 @@ function identityIndex(identities: StateIdentities): Map<string, IdentityCandida
 	return index;
 }
 
-function splitStatePath(path: string): { subject: string; property: StateProperty } {
+export function splitStatePath(path: string): { subject: string; property: StateProperty } {
 	for (const property of STATE_PROPERTIES) {
 		const suffix = `.${property}`;
 		if (path.endsWith(suffix) && path.length > suffix.length) {
@@ -191,7 +191,7 @@ function compileInitial(
 	return assignments;
 }
 
-function assignmentRefs(assignment: StateAssignment): string[] {
+function assignmentRefs(assignment: Omit<StateAssignment, "value"> & { value?: StateAssignment["value"] }): string[] {
 	const refs = [assignment.subject];
 	if (typeof assignment.value === "string" && assignment.value !== "none" && assignment.value.includes(":")) {
 		refs.push(assignment.value);
@@ -232,8 +232,24 @@ export function compileStateProjection(
 	}
 
 	const changes: StateProjection["changes"][number][] = [];
+	const secrets = new Set<string>();
 	for (const beat of story.beats) {
 		try {
+			for (const ref of beat.refs) if (ref.startsWith("secret:")) secrets.add(ref);
+			for (const [i, item] of beat.usesState.entries()) {
+				try {
+					item.subject = resolveIdentity(item.subject, PROPERTY_SUBJECT_KINDS[item.property], index, knownRefs);
+					if (item.scope !== "world") {
+						if (item.property !== "revealed") throw new Error("人物与读者的时点依赖只支持秘密是否揭晓");
+						if (item.scope !== "reader")
+							item.scope = resolveIdentity(item.scope, ["character"], index, knownRefs);
+					}
+					if (item.property === "revealed" && !secrets.has(item.subject))
+						throw new Error(`尚未声明秘密 ${item.subject}`);
+				} catch (error) {
+					throw projectionError(`/frontmatter/uses_state/${i}`, error);
+				}
+			}
 			const assignments = [
 				...compileAssignments(beat.changes.world, "world", index, knownRefs, "/frontmatter/changes/world"),
 				...compileAssignments(beat.changes.reader, "reader", index, knownRefs, "/frontmatter/changes/reader"),
@@ -247,7 +263,7 @@ export function compileStateProjection(
 					}
 				}),
 			];
-			beat.stateRefs = [...new Set(assignments.flatMap(assignmentRefs))];
+			beat.stateRefs = [...new Set([...assignments, ...beat.usesState].flatMap(assignmentRefs))];
 			if (assignments.length > 0) changes.push({ storyBeatId: beat.id, assignments });
 		} catch (error) {
 			const message = error instanceof Error ? error.message : "invalid hard-state change";

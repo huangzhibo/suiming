@@ -20,6 +20,7 @@ import {
 	STATE_PROPERTIES,
 	TERMINAL_RESOURCE_PROPERTIES,
 } from "./ir/profile.js";
+import { TEXT_ID_PATTERN } from "./reading-order.js";
 import { STORY_LANGUAGE_DOCS } from "./story-language-docs.js";
 
 interface SchemaNode {
@@ -41,6 +42,7 @@ function nodeOf(schema: TSchema): SchemaNode {
 function patternLabel(pattern: string | undefined): string {
 	if (pattern === VOLUME_ID_PATTERN) return "vol-id";
 	if (pattern === STORY_BEAT_ID_PATTERN) return "beat-id";
+	if (pattern === TEXT_ID_PATTERN) return "text-id";
 	if (pattern === LOCAL_ID_PATTERN) return "local-id";
 	if (pattern === IDENTITY_ID_PATTERN) return "identity-id";
 	return "string";
@@ -60,6 +62,7 @@ function inlineLabel(schema: SchemaNode): string {
 		const choices = schema.anyOf.map(inlineLabel).map((choice) => choice.replace(/^<|>$/gu, ""));
 		return `<${choices.join(" | ")}>`;
 	}
+	if (schema.type === "array") return `[${inlineLabel(schema.items ?? {})}, ...]`;
 	if (schema.type === "object") return inlineObjectLabel(schema);
 	if (schema.type === "string") {
 		if (schema.pattern !== undefined) return `<${patternLabel(schema.pattern)}>`;

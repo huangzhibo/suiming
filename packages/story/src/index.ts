@@ -37,6 +37,7 @@ export { diagnosticDetail, formatDiagnostic, SuimError } from "./errors.js";
 export type { CharacterFamilyProjection, FamilyProjectionLink } from "./family-view.js";
 export { projectCharacterFamily } from "./family-view.js";
 export { extractExactIntentFragments, normalizeExactText } from "./intent-exact.js";
+export { stateKey } from "./ir/holds.js";
 export type {
 	CheckResult,
 	ReferenceKind,
@@ -96,6 +97,7 @@ export {
 	parseResourceMarkdown,
 	parseStoryContractMarkdown,
 } from "./parse-book.js";
+export { buildReadingBasis } from "./reading-basis.js";
 export {
 	CHAPTER_ID_PATTERN,
 	parseTextIndex,
@@ -219,5 +221,11 @@ export type {
 	StoryTextVerificationFailure,
 	StoryTextVerificationResult,
 } from "./story-text.js";
-export { exactTextChecks, intentCoversBeat, verifyStoryText } from "./story-text.js";
+export {
+	describeIntentTarget,
+	exactTextChecks,
+	intentCoversBeat,
+	intentTextIds,
+	verifyStoryText,
+} from "./story-text.js";
 export { parseYaml } from "./yaml.js";

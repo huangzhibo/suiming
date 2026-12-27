@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
 	bindDesignDocuments,
+	buildReadingBasis,
 	checkDesign,
 	intentCoversBeat,
+	intentTextIds,
 	parseCharacterMarkdown,
 	parseCreativeIntent,
 	parseTextIndex,
@@ -145,6 +147,88 @@ test("intentCoversBeat：全书 Intent 覆盖每一节，区间 Intent 只覆盖
 			.map((beat) => beat.id);
 	assert.deepEqual(covered("全书"), ["beat-0001", "beat-0002"]);
 	assert.deepEqual(covered("第二节"), ["beat-0002"]);
+});
+
+test("没有大纲也能约束指定章节或从一章之后延伸，范围随插入和重排分别变化", () => {
+	const story = { beats: [], volumes: [] };
+	const order = ["a", "b", "c"].map((id) => ({ id: `chapter-${id}`, beatIds: [] }));
+	const rule = (target: string) =>
+		parseCreativeIntent(
+			`---\napplies_to: text\ntarget: { ${target} }\n---\n原话。\n\n~~~exact\n欠的两文呢？\n~~~`,
+			"渡钱",
+		);
+	const selected = rule("text_ids: [chapter-a, chapter-c]");
+	const tail = rule("after_text_id: chapter-b");
+	assert.deepEqual(intentTextIds(selected, story, order), ["chapter-a", "chapter-c"]);
+	assert.deepEqual(intentTextIds(tail, story, order), ["chapter-c"]);
+	const inserted = [...order.slice(1), { id: "chapter-new", beatIds: [] }, ...order.slice(0, 1)];
+	assert.deepEqual(intentTextIds(selected, story, inserted), ["chapter-c", "chapter-a"]);
+	assert.deepEqual(intentTextIds(tail, story, inserted), ["chapter-c", "chapter-new", "chapter-a"]);
+	assert.throws(() => intentTextIds(tail, story, order.slice(2)), /chapter-b/u);
+	assert.throws(() => intentTextIds(selected, story, order.slice(1)), /chapter-a/u);
+	const files = order.map(({ id }) => ({ textId: id, text: id === "chapter-b" ? "欠的两文呢？" : "船。" }));
+	assert.equal(verifyStoryText(story, [selected], files, undefined, order).passed, false);
+	assert.equal(verifyStoryText(story, [tail], files.slice(0, 2), undefined, order.slice(0, 2)).passed, true);
+	assert.equal(
+		verifyStoryText(
+			story,
+			[selected],
+			[{ textId: "chapter-a", text: "欠的" }, ...files.slice(1, 2), { textId: "chapter-c", text: "两文呢？" }],
+			undefined,
+			order,
+		).passed,
+		false,
+	);
+});
+
+test("必要的时点依赖只声明属性，绑定身份后不复制当前值", () => {
+	const docs = twoBeatDesignDocuments();
+	const beat = docs.beats[1];
+	assert.ok(beat);
+	beat.markdown = beat.markdown.replace("changes:", "uses_state: [火船.holder]\nchanges:");
+	assert.deepEqual(bindDesignDocuments(docs).story.beats[1]?.usesState, [
+		{ scope: "world", subject: "resource:火船", property: "holder" },
+	]);
+	beat.markdown = beat.markdown.replace("uses_state: [火船.holder]", "uses_state: [假船.holder]");
+	assert.throws(() => bindDesignDocuments(docs), StoryParseError);
+});
+
+test("插叙与重排只改变读者披露，人物知情与世界持有者仍按事件，跨章到最后一章才算披露", () => {
+	const docs = twoBeatDesignDocuments();
+	const first = docs.beats.at(0);
+	const second = docs.beats.at(1);
+	assert.ok(first && second);
+	first.markdown = first.markdown.replace(
+		"changes:",
+		"uses_state: [{scope: reader, path: 苦肉计.revealed}]\nchanges:\n  character:\n    黄盖:\n      苦肉计.revealed: true",
+	);
+	second.markdown = second.markdown.replace(
+		"changes:",
+		"uses_state: [{scope: 'character:黄盖', path: 苦肉计.revealed}, 火船.holder]\nchanges:",
+	);
+	const book = bindDesignDocuments(docs);
+	const past = { id: "chapter-past", beatIds: ["beat-0001"] };
+	const future = { id: "chapter-now", beatIds: ["beat-0002"] };
+	const more = { id: "chapter-end", beatIds: ["beat-0002"] };
+	for (const order of [
+		[past, future],
+		[future, past],
+		[future, past, more],
+	]) {
+		const projection = buildReadingBasis(book, order);
+		assert.deepEqual(
+			projection.inputs(future.id).map((item) => item.value),
+			[true, "character:黄盖"],
+		);
+		assert.deepEqual(
+			projection.inputs(past.id).map((item) => item.value),
+			[order.at(-1) === past ? true : null],
+		);
+		assert.equal(
+			[...projection.state("beat-0001", past.id, "before").values()].some((a) => a.scope === "character:黄盖"),
+			false,
+		);
+	}
 });
 
 test("阅读顺序与情节顺序各自独立，一章可写多个变化，一个变化也可跨章", () => {

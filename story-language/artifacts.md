@@ -56,9 +56,11 @@ chapters:
 
 `chapter-*` 不要求有对应的 Beat。一个 Beat 可跨章，一章也可以关联多个 Beat。关联的 Beat 都要存在。第一次编入原有的 `beat-*` 稿件时可以保留文件名，省略 `beat_ids` 表示关联同名情节，显式空列表表示不再关联。标题用于导航。修改阅读顺序不会改写角色的知情时间或重排状态事件。
 
+写作可直接指定这一章或章内一段，无须补一个占位 Beat。原文摘录以文件起点为零，按 Unicode 码点标记左闭右开区间，包含换行、空白和标题。插入点的起止相同。命中仅说明该稿中确有这些字，不能由对白推出事实，也不能把检索过当作通读过。
+
 Workspace 或 ProjectRevision 可以只包含部分 StoryText，也可以保留尚待校准的完整候选。路径存在和确定性检查通过只说明文件覆盖与机器边界，不是语义接受或审稿结论；文件覆盖与审稿时效都从明确版本派生，不回填正文 frontmatter。
 
-正文的 Design 时效由它最后一次提交时的 Design 闭包（这一章关联的各个 Beat、它们引用的人物 / 地点 / 资源 / World 文档、Contract、适用的 Intent，以及这些 Beat 所在的卷与相邻情节）与当前 Design 的差异派生：闭包没变是 `current`，变了是 `design-changed` 并列出变过的文件，等待影响分析、修订或复核，不自动删除；候选里未提交的正文是 `uncommitted`。正文不必改时，复核的记录就是一份正文审稿：它看过这一节正文与现在的整个闭包（`subjects` 的摘要都对得上），也没有意见落在这一节的正文或 StoryBeat 上，这一节就回到 `current`，并记下是哪份审稿复核的；不为消掉提示去改字。这个状态不证明正文已经符合当前 text Intent 或通过 Review；它是版本派生值，不进入 StoryText 内容。
+正文的 Design 时效由它最后一次提交时的 Design 闭包（这一章关联的各个 Beat、直接依赖的事件、所涉身份与世界、Contract、适用的 Intent、章节与情节的关联，以及必要的进入值等）与当前 Design 的差异派生：闭包没变是 `current`，变了是 `design-changed` 并列出变过的文件，等待影响分析、修订或复核，不自动删除；候选里未提交的正文是 `uncommitted`。正文不必改时，复核的记录就是一份正文审稿：它看过这一节正文与现在的整个闭包（`subjects` 的摘要都对得上），也没有意见落在这一节的正文或 StoryBeat 上，这一节就回到 `current`，并记下是哪份审稿复核的；不为消掉提示去改字。这个状态不证明正文已经符合当前 text Intent 或通过 Review；它是版本派生值，不进入 StoryText 内容。
 
 ## 审稿与历史派生状态
 
@@ -69,7 +71,7 @@ Workspace 或 ProjectRevision 可以只包含部分 StoryText，也可以保留�
   - `layer`：design、text 或 source；
   - `scope` 取 `book`、按阅读顺序排列的正文 id 列表或 `source:<id>`。正文可以按情节选取，记录时落到真正受审的章节。邻章只供检查衔接，不算已审范围；
   - `revision`：审的是哪个 ProjectRevision，审提交前的候选时写 `candidate`。**这只是标签**，不参与时效判定；
-  - `subjects`：审的时候每个主体文件的内容摘要，路径 → `sha256:<hex>`。**时效由它决定**；
+  - `subjects`：审稿主体摘要，路径 → `sha256:<hex>`。有 `uses_state` 的正文还绑定当时用到的进入值。临时回读的接缝、旧文和检索分数不改变审稿范围。
   - `verdict` 与 `findings`：finding 的 wire 字段用 snake_case（`repair_layer`、`source_id`）。每条 `evidence` 必须逐字出自被审文件，写入时校验；Source 审稿锚在抽取文件上时也可以引原作。
 - `source/<id>/notes/<n>.md` 是读过一段原文后留下的交接笔记，格式见 source 主题「笔记与覆盖率」。
 
