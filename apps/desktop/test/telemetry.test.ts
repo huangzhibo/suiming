@@ -68,7 +68,13 @@ test("桌面 OTLP 退出导出最后一批 span，关闭采集不携带输入输
 		closed = true;
 		assert.ok(received.some((s) => s.name === "suiming.turn agent"));
 		assert.ok(received.some((s) => s.name === "suiming.model.call"));
-		assert.ok(received.some((s) => s.name === "suiming.tool read"));
+		assert.ok(
+			received.some(
+				(s) =>
+					s.name === "pi.durable.phase" &&
+					s.attributes.some((a) => a.key === "tool.name" && a.value.stringValue === "read"),
+			),
+		);
 		assert.equal(new Set(received.map((s) => s.traceId)).size, 1);
 		for (const span of received)
 			assert.equal(
@@ -82,7 +88,7 @@ test("桌面 OTLP 退出导出最后一批 span，关闭采集不携带输入输
 			assert.equal(attribute("langfuse.observation.metadata.entrypoint"), "desktop");
 			if (span.name === "suiming.turn agent")
 				assert.equal(attribute("langfuse.observation.metadata.outcome"), "completed");
-			if (["suiming.turn agent", "suiming.model.call", "suiming.tool read"].includes(span.name)) {
+			if (["suiming.turn agent", "suiming.model.call", "pi.durable.phase"].includes(span.name)) {
 				assert.equal(attribute("langfuse.observation.input"), undefined, span.name);
 				assert.equal(attribute("langfuse.observation.output"), undefined, span.name);
 			}

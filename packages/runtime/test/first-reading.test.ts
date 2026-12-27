@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { SuimingHarness } from "../src/agent/suiming-harness.js";
+import { LocalSessionController } from "../src/index.js";
 import { call, fauxGateway, lastToolText, reply, say, withSampleProject } from "./harness-fixtures.js";
 
 const opening = "篙尖没沾水。🔥";
@@ -52,7 +52,7 @@ test("隔离试读只收到指定版本和码点截止处的正文，不带工�
 				{ main: "fresh", reviewer: "editor" },
 			);
 			const result = await say(
-				new SuimingHarness({ project, models }),
+				new LocalSessionController({ project, models }),
 				"母亲已经认出儿子。只读到火焰，会不会把秘密透露得太早？",
 			);
 			assert.equal(result.failure, undefined);
@@ -88,9 +88,9 @@ test("缺章时如实报告缺口，不能跳读后给出完整阅读结论", as
 				],
 				{ main: "main", reviewer: "editor" },
 			);
-			const outcome = await say(new SuimingHarness({ project, models }), "读到第二节。");
+			const outcome = await say(new LocalSessionController({ project, models }), "读到第二节。");
 			assert.equal(outcome.value?.reply, "少了开头。");
-			assert.equal(project.loadExecutionEntities().tasks.length, 0);
+			assert.equal((await project.loadExecutionEntities()).tasks.length, 0);
 		},
 		{ extraFiles: { "text/beat-0002.md": last } },
 	);

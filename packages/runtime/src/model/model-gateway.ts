@@ -4,6 +4,7 @@ import {
 	type AssistantMessageEvent,
 	type AssistantMessageEventStream,
 	type AuthContext,
+	calculateCost,
 	createAssistantMessageEventStream,
 } from "@earendil-works/pi-ai";
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
@@ -56,11 +57,18 @@ export interface ModelCallRuntimeOptions {
 	sessionId?: string;
 }
 
+/** 原始模型请求的两条计数。Pi 的模型用量包括压缩，调用数也要覆盖相同范围。 */
+export interface ConversationBinding {
+	snapshot: ModelBindingSnapshot;
+	begin(): Promise<void>;
+	confirm(): Promise<void>;
+}
+
 export interface BoundModelProfile {
 	readonly snapshot: ModelBindingSnapshot;
-	/** 绑定的 pi-ai Model；只供 SuimingHarness 计算用量与能力边界，不要绕过 stream 自行调用。 */
+	/** 绑定的 pi-ai Model；由 Pi 的会话适配器选择请求参数与上下文窗口。 */
 	readonly model: Model<Api>;
-	/** 唯一的调用入口；引擎内循环与所有观测都走它。需要整条消息时 `await stream(...).result()`。 */
+	/** 独立调用单次模型的接口。与 Pi 共用同一请求适配和观测。 */
 	stream(context: Context, runtime?: ModelCallRuntimeOptions): AssistantMessageEventStream;
 }
 
@@ -159,19 +167,6 @@ function freezeSnapshot(snapshot: ModelBindingSnapshot): ModelBindingSnapshot {
 	return Object.freeze({ ...snapshot, options: snapshot.options });
 }
 
-function callOptions(
-	options: ModelProfileOptions,
-	runtime: ModelCallRuntimeOptions | undefined,
-	telemetryContext: TelemetryContext,
-): ModelsApiStreamOptions<Api> {
-	return {
-		...options,
-		...(runtime?.signal === undefined ? {} : { signal: runtime.signal }),
-		...(runtime?.sessionId === undefined ? {} : { sessionId: runtime.sessionId }),
-		telemetryContext: runtime?.telemetryContext ?? telemetryContext,
-	} as ModelsApiStreamOptions<Api>;
-}
-
 /**
  * 流式调用也进入同一个 suiming.model.call span：把内层流的事件转发到外层流，span 在最终 AssistantMessage 到达时结束。
  * 引擎内循环只走 stream，所以这是模型调用观测的唯一入口。
@@ -182,7 +177,9 @@ function tracedStream(
 	context: Context,
 	modelCallId: string | undefined,
 	purpose: "compaction" | undefined,
-	open: (span: TelemetryContext) => AssistantMessageEventStream,
+	open: () => AssistantMessageEventStream,
+	model: Model<Api>,
+	counter?: ConversationBinding,
 ): AssistantMessageEventStream {
 	const outer = createAssistantMessageEventStream();
 	let terminal: AssistantMessageEvent | undefined;
@@ -219,7 +216,8 @@ function tracedStream(
 		telemetryContext,
 		snapshot,
 		async (span) => {
-			const inner = open(span);
+			await counter?.begin();
+			const inner = open();
 			let completionStarted = false;
 			for await (const event of inner) {
 				if (!completionStarted && ["text_delta", "thinking_delta", "toolcall_delta"].includes(event.type)) {
@@ -227,6 +225,8 @@ function tracedStream(
 					span.setAttributes({ "langfuse.observation.completion_start_time": new Date().toISOString() });
 				}
 				if (event.type === "done" || event.type === "error") {
+					const usage = event.type === "done" ? event.message.usage : event.error.usage;
+					if (usage.totalTokens > 0 && usage.cost.total === 0) calculateCost(model, usage);
 					terminal =
 						event.type === "error" && event.error.errorMessage
 							? {
@@ -241,9 +241,15 @@ function tracedStream(
 				}
 				outer.push(event);
 			}
-			if (terminal?.type === "done") return terminal.message;
-			if (terminal?.type === "error") return terminal.error;
-			return inner.result();
+			const result =
+				terminal?.type === "done"
+					? terminal.message
+					: terminal?.type === "error"
+						? terminal.error
+						: await inner.result();
+			if ((result.stopReason !== "error" && result.stopReason !== "aborted") || result.usage.totalTokens > 0)
+				await counter?.confirm();
+			return result;
 		},
 		{ context, ...(modelCallId === undefined ? {} : { modelCallId }), ...(purpose === undefined ? {} : { purpose }) },
 	).then(
@@ -264,6 +270,55 @@ export interface ModelGatewayOptions {
 
 export class ModelGateway {
 	readonly #models: Models;
+
+	/**
+	 * Pi 每个 Conversation 的 ProviderDoc 给出稳定 sessionId。按这个 ID 路由冻结的参数，
+	 * 即使主模型与 Reviewer 用同一型号也不能串档。Pi 仍拥有请求、取消、压缩与重试。
+	 */
+	forConversations(bindings: ReadonlyMap<string, ConversationBinding>): Models {
+		const call =
+			(purpose?: "compaction"): Models["streamSimple"] =>
+			(model, request, options) => {
+				const counter = options?.sessionId ? bindings.get(options.sessionId) : undefined;
+				if (!counter || counter.snapshot.provider !== model.provider || counter.snapshot.model !== model.id)
+					throw new ModelGatewayError("model_binding_missing", "找不到这段对话的模型配置");
+				const { reasoning: _, telemetry, ...runtime } = options ?? {};
+				return this.#stream(model, counter.snapshot, request, runtime, telemetry, undefined, purpose, counter);
+			};
+		const view: Models = Object.create(this.#models);
+		view.streamSimple = call();
+		const compact = call("compaction");
+		view.completeSimple = (...args) => compact(...args).result();
+		return view;
+	}
+
+	#stream(
+		model: Model<Api>,
+		snapshot: ModelBindingSnapshot,
+		request: Context,
+		options: object,
+		telemetry: TelemetryContext = this.#telemetryContext,
+		modelCallId?: string,
+		purpose?: "compaction",
+		counter?: ConversationBinding,
+	) {
+		return tracedStream(
+			telemetry,
+			snapshot,
+			request,
+			modelCallId,
+			purpose,
+			// 只上报一次带角色、计价和内容策略的模型 observation，Pi 自身已记录任务阶段。
+			() =>
+				this.#models.stream(model, request, {
+					...snapshot.options,
+					...options,
+					telemetry: NOOP_TELEMETRY_CONTEXT,
+				} as ModelsApiStreamOptions<Api>),
+			model,
+			counter,
+		);
+	}
 	readonly #config: NormalizedModelRoutingConfig;
 	readonly #configured: ReadonlySet<string>;
 	readonly #telemetryContext: TelemetryContext;
@@ -381,20 +436,10 @@ export class ModelGateway {
 		return Object.freeze({
 			snapshot,
 			model,
-			stream: (context: Context, runtime?: ModelCallRuntimeOptions) =>
-				tracedStream(
-					runtime?.telemetryContext ?? this.#telemetryContext,
-					snapshot,
-					context,
-					runtime?.modelCallId,
-					runtime?.purpose,
-					(span) =>
-						this.#models.stream(
-							model,
-							context,
-							callOptions(options, { ...runtime, telemetryContext: span }, span),
-						),
-				),
+			stream: (
+				context: Context,
+				{ telemetryContext, modelCallId, purpose, ...runtime }: ModelCallRuntimeOptions = {},
+			) => this.#stream(model, snapshot, context, runtime, telemetryContext, modelCallId, purpose),
 		});
 	}
 }

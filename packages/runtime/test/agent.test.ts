@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -7,7 +8,6 @@ import { type BaseEvent, verifyEvents } from "@ag-ui/client";
 import {
 	createModels,
 	type FauxModelDefinition,
-	fauxAssistantMessage,
 	fauxProvider,
 	fauxText,
 	fauxToolCall,
@@ -16,27 +16,19 @@ import {
 import type { TelemetryContext } from "@earendil-works/pi-telemetry";
 import { EventType, type SessionEventBody } from "@suiming/sdk";
 import { from, lastValueFrom, toArray } from "rxjs";
-import { taskSummaries } from "../src/execution/session-summary.js";
-import { agentTurn } from "../src/agent/agent.js";
 import { productEventSnapshot } from "../src/agent/event-snapshot.js";
-import type { LoopCheckpoint } from "../src/agent/loop.js";
-import type { TurnOptions } from "../src/agent/suiming-harness.js";
-import type { ExecutionStateDelta, SessionRecord } from "../src/index.js";
+import { taskSummaries } from "../src/execution/session-summary.js";
 import {
-	InMemoryExecutionState,
 	LocalProjectService,
+	LocalSessionController,
 	ModelGateway,
 	materializeOpenStoryDirectorySnapshot,
-	SqliteLocalStore,
-	SuimingHarness,
-	SuimingHarnessError,
 	TURN_USAGE_CHECKPOINT_TOKENS,
 	weightedUsage,
 } from "../src/index.js";
-import { assertAgUiConformance, lastToolText } from "./harness-fixtures.js";
+import { fauxAssistantMessage } from "./faux-message.js";
+import { assertAgUiConformance, lastToolText, say as send } from "./harness-fixtures.js";
 import { sampleWorkFiles } from "./sample-work.js";
-
-const CHECKPOINT_MEDIA_TYPE = "application/vnd.suiming.harness-checkpoint+json";
 
 async function fixture(
 	options: {
@@ -56,11 +48,16 @@ async function fixture(
 	models.setProvider(alternate.provider);
 	const profile = { provider: provider.provider.id, model: provider.getModel().id };
 	const gateway = new ModelGateway(models, { profiles: { main: profile, reviewer: profile } });
-	const harness = new SuimingHarness({
+	const harness = new LocalSessionController({
 		...(telemetryContext ? { telemetryContext } : {}),
 		...(options.turnUsageCheckpointTokens === undefined
 			? {}
-			: { turnUsageCheckpointTokens: options.turnUsageCheckpointTokens }),
+			: {
+					usageCheckpoint: async () =>
+						typeof options.turnUsageCheckpointTokens === "function"
+							? options.turnUsageCheckpointTokens()
+							: (options.turnUsageCheckpointTokens as number),
+				}),
 		project,
 		models: gateway,
 	});
@@ -71,12 +68,13 @@ async function fixture(
 		alternate,
 		gateway,
 		harness,
-		/** 作者说一句话（或不说）并跑完一个 turn；缺省新建 session。 */
-		async say(text: string | undefined, sessionId?: string, turn: TurnOptions = {}) {
-			const id = sessionId ?? (await harness.createSession()).id;
-			if (text !== undefined) project.queueInbox(id, text);
-			const outcome = await harness.turn(id, turn, (session) => agentTurn(session));
-			return { sessionId: id, ...outcome };
+		say(text: string, sessionId?: string, options?: Parameters<typeof send>[3]) {
+			return send(harness, text, sessionId, options);
+		},
+		async steer(text: string) {
+			const sessionId = harness.activeSessionIds()[0];
+			assert.ok(sessionId);
+			return harness.send({ text, sessionId, commandId: randomUUID() });
 		},
 		/** Agent 与作者共用一份 checkout：候选就在作品目录里。 */
 		checkoutFile(path: string) {
@@ -260,7 +258,6 @@ test("delete 从候选里真的移除 artifact；删掉仍被引用的文件由 
 test("turn 结束事件带对账：作者几条、意图 / Design / 正文各改了什么、提交了几个版本、还剩几个未提交", async () => {
 	const f = await fixture();
 	try {
-		const id = (await f.harness.createSession()).id;
 		f.provider.setResponses([
 			call("read", { path: "intent/计谋的代价.md" }),
 			call("write", { path: "intent/计谋的代价.md", content: "真相公开必须当场付出不可逆的代价。" }),
@@ -268,7 +265,7 @@ test("turn 结束事件带对账：作者几条、意图 / Design / 正文各改
 			call("write", { path: "text/beat-0001.md", content: "军杖落到第三十下。" }),
 			reply("意图已写回并提交；正文初稿还没提交。"),
 		]);
-		await f.say("真相必须当场付出代价，记进意图", id);
+		const { sessionId: id } = await f.say("真相必须当场付出代价，记进意图");
 		const summaries = () =>
 			f.project
 				.readSessionEvents(id)
@@ -316,14 +313,13 @@ test("对账点名这一轮让哪些审稿过时：审完又改了 Design、没�
 	// 2026-10-19 补：斗破留出第二次，Agent 回复「修订并复审」，最后一轮修改其实没再审，对账里看不出来。
 	const f = await fixture();
 	try {
-		const id = (await f.harness.createSession()).id;
 		f.provider.setResponses([
 			call("review", { layer: "design" }),
 			call("submit_review", { verdict: "pass", summary: "没问题", findings: [], uncovered: [], uncertainties: [] }),
 			call("edit", { path: "outline/story/vol-0001/beat-0001.md", oldText: "杖责五十", newText: "杖责六十" }),
 			reply("审过了，又改了一处。"),
 		]);
-		await f.say("审一下设计，再把杖数改成六十", id);
+		const { sessionId: id } = await f.say("审一下设计，再把杖数改成六十");
 		const summary = f.project
 			.readSessionEvents(id)
 			.map((record) => record.event)
@@ -351,7 +347,6 @@ test("审 → 改 → 复审通过：被复审取代的第一份审稿不算过�
 	// 2026-10-21 原创长篇第一次写设计：复审通过了，对账仍报第一份审稿过时，与回复对不上。
 	const f = await fixture();
 	try {
-		const id = (await f.harness.createSession()).id;
 		const verdict = (value: string) => ({
 			verdict: value,
 			summary: "审过",
@@ -367,7 +362,7 @@ test("审 → 改 → 复审通过：被复审取代的第一份审稿不算过�
 			call("submit_review", verdict("pass")),
 			reply("改完复审过了。"),
 		]);
-		await f.say("审一下设计，把杖数改成六十，再复审", id);
+		const { sessionId: id } = await f.say("审一下设计，把杖数改成六十，再复审");
 		const summary = f.project
 			.readSessionEvents(id)
 			.map((record) => record.event)
@@ -400,7 +395,6 @@ test("对账点名根 Agent 没取写作依据就整篇写入的正文；取过 
 	// 再用 118 次 edit 凑篇幅；写作方法与硬边界只跟着 Write Context 到，没人发现它跳过了。
 	const f = await fixture();
 	try {
-		const id = (await f.harness.createSession()).id;
 		f.provider.setResponses([
 			call("write_context", { storyBeatId: "beat-0001" }),
 			call("write", { path: "text/beat-0001.md", content: "军杖落下，周瑜就坐在帐前。" }),
@@ -409,7 +403,7 @@ test("对账点名根 Agent 没取写作依据就整篇写入的正文；取过 
 			call("edit", { path: "text/beat-0001.md", oldText: "周瑜就坐在帐前", newText: "周瑜背过身去" }),
 			reply("两节都写了。"),
 		]);
-		await f.say("写前两节", id);
+		const { sessionId: id } = await f.say("写前两节");
 		const withoutContext = () =>
 			f.project
 				.readSessionEvents(id)
@@ -436,15 +430,14 @@ test("对账点名根 Agent 没取写作依据就整篇写入的正文；取过 
 	}
 });
 
-test("作者消息后的状态附注在取走消息时现算；开场写明是会话开始时的快照", async () => {
+test("作者消息后的状态附注以 Pi 接收时间为准；开场写明是会话开始时的快照", async () => {
 	const f = await fixture();
 	try {
-		const id = (await f.harness.createSession()).id;
 		f.provider.setResponses([
 			call("read", { path: "intent/计谋的代价.md" }),
 			async () => {
 				// turn 进行中作者又说了一句：它在 Agent 改过文件之后才进消息列表。
-				f.project.queueInbox(id, "补充：代价要当场兑现");
+				await f.steer("补充：代价要当场兑现");
 				return call("write", { path: "intent/计谋的代价.md", content: "真相公开须承担不可逆代价。" });
 			},
 			async (context) => {
@@ -453,11 +446,11 @@ test("作者消息后的状态附注在取走消息时现算；开场写明是�
 				assert.match(opening, /会话开始时的作品快照/u, "开场不再自称「本轮起点」的权威状态");
 				const last = JSON.stringify(context.messages.at(-1));
 				assert.match(last, /补充：代价要当场兑现/u);
-				assert.match(last, /候选里未提交的文件 1 个/u, "附注反映取走消息时的候选，不是 turn 开始时的");
+				assert.match(last, /候选里未提交的文件 0 个/u, "Pi 收到补充后工具才写入，历史附注不随之改写");
 				return reply("已改意图，代价当场兑现。");
 			},
 		]);
-		const outcome = await f.say("改一下意图", id);
+		const outcome = await f.say("改一下意图");
 		assert.equal(outcome.value?.reply, "已改意图，代价当场兑现。");
 	} finally {
 		await f.close();
@@ -471,7 +464,6 @@ test("说完就停；同一 session 的下一句接着消息列表，新 session
 		const first = await f.say("讨论黄盖诈降的代价，不修改作品");
 		assert.equal(first.session.status, "idle");
 		assert.equal(first.session.turn, 1);
-		assert.equal(first.value?.stop, "model_stopped");
 		assert.equal(first.value?.reply, "可选方案：让黄盖主动挨打诈降，并承担被自己人误会的代价。");
 		assert.equal(f.provider.state.callCount, 1);
 		assert.equal((await f.project.history()).length, 1);
@@ -482,13 +474,13 @@ test("说完就停；同一 session 的下一句接着消息列表，新 session
 				assert.match(input, /讨论黄盖诈降的代价/);
 				assert.match(input, /承担失去信任的代价/);
 				assert.match(input, /这个方案还有什么问题/);
-				assert.match(input, /\[系统附注：当前版本/, "作者消息后面附确定性状态行");
+				assert.match(input, /\[系统附注：收到这条消息时，版本/, "作者消息后面附确定性状态行");
 				return reply("需要补足黄盖为何愿意承担这个代价的依据。");
 			},
 		]);
 		const second = await f.say("这个方案还有什么问题？", first.sessionId);
 		assert.equal(second.session.turn, 2);
-		assert.equal(second.session.inboxSequence, 2);
+		assert.equal((await f.project.readInbox(first.sessionId)).length, 2);
 		assert.equal((await f.project.history()).length, 1);
 		const events = f.project.readSessionEvents(first.sessionId);
 		const started = events.flatMap((item) => (item.event.type === "RUN_STARTED" ? [item.event] : []));
@@ -507,7 +499,7 @@ test("说完就停；同一 session 的下一句接着消息列表，新 session
 		]);
 		const separate = await f.say("我们聊聊叙事节奏");
 		assert.notEqual(separate.sessionId, first.sessionId);
-		assert.equal(f.project.loadExecutionEntities().sessions.length, 2);
+		assert.equal((await f.project.loadExecutionEntities()).sessions.length, 2);
 	} finally {
 		await f.close();
 	}
@@ -516,11 +508,10 @@ test("说完就停；同一 session 的下一句接着消息列表，新 session
 test("turn 进行中作者补一句：模型停下时 inbox 有新消息就在同一 turn 里继续；turn 结束后的消息等下一个 turn", async () => {
 	const f = await fixture();
 	try {
-		const id = (await f.harness.createSession()).id;
 		const correction = "请改为分析黄盖的选择";
 		f.provider.setResponses([
 			async () => {
-				f.project.queueInbox(id, correction);
+				await f.steer(correction);
 				return reply("旧回答");
 			},
 			async (context) => {
@@ -532,30 +523,29 @@ test("turn 进行中作者补一句：模型停下时 inbox 有新消息就在�
 				return reply("黄盖主动选择挨打诈降");
 			},
 		]);
-		const outcome = await f.say("讨论赤壁", id);
+		const outcome = await f.say("讨论赤壁");
 		assert.equal(outcome.value?.reply, "黄盖主动选择挨打诈降");
 		assert.equal(f.provider.state.callCount, 2);
-		assert.equal(outcome.session.inboxSequence, 2);
-		assert.ok(JSON.stringify(f.project.readSessionEvents(id)).includes(correction), "事件里是作者原话");
-		f.project.queueInbox(id, "停下之后说的");
-		assert.equal(f.harness.session(id).status, "idle");
-		assert.equal(f.harness.pendingInbox(id), 1, "turn 结束后的消息留给下一个 turn");
+		assert.equal((await f.project.readInbox(outcome.sessionId)).length, 2);
+		assert.ok(
+			JSON.stringify(f.project.readSessionEvents(outcome.sessionId)).includes(correction),
+			"事件里是作者原话",
+		);
 	} finally {
 		await f.close();
 	}
 });
 
 test("子任务运行中作者发消息：子任务看不到，交付之后根 Agent 在下一次请求里接着工具结果读到", async () => {
-	// 作者插话只进根 Agent 的消息列表（Harness 设计第 4 节「steering 只给根 Agent」）：子任务的 loop 不接 inbox，
+	// 作者插话只进根 Agent 的消息列表。Pi 子对话只接收被委派的要求，
 	// 插话不会混进 Worker 的上下文，也不会因为子任务在跑而丢掉。
 	const f = await fixture();
 	try {
-		const id = (await f.harness.createSession()).id;
 		const aside = "顺便把阚泽也看一下";
 		f.provider.setResponses([
 			call("delegate", { goal: "读黄盖的人物档后交付", profile: "main" }),
 			async () => {
-				f.project.queueInbox(id, aside);
+				await f.steer(aside);
 				return call("read", { path: "world/characters/黄盖.md" });
 			},
 			async (context) => {
@@ -570,52 +560,11 @@ test("子任务运行中作者发消息：子任务看不到，交付之后根 A
 				return reply("黄盖看过了，接着看阚泽");
 			},
 		]);
-		const outcome = await f.say("让子任务看看黄盖", id);
+		const outcome = await f.say("让子任务看看黄盖");
 		assert.equal(outcome.failure, undefined);
 		assert.equal(outcome.value?.reply, "黄盖看过了，接着看阚泽");
 		assert.equal(f.provider.state.callCount, 4);
-		assert.equal(outcome.session.inboxSequence, 2, "两条作者消息都在这一个 turn 里取走");
-	} finally {
-		await f.close();
-	}
-});
-
-test("提交产生新版本之后，之前读的大文件在请求里折成头尾；没产生新版本的提交不算边界", async () => {
-	const f = await fixture();
-	try {
-		await mkdir(join(f.root, "notes"));
-		await writeFile(join(f.root, "notes/赤壁长注.md"), `# 赤壁长注\n\n${"黄盖诈降，阚泽献书。".repeat(600)}`);
-		const reads = (context: { messages: readonly { role: string; content?: unknown }[] }) =>
-			context.messages
-				.filter((message) => message.role === "toolResult")
-				.map((message) => (message.content as { type: string; text?: string }[])[0]?.text ?? "")
-				.filter((text) => text.includes("赤壁长注"));
-		const read = () => call("read", { path: "notes/赤壁长注.md" });
-		f.provider.setResponses([
-			read(),
-			call("read", { path: "intent/计谋的代价.md" }),
-			call("write", { path: "intent/计谋的代价.md", content: "揭示真相必须让选择者承担不可逆的后果。" }),
-			call("commit", { summary: "记下计谋的代价" }),
-			async (context) => {
-				const [first] = reads(context);
-				assert.match(
-					first ?? "",
-					/^\[已折叠：上一个边界（新一轮或提交）之前的 read \{"path":"notes\/赤壁长注\.md"\}/u,
-				);
-				return read();
-			},
-			call("commit", { summary: "没有新改动" }),
-			async (context) => {
-				const [first, second] = reads(context);
-				assert.match(first ?? "", /^\[已折叠/u);
-				assert.match(second ?? "", /^1: # 赤壁长注/u, "没产生新版本的提交不是边界，之后重读的仍是全文");
-				assert.match(JSON.stringify(context.messages), /没有产生新版本/u);
-				return reply("提交了一个版本，第二次没有改动");
-			},
-		]);
-		const outcome = await f.say("读长注，记下代价并提交");
-		assert.equal(outcome.failure, undefined);
-		assert.equal(f.provider.state.callCount, 7);
+		assert.equal((await f.project.readInbox(outcome.sessionId)).length, 2);
 	} finally {
 		await f.close();
 	}
@@ -629,7 +578,6 @@ test("连续重复同一被拒绝动作：turn 以 run_no_progress 结束回 idl
 		assert.equal(stuck.failure?.code, "run_no_progress");
 		assert.equal(stuck.session.status, "idle");
 		assert.equal(stuck.session.lastFailure?.code, "run_no_progress");
-		assert.equal(stuck.session.lease, undefined);
 		f.provider.setResponses([
 			async (context) => {
 				assert.match(JSON.stringify(context.messages), /停止寻找不存在/);
@@ -767,7 +715,6 @@ test("没单独配置的子任务角色跟随这次对话选的模型；单独�
 	const f = await fixture();
 	try {
 		const chosen = { provider: f.alternate.provider.id, model: f.alternate.getModel().id };
-		const session = await f.harness.createSession({ model: chosen });
 		f.alternate.setResponses([
 			call("delegate", { goal: "写这一节", profile: "writer", storyBeatId: "beat-0001" }),
 			call("submit_task", { summary: "写好了" }),
@@ -779,10 +726,13 @@ test("没单独配置的子任务角色跟随这次对话选的模型；单独�
 		f.provider.setResponses([
 			call("submit_review", { verdict: "pass", summary: "没问题", findings: [], uncovered: [], uncertainties: [] }),
 		]);
-		const outcome = await f.say("写第一节，再审一遍设计", session.id);
+		const outcome = await f.say("写第一节，再审一遍设计", undefined, { model: chosen });
 		assert.equal(outcome.failure, undefined);
 		const providerOf = new Map(
-			f.project.loadExecutionEntities().tasks.map((task) => [task.model?.modelProfileId, task.model?.provider]),
+			(await f.project.loadExecutionEntities()).tasks.map((task) => [
+				task.model?.modelProfileId,
+				task.model?.provider,
+			]),
 		);
 		assert.deepEqual(Object.fromEntries(providerOf), {
 			writer: chosen.provider,
@@ -807,7 +757,7 @@ test("子任务的开场输入就过了压缩线：一次请求都不发，作�
 		const models = createModels();
 		models.setProvider(f.provider.provider);
 		const id = f.provider.provider.id;
-		const harness = new SuimingHarness({
+		const harness = new LocalSessionController({
 			project: f.project,
 			models: new ModelGateway(models, {
 				profiles: { main: { provider: id, model: "roomy" }, reviewer: { provider: id, model: "cramped" } },
@@ -823,9 +773,7 @@ test("子任务的开场输入就过了压缩线：一次请求都不发，作�
 				return reply("审稿放不下，先拆小");
 			},
 		]);
-		const session = await harness.createSession();
-		f.project.queueInbox(session.id, "审一遍设计");
-		const outcome = await harness.turn(session.id, {}, (handle) => agentTurn(handle));
+		const outcome = await send(harness, "审一遍设计");
 		assert.equal(outcome.failure, undefined, "不掀掉根 Agent 这一轮");
 		assert.match(rejection, /delegation_too_large/u);
 		assert.match(rejection, /拆小/u);
@@ -835,7 +783,7 @@ test("子任务的开场输入就过了压缩线：一次请求都不发，作�
 		assert.doesNotMatch(rejection, /resume_task/u, "开场超窗需要缩小范围，不建议原样续做");
 		assert.equal(f.provider.state.callCount, 2, "子任务一次请求都没发");
 		assert.deepEqual(
-			f.project.loadExecutionEntities().tasks.map((task) => [task.kind, task.status]),
+			(await f.project.loadExecutionEntities()).tasks.map((task) => [task.kind, task.status]),
 			[["reviewer", "failed"]],
 		);
 	} finally {
@@ -849,7 +797,6 @@ test("子任务按 AG-UI 的 subagent 发事件：开始、完成、挂起与续
 	// 校验器就是桌面用的官方客户端里的那个（verifyEvents）：不合规的流在桌面上整条报错停下。
 	const f = await fixture({ turnUsageCheckpointTokens: 50_000 });
 	try {
-		const id = (await f.harness.createSession()).id;
 		f.provider.setResponses([
 			call("delegate", { goal: "读黄盖的人物档后交付", profile: "main" }),
 			fauxAssistantMessage([fauxText("读过了"), fauxToolCall("submit_task", { summary: "黄盖读过了" })]),
@@ -857,7 +804,7 @@ test("子任务按 AG-UI 的 subagent 发事件：开始、完成、挂起与续
 			call("delegate", { goal: "再读阚泽的人物档", profile: "main" }),
 			expensive(fauxToolCall("read", { path: "world/characters/阚泽.md" })),
 		]);
-		await f.say("先读黄盖", id);
+		const { sessionId: id } = await f.say("先读黄盖");
 		const stopped = await f.say("再读阚泽", id);
 		assert.equal(stopped.failure?.code, "turn_usage_checkpoint");
 		f.provider.setResponses([
@@ -879,7 +826,7 @@ test("子任务按 AG-UI 的 subagent 发事件：开始、完成、挂起与续
 				...records.slice(at).map((record) => record.event),
 			]);
 
-		assert.equal(f.project.loadExecutionEntities().tasks.length, 2, "两个子任务，第二个续跑而不是重派");
+		assert.equal((await f.project.loadExecutionEntities()).tasks.length, 2, "两个子任务，第二个续跑而不是重派");
 		const [first, second] = [
 			...new Set(
 				events.flatMap((event) => (event.type === EventType.SUBAGENT_STARTED ? [event.subagentRunId] : [])),
@@ -935,7 +882,7 @@ test("用量检查点与模型价格无关、根与子任务合计；落在子�
 		assert.equal(stopped.failure?.code, "turn_usage_checkpoint");
 		assert.doesNotMatch(stopped.failure?.message ?? "", /\$/u, "目录价为 0 就不报花费");
 		assert.equal(f.provider.state.callCount, 2);
-		const [task] = f.project.loadExecutionEntities().tasks;
+		const [task] = (await f.project.loadExecutionEntities()).tasks;
 		assert.equal(task?.status, "interrupted", "不是子任务失败：父模型收到失败会重派一个，从头再花一遍");
 		f.provider.setResponses([
 			async (context) => {
@@ -955,7 +902,7 @@ test("用量检查点与模型价格无关、根与子任务合计；落在子�
 		]);
 		const next = await f.say("继续", stopped.sessionId);
 		assert.equal(next.failure, undefined);
-		const tasks = f.project.loadExecutionEntities().tasks;
+		const tasks = (await f.project.loadExecutionEntities()).tasks;
 		assert.equal(tasks.length, 1, "续跑的是同一个子任务，不是重派一个");
 		assert.equal(tasks[0]?.status, "completed");
 		assert.equal(f.provider.state.callCount, 5);
@@ -1033,7 +980,7 @@ test("Agent 直接修改与阶段提交，不强制 Review 或子任务；不属
 		]);
 		const outcome = await f.say("强化后果，顺便写个统计脚本");
 		assert.equal(outcome.failure, undefined);
-		assert.equal(f.project.loadExecutionEntities().tasks.length, 0);
+		assert.equal((await f.project.loadExecutionEntities()).tasks.length, 0);
 		assert.equal((await f.project.history()).length, 2);
 		const files = await f.project.exportRevision();
 		assert.equal(
@@ -1091,14 +1038,14 @@ test("Agent 按模型决定调用独立 Review，结论随工具结果直接回�
 				assert.equal(handoff.verdict, "pass");
 				assert.equal(handoff.summary, "因果与代价一致");
 				assert.match(handoff.reviewPath, /^review\/design-/u);
-				assert.equal("resultObjectId" in handoff, false, "执行对象的 id 不交给模型：没有工具能用它");
+				assert.equal("resultEntryId" in handoff, false, "Pi 内部记录号不交给模型，回看交付用 taskId");
 				return call("commit", { summary: "采纳候选" });
 			},
 			reply("修改、独立审查与提交完成"),
 		]);
 		const outcome = await f.say("改好后独立审查");
 		assert.equal(outcome.failure, undefined);
-		const tasks = f.project.loadExecutionEntities().tasks;
+		const tasks = (await f.project.loadExecutionEntities()).tasks;
 		assert.deepEqual(
 			tasks.map((task) => [task.kind, task.status]),
 			[["reviewer", "completed"]],
@@ -1147,7 +1094,7 @@ test("Reviewer 交的引文在被审文件里找不到：拒绝回到 Reviewer �
 		const outcome = await f.say("独立审一下人物档");
 		assert.equal(outcome.failure, undefined);
 		assert.deepEqual(
-			f.project.loadExecutionEntities().tasks.map((task) => [task.kind, task.status]),
+			(await f.project.loadExecutionEntities()).tasks.map((task) => [task.kind, task.status]),
 			[["reviewer", "completed"]],
 		);
 		const reviews = (await readdir(join(f.root, "review"))).filter((name) => name.startsWith("design-"));
@@ -1189,7 +1136,7 @@ test("子任务带一句给作者看的标题：委派时给的 title，没给�
 		]);
 		const outcome = await f.say("分头看一下");
 		assert.equal(outcome.failure, undefined);
-		const execution = f.project.loadExecutionEntities();
+		const execution = await f.project.loadExecutionEntities();
 		assert.deepEqual(
 			taskSummaries(execution, outcome.session.id).map((task) => [task.kind, task.title]),
 			[
@@ -1222,7 +1169,7 @@ test("委派的子任务没交付：失败回到父模型手里作为工具错�
 		assert.equal(outcome.failure, undefined);
 		assert.equal(outcome.session.status, "idle");
 		assert.equal(f.provider.state.callCount, 5);
-		const tasks = f.project.loadExecutionEntities().tasks;
+		const tasks = (await f.project.loadExecutionEntities()).tasks;
 		assert.equal(tasks.length, 1);
 		assert.equal(tasks[0]?.kind, "main");
 		assert.equal(tasks[0]?.status, "failed");
@@ -1232,56 +1179,9 @@ test("委派的子任务没交付：失败回到父模型手里作为工具错�
 	}
 });
 
-test("模型回复没收到进程就退出：下一句作废那次请求、记一次未确认调用，不停下等作者；换了模型照样接着原对话", async () => {
-	const f = await fixture();
-	try {
-		const id = (await f.harness.createSession()).id;
-		const save = f.project.saveExecutionObject.bind(f.project);
-		let crash = true;
-		f.project.saveExecutionObject = async (mediaType, bytes) => {
-			if (crash && mediaType === CHECKPOINT_MEDIA_TYPE) {
-				const checkpoint = (await f.harness.checkpoints.read(bytes)) as { loop: LoopCheckpoint };
-				if (checkpoint.loop.calls.some((item) => item.state === "received")) {
-					crash = false;
-					throw new Error("process exited before response persistence");
-				}
-			}
-			return save(mediaType, bytes);
-		};
-		f.provider.setResponses([reply("没存上的回答")]);
-		const first = await f.say("讨论作品", id);
-		assert.equal(first.session.status, "idle", "普通故障回 idle 记一句");
-		assert.match(first.failure?.message ?? "", /process exited/);
-
-		const alternate = (
-			await f.gateway.bind("main", { provider: f.alternate.provider.id, model: f.alternate.getModel().id })
-		).snapshot;
-		f.alternate.setResponses([
-			async (context) => {
-				const encoded = JSON.stringify(context.messages);
-				assert.match(encoded, /讨论作品/);
-				assert.match(encoded, /换个模型接着说/);
-				assert.doesNotMatch(encoded, /没存上的回答/);
-				return reply("新模型接着原对话");
-			},
-		]);
-		const next = await f.say("换个模型接着说", id, { model: alternate });
-		assert.equal(next.failure, undefined);
-		assert.equal(next.session.status, "idle");
-		assert.equal(next.value?.reply, "新模型接着原对话");
-		assert.equal(next.session.model?.provider, f.alternate.provider.id);
-		assert.equal(f.provider.state.callCount, 1, "作废的请求不按旧输入补发");
-		assert.equal(next.session.usage?.calls, 2, "作废的那次可能已经计费，照记一次调用");
-		assert.equal(next.session.usage?.confirmedCalls, 1);
-	} finally {
-		await f.close();
-	}
-});
-
 test("工具参数形状不对（真实 provider 把数组序列化成了字符串）是回到模型手里的拒绝，turn 不崩，改正后照常完成", async () => {
 	// AGENTS.md 测试纪律：真实 provider 暴露的每种 malformed output 都要有等价回归，由 tool contract 拒绝。
-	// qwen3.8-max 把 union 下的数组写成字符串（packages/runtime/AGENTS.md「模型与凭据」）；loop 的
-	// invalid_tool_arguments 原来没有任何测试触发。
+	// qwen3.8-max 把 union 下的数组写成字符串（packages/runtime/AGENTS.md「模型与凭据」）。工具扩展必须在执行前拒绝。
 	const f = await fixture();
 	try {
 		f.provider.setResponses([
@@ -1303,40 +1203,9 @@ test("工具参数形状不对（真实 provider 把数组序列化成了字符�
 	}
 });
 
-test("执行命令只写自己改动的行：一个 turn 里整份导出与整份重读执行状态的次数与工具轮数无关", async (t) => {
-	// 每条命令都整份克隆、整份重读时，成本随项目历史平方增长：100 轮后单轮簿记从 0.1 秒涨到 0.6 秒
-	// （docs/validation/2026-10-01-harness-review F1）。计次数而不计时：与机器负载无关。
-	const exported = t.mock.method(InMemoryExecutionState.prototype, "exportSnapshot");
-	const loaded = t.mock.method(SqliteLocalStore.prototype, "loadExecutionEntities");
-	const run = async (rounds: number) => {
-		const f = await fixture();
-		try {
-			const id = (await f.harness.createSession()).id;
-			f.provider.setResponses([
-				// 两个文件交替读：同一动作同一结果连续三次会被当成空转停下（run_no_progress）。
-				...Array.from({ length: rounds }, (_, index) =>
-					call("read", { path: index % 2 === 0 ? "intent/计谋的代价.md" : "world/characters/黄盖.md" }),
-				),
-				reply("读完了"),
-			]);
-			exported.mock.resetCalls();
-			loaded.mock.resetCalls();
-			const outcome = await f.say("反复读意图", id);
-			assert.equal(outcome.value?.reply, "读完了");
-			return { exported: exported.mock.callCount(), loaded: loaded.mock.callCount() };
-		} finally {
-			await f.close();
-		}
-	};
-	// 2 轮对 6 轮就看得出次数随不随轮数变；原来跑 20 轮，只是多花时间（2026-10-04 测试审查）。
-	const few = await run(2);
-	assert.deepEqual(await run(6), few);
-});
-
 test("interrupt：打断的 turn 回 idle 不记故障；消息列表与候选文件保留，下一句接着跑", async () => {
 	const f = await fixture();
 	try {
-		const id = (await f.harness.createSession()).id;
 		const controller = new AbortController();
 		f.provider.setResponses([
 			call("read", { path: "intent/计谋的代价.md" }),
@@ -1346,7 +1215,8 @@ test("interrupt：打断的 turn 回 idle 不记故障；消息列表与候选�
 				return call("read", { path: "intent/计谋的代价.md" });
 			},
 		]);
-		const outcome = await f.say("修改意图", id, { signal: controller.signal });
+		const outcome = await f.say("修改意图", undefined, { signal: controller.signal });
+		const id = outcome.sessionId;
 		assert.equal(outcome.session.status, "idle");
 		assert.equal(outcome.failure, undefined);
 		const summary = f.project
@@ -1356,11 +1226,7 @@ test("interrupt：打断的 turn 回 idle 不记故障；消息列表与候选�
 		assert.ok(summary?.type === "ACTIVITY_SNAPSHOT");
 		assert.equal((summary.content as { stopped?: boolean }).stopped, true, "停下的 turn 在对账里标出来");
 		assert.equal(outcome.session.lastFailure, undefined);
-		assert.equal(outcome.session.lease, undefined);
 		assert.match(await f.checkoutFile("intent/计谋的代价.md"), /不可逆代价/);
-		await assert.rejects(f.say("已打断的 signal 不能再开 turn", id, { signal: controller.signal }), {
-			code: "run_interrupted",
-		});
 		f.provider.setResponses([
 			async (context) => {
 				const encoded = JSON.stringify(context.messages);
@@ -1376,48 +1242,11 @@ test("interrupt：打断的 turn 回 idle 不记故障；消息列表与候选�
 	}
 });
 
-test("interrupt：停止落在请求记为已发出、实际还没发出时，下一句照常回答并带上新消息", async () => {
-	const f = await fixture();
-	try {
-		const id = (await f.harness.createSession()).id;
-		const controller = new AbortController();
-		const save = f.project.saveExecutionObject.bind(f.project);
-		f.project.saveExecutionObject = async (mediaType, bytes) => {
-			const saved = await save(mediaType, bytes);
-			if (mediaType === CHECKPOINT_MEDIA_TYPE) {
-				const checkpoint = (await f.harness.checkpoints.read(bytes)) as { loop: LoopCheckpoint };
-				if (checkpoint.loop.calls.at(-1)?.state === "effect_pending")
-					controller.abort(new Error("作者停止了当前回复"));
-			}
-			return saved;
-		};
-		f.provider.setResponses([
-			async (context) => {
-				const encoded = JSON.stringify(context.messages);
-				assert.match(encoded, /分析这个选择/, "停止前那句还在消息列表里");
-				assert.match(encoded, /接着说/, "停止后的新消息进了这次请求");
-				return reply("接着停下前的分析继续");
-			},
-		]);
-		const stopped = await f.say("分析这个选择", id, { signal: controller.signal });
-		assert.equal(stopped.session.status, "idle");
-		assert.equal(stopped.failure, undefined);
-		assert.equal(f.provider.state.callCount, 0, "停在发出之前，请求没有发生");
-		const next = await f.say("接着说", id);
-		assert.equal(next.session.status, "idle", "作者自己的停止不能变成「模型请求结果待确认」");
-		assert.equal(next.value?.reply, "接着停下前的分析继续");
-		assert.equal(f.provider.state.callCount, 1, "不先重发停下前那次没发出的请求");
-	} finally {
-		await f.close();
-	}
-});
-
 test("作者停下正在跑的子任务再说一句：根 Agent 先看到子任务被打断和新的话，由它决定续不续，不先按旧目标把它跑完", async () => {
 	// 2026-10-05 审查：Harness 设计第 4 节说「要改子任务的方向就 interrupt」，实际下一条消息一到，被打断的子任务
 	// 先按旧目标续跑完，根 Agent 之后才读到新消息。作者停下一个要写十几分钟的 writer 说「换个写法」，它照旧写完。
 	const f = await fixture();
 	try {
-		const id = (await f.harness.createSession()).id;
 		const controller = new AbortController();
 		f.provider.setResponses([
 			call("delegate", { goal: "按原来的思路改黄盖的人物档", profile: "main" }),
@@ -1434,7 +1263,8 @@ test("作者停下正在跑的子任务再说一句：根 Agent 先看到子任�
 				return reply("好，改写阚泽");
 			},
 		]);
-		const stopped = await f.say("改黄盖的人物档", id, { signal: controller.signal });
+		const stopped = await f.say("改黄盖的人物档", undefined, { signal: controller.signal });
+		const id = stopped.sessionId;
 		assert.equal(stopped.failure, undefined);
 		assert.equal(stopped.session.status, "idle");
 		const next = await f.say("改成写阚泽", id);
@@ -1442,7 +1272,7 @@ test("作者停下正在跑的子任务再说一句：根 Agent 先看到子任�
 		assert.equal(next.value?.reply, "好，改写阚泽");
 		assert.equal(f.provider.state.callCount, 3, "被停下的子任务没有按旧目标接着跑");
 		assert.deepEqual(
-			f.project.loadExecutionEntities().tasks.map((task) => task.status),
+			(await f.project.loadExecutionEntities()).tasks.map((task) => task.status),
 			["interrupted"],
 		);
 	} finally {
@@ -1459,30 +1289,23 @@ test("作者在模型输出到一半时按停止：半截的话先收尾成一�
 		const models = createModels();
 		models.setProvider(streaming.provider);
 		const profile = { provider: "streaming", model: streaming.getModel().id };
-		const harness = new SuimingHarness({
+		const harness = new LocalSessionController({
 			project: f.project,
 			models: new ModelGateway(models, { profiles: { main: profile, reviewer: profile } }),
 		});
 		streaming.setResponses([reply("黄盖挨了军杖。".repeat(400))]);
 		const controller = new AbortController();
 		const replies = new Set<string>();
-		const session = await harness.createSession();
-		f.project.queueInbox(session.id, "讲讲黄盖");
-		const stopped = await harness.turn(
-			session.id,
-			{
-				signal: controller.signal,
-				onEvent: ({ event }) => {
-					if (event.type === EventType.TEXT_MESSAGE_START && event.role === "assistant")
-						replies.add(event.messageId);
-					if (event.type === EventType.TEXT_MESSAGE_CONTENT && replies.has(event.messageId))
-						controller.abort(new Error("作者停止了当前回复"));
-				},
+		const stopped = await send(harness, "讲讲黄盖", undefined, {
+			signal: controller.signal,
+			onEvent: ({ event }) => {
+				if (event.type === EventType.TEXT_MESSAGE_START && event.role === "assistant") replies.add(event.messageId);
+				if (event.type === EventType.TEXT_MESSAGE_CONTENT && replies.has(event.messageId))
+					controller.abort(new Error("作者停止了当前回复"));
 			},
-			(handle) => agentTurn(handle),
-		);
+		});
 		assert.equal(stopped.session.status, "idle");
-		const events = f.project.readSessionEvents(session.id).map((record) => record.event);
+		const events = f.project.readSessionEvents(stopped.sessionId).map((record) => record.event);
 		const [reply_] = replies;
 		assert.ok(reply_, "停下之前已经流出了一段");
 		assert.ok(
@@ -1498,11 +1321,10 @@ test("作者在模型输出到一半时按停止：半截的话先收尾成一�
 	}
 });
 
-test("应用退出打断的子任务与作者停下走同一条路：下一句根 Agent 看到它被打断，用 resume_task 从它自己的 checkpoint 接着跑完", async () => {
+test("应用退出打断的子任务与作者停下走同一条路：下一句根 Agent 看到它被打断，用 resume_task 从原 Pi 对话接着跑完", async () => {
 	// 退出应用、CLI 收到 SIGINT、用量检查点与作者停止一样：子任务停在原处，续不续由根 Agent 定；续的话不从头再花一遍。
 	const f = await fixture();
 	try {
-		const id = (await f.harness.createSession()).id;
 		const controller = new AbortController();
 		f.provider.setResponses([
 			call("delegate", { goal: "读黄盖的人物档后交付", profile: "main" }),
@@ -1517,58 +1339,14 @@ test("应用退出打断的子任务与作者停下走同一条路：下一句�
 				return reply("子任务交付了");
 			},
 		]);
-		const stopped = await f.say("读黄盖的人物档", id, { signal: controller.signal });
+		const stopped = await f.say("读黄盖的人物档", undefined, { signal: controller.signal });
+		const id = stopped.sessionId;
 		assert.equal(stopped.failure, undefined);
 		const next = await f.say("继续", id);
 		assert.equal(next.value?.reply, "子任务交付了");
-		const tasks = f.project.loadExecutionEntities().tasks;
+		const tasks = (await f.project.loadExecutionEntities()).tasks;
 		assert.equal(tasks.length, 1, "续跑的是同一个子任务");
 		assert.equal(tasks[0]?.status, "completed");
-	} finally {
-		await f.close();
-	}
-});
-
-test("进程重启：持有进程已死的 running session 收敛回 idle 记 process_restart，下一句从 checkpoint 续", async (t) => {
-	const f = await fixture();
-	try {
-		const id = (await f.harness.createSession()).id;
-		f.provider.setResponses([reply("第一轮回答")]);
-		const apply = f.project.applyExecutionDelta.bind(f.project);
-		let crash = true;
-		t.mock.method(f.project, "applyExecutionDelta", (delta: ExecutionStateDelta) => {
-			const session = delta.changed.find((item) => item.type === "session" && item.record.id === id)?.record as
-				| SessionRecord
-				| undefined;
-			if (crash && session?.status === "idle" && session.turn === 1 && session.checkpointRef !== undefined) {
-				crash = false;
-				throw new Error("process exited before the turn settled");
-			}
-			apply(delta);
-		});
-		await assert.rejects(f.say("讨论作品", id), /process exited/);
-		const stale = f.project.loadExecutionEntities().sessions.find((item) => item.id === id);
-		assert.equal(stale?.status, "running");
-		assert.ok(stale?.lease);
-		// 另一个进程打开作品：持有者已经不在，才收敛。
-		assert.deepEqual(f.project.createExecutionState().recoverUnfinished("test:alive", { holderAlive: () => true }), {
-			recoveredSessionIds: [],
-		});
-		f.project.createExecutionState().recoverUnfinished("test:crash", { holderAlive: () => false });
-		const recovered = f.harness.session(id);
-		assert.equal(recovered.status, "idle");
-		assert.equal(recovered.lastFailure?.code, "process_restart");
-		assert.equal(recovered.lease, undefined);
-		f.provider.setResponses([
-			async (context) => {
-				assert.match(JSON.stringify(context.messages), /第一轮回答/);
-				return reply("接上了");
-			},
-		]);
-		const next = await f.say("接着说", id);
-		assert.equal(next.session.turn, 2);
-		assert.equal(next.session.lastFailure, undefined);
-		assert.equal(f.project.loadExecutionEntities().sessions.length, 1);
 	} finally {
 		await f.close();
 	}
@@ -1577,13 +1355,12 @@ test("进程重启：持有进程已死的 running session 收敛回 idle 记 pr
 test("作者明确把手改纳入同一项修改时，Agent 可指定路径一起采用", async () => {
 	const f = await fixture();
 	try {
-		const id = (await f.harness.createSession()).id;
 		f.provider.setResponses([
 			call("read", { path: "intent/计谋的代价.md" }),
 			call("write", { path: "intent/计谋的代价.md", content: "真相公开须承担不可逆代价。" }),
 			reply("改好了，还没提交"),
 		]);
-		await f.say("完善创作意图", id);
+		const { sessionId: id } = await f.say("完善创作意图");
 		// 作者在编辑器里改了另一个文件，也没提交：checkout 里现在是两个人的改动，只有一份 diff。
 		await writeFile(join(f.root, "world/places/赤壁.md"), "旧朝库房，入口新添了作者设计的双锁。\n");
 		f.provider.setResponses([
@@ -1623,9 +1400,8 @@ test("作者明确把手改纳入同一项修改时，Agent 可指定路径一�
 test("作者在两个 turn 之间提交过：附注只在紧随其后的那个 turn 说「有新提交」", async () => {
 	const f = await fixture();
 	try {
-		const id = (await f.harness.createSession()).id;
 		f.provider.setResponses([reply("先只讨论")]);
-		await f.say("先聊聊", id);
+		const { sessionId: id } = await f.say("先聊聊");
 		await writeFile(join(f.root, "world/places/赤壁.md"), "旧朝库房，入口新添了作者设计的双锁。\n");
 		await f.project.commitCheckout();
 		f.provider.setResponses([
@@ -1650,13 +1426,12 @@ test("作者在两个 turn 之间提交过：附注只在紧随其后的那个 t
 test("作者与 Agent 改同一文件：edit 以 checkout 当前内容为准，对不上就失败让模型重读", async () => {
 	const f = await fixture();
 	try {
-		const id = (await f.harness.createSession()).id;
 		f.provider.setResponses([
 			call("read", { path: "intent/计谋的代价.md" }),
 			call("write", { path: "intent/计谋的代价.md", content: "Agent 候选：真相必须付出代价。\n" }),
 			reply("改好了"),
 		]);
-		await f.say("完善意图", id);
+		const { sessionId: id } = await f.say("完善意图");
 		// 作者直接覆盖了同一个文件：Agent 记住的 oldText 已经不在文件里。
 		await writeFile(join(f.root, "intent/计谋的代价.md"), "作者版本：不要放弃唯一证据。\n");
 		f.provider.setResponses([
@@ -1680,78 +1455,6 @@ test("作者与 Agent 改同一文件：edit 以 checkout 当前内容为准，�
 		assert.equal(outcome.failure, undefined);
 		assert.match(await f.checkoutFile("intent/计谋的代价.md"), /作者版本：不要放弃唯一证据，公开它要付出代价。/);
 		assert.equal((await f.project.history()).length, 2);
-	} finally {
-		await f.close();
-	}
-});
-
-test("Context 压缩只改变下一次输入，原消息与动作在 checkpoint 里保留", async () => {
-	const f = await fixture();
-	try {
-		f.provider.setResponses([
-			call("read", { path: "intent/计谋的代价.md" }),
-			call("compact_context", {
-				summary: "目标是分析代价。已读 intent/计谋的代价.md；已有主动选择与不可逆代价要求，尚未修改或提交作品。",
-			}),
-			async (context) => {
-				const encoded = JSON.stringify(context.messages);
-				assert.match(encoded, /执行摘要/);
-				assert.match(encoded, /仅分析代价，不修改作品/);
-				assert.equal(
-					context.messages.some((message) => message.role === "toolResult" && message.toolName === "read"),
-					false,
-				);
-				return reply("现有设计已说明代价");
-			},
-		]);
-		const outcome = await f.say("仅分析代价，不修改作品");
-		assert.equal(outcome.failure, undefined);
-		assert.equal(f.provider.state.callCount, 3);
-		assert.equal((await f.project.history()).length, 1);
-		const checkpointRef = outcome.session.checkpointRef ?? assert.fail("缺少 checkpoint");
-		const checkpoint = (await f.harness.checkpoints.read(
-			(
-				await f.project.readExecutionObject(checkpointRef.id)
-			).bytes,
-		)) as {
-			loop: LoopCheckpoint;
-		};
-		assert.ok(
-			checkpoint.loop.messages.some((message) => message.role === "toolResult" && message.toolName === "read"),
-		);
-		assert.ok(checkpoint.loop.reduction?.modelCallId);
-	} finally {
-		await f.close();
-	}
-});
-
-test("根 Agent 压缩时开场快照换成压缩那一刻的：会话开始之后提交的意图在新快照里，旧快照不再发", async () => {
-	const f = await fixture();
-	try {
-		const opening = (context: { messages: readonly { role: string; content?: unknown }[] }) =>
-			JSON.stringify(context.messages.find((message) => message.role === "user")?.content);
-		f.provider.setResponses([
-			async (context) => {
-				assert.match(opening(context), /^"会话开始时的作品快照/u);
-				return call("write", { path: "intent/火攻的时机.md", content: "东南风起之前不能点火。" });
-			},
-			call("commit", { summary: "记下火攻的时机" }),
-			async (context) => {
-				assert.doesNotMatch(opening(context), /东南风起之前不能点火/u, "压缩之前开场还是会话开始时的");
-				return call("compact_context", { summary: "写了火攻的时机并提交。" });
-			},
-			async (context) => {
-				const text = opening(context);
-				assert.match(text, /^"压缩上下文时的作品快照/u);
-				assert.match(text, /东南风起之前不能点火/u, "新快照里有会话开始之后提交的意图");
-				assert.doesNotMatch(JSON.stringify(context.messages), /会话开始时的作品快照/u, "旧快照不再发");
-				assert.match(JSON.stringify(context.messages), /记下火攻的时机，再压缩/u, "作者原话照留");
-				return reply("记下了");
-			},
-		]);
-		const outcome = await f.say("记下火攻的时机，再压缩");
-		assert.equal(outcome.failure, undefined);
-		assert.equal(f.provider.state.callCount, 4);
 	} finally {
 		await f.close();
 	}
@@ -1784,7 +1487,7 @@ test("模型调用失败：turn 回 idle 记 lastFailure；已确认的文件动
 	}
 });
 
-test("turn 开始时读取作品失败：回 idle 记一句并释放 lease，下一句直接重试", async () => {
+test("准入前读取作品失败，不留下空对话，并释放进程写权", async () => {
 	const f = await fixture();
 	try {
 		const historyReader = f.project.historyReader.bind(f.project);
@@ -1796,19 +1499,17 @@ test("turn 开始时读取作品失败：回 idle 记一句并释放 lease，下
 			}
 			return historyReader();
 		};
-		const failed = await f.say("讨论作品");
-		assert.match(failed.failure?.message ?? "", /injected/);
-		assert.equal(failed.session.status, "idle");
-		assert.equal(failed.session.lease, undefined);
+		await assert.rejects(f.say("讨论作品"), /injected/);
+		assert.equal((await f.project.loadExecutionEntities()).sessions.length, 0);
 		f.provider.setResponses([
 			async (context) => {
-				assert.match(JSON.stringify(context.messages), /讨论作品/, "上一次没跑成的消息还在 inbox 里");
+				assert.match(JSON.stringify(context.messages), /讨论作品/);
 				return reply("恢复后回答");
 			},
 		]);
-		const next = await f.say(undefined, failed.sessionId);
+		const next = await f.say("讨论作品");
 		assert.equal(next.value?.reply, "恢复后回答");
-		assert.equal(f.project.loadExecutionEntities().sessions.length, 1);
+		assert.equal((await f.project.loadExecutionEntities()).sessions.length, 1);
 	} finally {
 		await f.close();
 	}
@@ -1817,23 +1518,20 @@ test("turn 开始时读取作品失败：回 idle 记一句并释放 lease，下
 test("续跑时读取权威状态失败也释放 lease，并保留 checkout 里的候选文件", async () => {
 	const f = await fixture();
 	try {
-		const id = (await f.harness.createSession()).id;
 		f.provider.setResponses([
 			call("read", { path: "intent/计谋的代价.md" }),
 			call("write", { path: "intent/计谋的代价.md", content: "保留作者代价要求" }),
 			reply("改好了"),
 		]);
-		await f.say("修订意图", id);
+		const { sessionId: id } = await f.say("修订意图");
 		const before = await f.checkoutFile("intent/计谋的代价.md");
-		const exportRevision = f.project.exportRevision.bind(f.project);
-		f.project.exportRevision = async () => {
+		const reader = f.project.historyReader.bind(f.project);
+		f.project.historyReader = () => {
 			throw new Error("injected export failure");
 		};
-		const failed = await f.say("继续", id);
-		f.project.exportRevision = exportRevision;
-		assert.match(failed.failure?.message ?? "", /injected export failure/);
-		assert.equal(failed.session.status, "idle");
-		assert.equal(failed.session.lease, undefined);
+		await assert.rejects(f.say("继续", id), /injected export failure/);
+		f.project.historyReader = reader;
+		assert.equal((await f.project.loadExecutionEntities(id)).sessions[0]?.status, "idle");
 		assert.equal(await f.checkoutFile("intent/计谋的代价.md"), before);
 	} finally {
 		await f.close();
@@ -1843,7 +1541,6 @@ test("续跑时读取权威状态失败也释放 lease，并保留 checkout 里�
 test("session_running：同一 session 不能并发开两个 turn", async () => {
 	const f = await fixture();
 	try {
-		const id = (await f.harness.createSession()).id;
 		let release: () => void = () => undefined;
 		const gate = new Promise<void>((resolve) => {
 			release = resolve;
@@ -1854,13 +1551,17 @@ test("session_running：同一 session 不能并发开两个 turn", async () => 
 				return reply("第一个 turn 的回答");
 			},
 		]);
-		const first = f.say("第一句", id);
-		await new Promise((resolve) => setTimeout(resolve, 20));
-		await assert.rejects(f.say(undefined, id), (error: unknown) => {
-			return error instanceof SuimingHarnessError && error.code === "session_running";
-		});
-		release();
-		const outcome = await first;
+		const sent = await f.harness.send({ commandId: "one", text: "第一句" });
+		try {
+			const other = new LocalSessionController({ project: f.project, models: f.gateway });
+			await assert.rejects(other.send({ commandId: "two", text: "第二句", sessionId: sent.sessionId, goal: true }), {
+				code: "session_running",
+			});
+		} finally {
+			release();
+		}
+		await f.harness.completion(sent.sessionId);
+		const outcome = { value: { reply: await f.project.lastReply(sent.sessionId) } };
 		assert.equal(outcome.value?.reply, "第一个 turn 的回答");
 	} finally {
 		await f.close();
@@ -1885,78 +1586,23 @@ test("委派观测归属 turn；工具 / Checker 带同一 session 关联", asyn
 		const outcome = await f.say("观测回归");
 		const spans = exporter.getFinishedSpans();
 		const turn = spans.find((s) => s.name === "suiming.turn agent");
-		const review = spans.find((s) => s.name === "suiming.task reviewer");
 		assert.ok(turn);
-		assert.equal(review?.parentSpanContext?.spanId, turn.spanContext().spanId);
 		assert.equal(turn.attributes["suiming.turn.id"], outcome.session.turnId);
-		for (const span of spans) assert.equal(span.attributes["langfuse.session.id"], outcome.sessionId, span.name);
-		for (const name of ["suiming.checker.commit", "suiming.tool write", "suiming.tool review"])
+		for (const span of spans) {
+			assert.equal(span.attributes["langfuse.session.id"], outcome.sessionId, span.name);
+			assert.equal(span.attributes["suiming.turn.id"], outcome.session.turnId, span.name);
+			assert.equal(span.spanContext().traceId, turn.spanContext().traceId, span.name);
+		}
+		assert.equal(spans.filter((s) => s.name === "suiming.model.call").length, f.provider.state.callCount);
+		const conversations = new Set(
+			spans.filter((s) => s.name === "pi.durable.submit").map((s) => s.attributes["conversation.id"]),
+		);
+		assert.equal(conversations.size, 2, "根对话和审稿子对话在同一条 trace 上");
+		for (const name of ["suiming.checker.commit", "suiming.model.call", "pi.durable.phase"])
 			assert.ok(
 				spans.some((s) => s.name === name),
 				name,
 			);
-	} finally {
-		await f.close();
-		await telemetry.shutdown();
-	}
-});
-
-test("整轮观测区分成功、失败与主动停止，模型调用能与工具和 checkpoint 对账", async () => {
-	const { InMemorySpanExporter, SimpleSpanProcessor } = await import("@opentelemetry/sdk-trace");
-	const { createOpenTelemetry } = await import("../src/index.js");
-	const exporter = new InMemorySpanExporter();
-	const telemetry = createOpenTelemetry({ spanProcessors: [new SimpleSpanProcessor({ exporter })] });
-	const f = await fixture({ telemetryContext: telemetry.context });
-	try {
-		f.provider.setResponses([call("read", { path: "outline/story/index.yaml" }), reply("已核对")]);
-		const success = await f.say("检查目录");
-		const failed = await f.harness.createSession();
-		const failure = await f.harness.turn(failed.id, {}, async () => {
-			throw new Error("private-error");
-		});
-		assert.ok(failure.failure);
-		const stopped = await f.harness.createSession();
-		const controller = new AbortController();
-		await f.harness.turn(stopped.id, { signal: controller.signal }, async () => {
-			controller.abort();
-			throw new Error("private-stop");
-		});
-		const spans = exporter.getFinishedSpans();
-		for (const [id, outcome, status] of [
-			[success.sessionId, "completed", 1],
-			[failed.id, "failed", 2],
-			[stopped.id, "stopped", 1],
-		] as const) {
-			const span = spans.find((s) => s.name === "suiming.turn agent" && s.attributes["suiming.session.id"] === id);
-			assert.equal(span?.attributes["langfuse.observation.metadata.outcome"], outcome);
-			assert.equal(span?.status.code, status);
-			if (outcome === "stopped") {
-				assert.equal(span?.attributes["langfuse.observation.metadata.failure_code"], undefined);
-				assert.equal(span?.attributes["langfuse.observation.metadata.stop_reason"], "interrupted");
-			}
-		}
-		const tool = spans.find((s) => s.name === "suiming.tool read");
-		const generation = spans.find(
-			(s) =>
-				s.name === "suiming.model.call" &&
-				s.attributes["langfuse.observation.metadata.model_call_id"] ===
-					tool?.attributes["langfuse.observation.metadata.model_call_id"],
-		);
-		assert.ok(generation);
-		assert.equal(success.session.checkpointRef?.kind, "object");
-		assert.ok(success.session.checkpointRef);
-		const checkpoint = (await f.harness.checkpoints.read(
-			(
-				await f.project.readExecutionObject(success.session.checkpointRef.id)
-			).bytes,
-		)) as { loop: LoopCheckpoint };
-		assert.ok(
-			checkpoint.loop.calls.some(
-				(call) => call.id === generation.attributes["langfuse.observation.metadata.model_call_id"],
-			),
-		);
-		assert.equal(generation.parentSpanContext?.spanId, tool?.parentSpanContext?.spanId);
-		assert.ok(!JSON.stringify(spans.map((s) => s.attributes)).includes("private-error"));
 	} finally {
 		await f.close();
 		await telemetry.shutdown();
@@ -1969,7 +1615,7 @@ test("独立审稿模型失败后交回可续做的任务编号：下一轮沿�
 		const models = createModels();
 		models.setProvider(f.provider.provider);
 		models.setProvider(f.alternate.provider);
-		const harness = new SuimingHarness({
+		const harness = new LocalSessionController({
 			project: f.project,
 			models: new ModelGateway(models, {
 				profiles: {
@@ -1990,11 +1636,9 @@ test("独立审稿模型失败后交回可续做的任务编号：下一轮沿�
 			call("read", { path: "world/characters/黄盖.md" }),
 			{ ...reply(""), stopReason: "error", errorMessage: "synthetic reviewer rejected request" },
 		]);
-		const session = await harness.createSession();
-		f.project.queueInbox(session.id, "独立审稿");
-		const failed = await harness.turn(session.id, {}, (handle) => agentTurn(handle));
+		const failed = await send(harness, "独立审稿");
 		assert.equal(failed.failure, undefined, "独立模型故障不掀掉根对话");
-		const task = f.project.loadExecutionEntities().tasks[0];
+		const task = (await f.project.loadExecutionEntities()).tasks[0];
 		assert.ok(task);
 		assert.equal(task.status, "failed");
 		assert.equal(task.failure?.code, "model_call_failed");
@@ -2022,10 +1666,9 @@ test("独立审稿模型失败后交回可续做的任务编号：下一轮沿�
 				});
 			},
 		]);
-		f.project.queueInbox(session.id, "继续");
-		const resumed = await harness.turn(session.id, {}, (handle) => agentTurn(handle));
+		const resumed = await send(harness, "继续", failed.sessionId);
 		assert.equal(resumed.failure, undefined);
-		const tasks = f.project.loadExecutionEntities().tasks;
+		const tasks = (await f.project.loadExecutionEntities()).tasks;
 		assert.equal(tasks.length, 1);
 		assert.equal(tasks[0]?.id, task.id);
 		assert.equal(tasks[0]?.status, "completed");
@@ -2041,7 +1684,6 @@ test("独立审稿模型失败后交回可续做的任务编号：下一轮沿�
 test("默认只采用本对话写过的内容，跨轮仍记得，进入提交锁前作者新增的文件仍是草稿", async () => {
 	const f = await fixture();
 	try {
-		const id = (await f.harness.createSession()).id;
 		const original = f.project.commitCheckout.bind(f.project);
 		f.project.commitCheckout = async (...args) => {
 			await writeFile(join(f.root, "intent/作者的草稿.md"), "保留这段话。");
@@ -2051,7 +1693,7 @@ test("默认只采用本对话写过的内容，跨轮仍记得，进入提交�
 			call("write", { path: "intent/新方向.md", content: "提前相认。" }),
 			reply("草稿已留。"),
 		]);
-		await f.say("先试试", id);
+		const { sessionId: id } = await f.say("先试试");
 		f.provider.setResponses([
 			call("commit", {}),
 			(context) => {
@@ -2118,16 +1760,16 @@ test("Agent 写入后作者又改同一文件，默认提交不能带入后来�
 test("被打断的 Reviewer 不能带着旧稿记忆接审新稿，重新委派才使用新稿", async () => {
 	const f = await fixture();
 	try {
-		const session = (await f.harness.createSession()).id;
 		f.provider.setResponses([
 			call("review", { layer: "design" }),
 			call("read", { path: "world/characters/黄盖.md" }),
 			{ ...reply(""), stopReason: "error", errorMessage: "synthetic reviewer rejected request" },
 			reply("暂停"),
 		]);
-		await f.say("审设计", session);
-		const task = f.project.loadExecutionEntities().tasks[0];
-		assert.ok(task?.checkpointRef);
+		const { sessionId: session } = await f.say("审设计");
+		const task = (await f.project.loadExecutionEntities()).tasks[0];
+		assert.ok(task?.id);
+		assert.equal(task.status, "failed");
 		await writeFile(join(f.root, "intent/新方向.md"), "提前相认。");
 		f.provider.setResponses([
 			call("resume_task", { taskId: task.id }),

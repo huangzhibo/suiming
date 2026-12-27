@@ -20,6 +20,11 @@ import {
 	sha256Hex,
 } from "@suiming/story";
 import { Value } from "typebox/value";
+import { checkedProposal, proposalCommandId } from "../agent/action-detail.js";
+import { compileDesignViewContext } from "../agent/design-view-context.js";
+import { productEventSnapshot } from "../agent/event-snapshot.js";
+import { parseHostContextTask } from "../agent/host-context.js";
+import { compileWriteContext } from "../agent/write-context.js";
 import { codePointCount } from "../artifact/code-points.js";
 import { releaseReadiness, releaseSummary, type TextCurrency } from "../artifact/derived.js";
 import { ArtifactError } from "../artifact/errors.js";
@@ -29,11 +34,6 @@ import { commitResult, rollbackResult } from "../artifact/revision-summary.js";
 import { changeReceiptId } from "../artifact/story-change.js";
 import { storyPackageCodec } from "../artifact/story-package-codec.js";
 import { sessionSummaries, taskSummaries } from "../execution/session-summary.js";
-import { ActionDetailReader, checkedProposal, proposalCommandId } from "../agent/action-detail.js";
-import { compileDesignViewContext } from "../agent/design-view-context.js";
-import { productEventSnapshot } from "../agent/event-snapshot.js";
-import { parseHostContextTask } from "../agent/host-context.js";
-import { compileWriteContext } from "../agent/write-context.js";
 import { LocalModelSettings } from "../model/local-model-settings.js";
 import type { ModelGateway } from "../model/model-gateway.js";
 import { checkSummary } from "./check-summary.js";
@@ -83,8 +83,7 @@ function changedFiles(
 
 type ShownFile = LocalCommandOutput<"workspace.show">["files"][number];
 type StoryIndexView =
-	| { volumes: LocalCommandOutput<"workspace.show">["volumes"]; openEnded: boolean }
-	| { error: string };
+	{ volumes: LocalCommandOutput<"workspace.show">["volumes"]; openEnded: boolean } | { error: string };
 /** 一个作品文件在目录投影里的样子，与它提没提交无关；`index` 只有 index.yaml 有。 */
 interface FileProjection {
 	blobId: string;
@@ -184,7 +183,6 @@ export class LocalWorkspace implements LocalCommandClient {
 	/** 按字节对象记住每个文件的投影：目录缓存对没变的文件返回同一个对象，于是不再每 100ms 重解码、重解析。 */
 	readonly #projections = new WeakMap<Uint8Array, FileProjection>();
 	/** 点开对话里的动作时读完整输入输出（session.action）；按 checkpoint 缓存最近几份。 */
-	#actions: ActionDetailReader | undefined;
 	#projection(file: OpenPackageFile): FileProjection {
 		const known = this.#projections.get(file.bytes);
 		if (known?.file.path === file.path) return known;
@@ -278,7 +276,7 @@ export class LocalWorkspace implements LocalCommandClient {
 		if (!command.startsWith("models.")) await project.refreshHead();
 		switch (command) {
 			case "session.list":
-				return { projectId: project.projectId, sessions: this.#sessionList() };
+				return { projectId: project.projectId, sessions: sessionSummaries(await project.loadExecutionEntities()) };
 			case "workspace.files":
 				return {
 					projectId: project.projectId,
@@ -491,7 +489,7 @@ export class LocalWorkspace implements LocalCommandClient {
 			}
 			case "session.tasks": {
 				const args = input as LocalCommandInput<"session.tasks">;
-				const state = project.loadExecutionEntities();
+				const state = await project.loadExecutionEntities(args.sessionId);
 				if (!state.sessions.some((session) => session.id === args.sessionId))
 					throw new ArtifactError("session_not_found", args.sessionId);
 				return taskSummaries(state, args.sessionId);
@@ -537,7 +535,7 @@ export class LocalWorkspace implements LocalCommandClient {
 			}
 			case "session.interrupt": {
 				const args = input as LocalCommandInput<"session.interrupt">;
-				const state = project.loadExecutionEntities();
+				const state = await project.loadExecutionEntities(args.sessionId);
 				const session = state.sessions.find((item) => item.id === args.sessionId);
 				if (!session) throw new ArtifactError("session_not_found", args.sessionId);
 				if (this.#sessions?.activeSessionIds().includes(args.sessionId)) {
@@ -546,7 +544,9 @@ export class LocalWorkspace implements LocalCommandClient {
 					await this.#sessions.waitForIdle({ timeoutMs: CANCEL_SETTLE_TIMEOUT_MS });
 				}
 				this.#changed();
-				const settled = project.loadExecutionEntities().sessions.find((item) => item.id === args.sessionId);
+				const settled = (await project.loadExecutionEntities(args.sessionId)).sessions.find(
+					(item) => item.id === args.sessionId,
+				);
 				if (!settled) throw new ArtifactError("session_not_found", args.sessionId);
 				return { status: settled.status };
 			}
@@ -554,32 +554,26 @@ export class LocalWorkspace implements LocalCommandClient {
 				const args = input as LocalCommandInput<"session.delete">;
 				if (this.#sessions?.activeSessionIds().includes(args.sessionId))
 					throw new ArtifactError("session_running", "turn 进行中不能删除 session；先停止");
-				(await this.#controller()).harness().deleteSession(args.sessionId);
+				project.deleteSession(args.sessionId);
 				this.#changed();
 				return {};
 			}
 			case "session.inbox": {
-				const { sessionId } = input as LocalCommandInput<"session.inbox">;
-				const session = project.loadExecutionEntities().sessions.find((item) => item.id === sessionId);
-				if (!session) throw new ArtifactError("session_not_found", sessionId);
-				const consumed = session.inboxSequence ?? 0;
-				return project.readInbox(sessionId).map((item) => ({ ...item, delivered: item.sequence <= consumed }));
+				const { sessionId, ...options } = input as LocalCommandInput<"session.inbox">;
+				return project.readInbox(sessionId, options);
 			}
 			case "session.action": {
 				const args = input as LocalCommandInput<"session.action">;
-				const state = project.loadExecutionEntities();
+				const state = await project.loadExecutionEntities(args.sessionId);
 				const session = state.sessions.find((item) => item.id === args.sessionId);
 				if (!session) throw new ArtifactError("session_not_found", `找不到对话：${args.sessionId}`);
-				// 2026-10-05 之前的事件把根 Agent 的动作也标上 sessionId。
 				const task =
 					args.taskId === undefined || args.taskId === args.sessionId
 						? undefined
 						: state.tasks.find((item) => item.id === args.taskId && item.sessionId === args.sessionId);
 				if (args.taskId !== undefined && args.taskId !== args.sessionId && task === undefined)
 					throw new ArtifactError("task_not_found", `这个对话里没有子任务 ${args.taskId}`);
-				const ref = (task ?? session).checkpointRef;
-				this.#actions ??= new ActionDetailReader(project);
-				const detail = ref === undefined ? undefined : await this.#actions.read(ref.id, args.actionId);
+				const detail = await project.action(session.id, args.actionId, task?.id);
 				if (detail === undefined) throw new ArtifactError("action_not_found", "这一步的原始记录没有保存");
 				if (!task && checkedProposal(detail)) {
 					const commandId = proposalCommandId(session.id, args.actionId);
@@ -590,8 +584,7 @@ export class LocalWorkspace implements LocalCommandClient {
 			}
 			case "session.attach": {
 				const args = input as LocalCommandInput<"session.attach">;
-				if (!project.loadExecutionEntities().sessions.some((session) => session.id === args.sessionId))
-					throw new ArtifactError("session_not_found", args.sessionId);
+				if (!project.hasSession(args.sessionId)) throw new ArtifactError("session_not_found", args.sessionId);
 				const events = project.readSessionEvents(args.sessionId, args.afterSequence ?? 0);
 				return {
 					sessionId: args.sessionId,
@@ -601,10 +594,6 @@ export class LocalWorkspace implements LocalCommandClient {
 				};
 			}
 		}
-	}
-	/** 运行投影独立于作品扫描，正文流式更新不读取整个 checkout。标题是 inbox 的第一条消息。 */
-	#sessionList(): LocalCommandOutput<"session.list">["sessions"] {
-		return sessionSummaries(this.project.loadExecutionEntities(), (id) => this.project.firstInboxText(id));
 	}
 	/** 正文时效从 Canon 历史派生，只随 head 变化；show 每 100ms 刷一次，同一 head 只算一遍。 */
 	#textProjectionFor(revisionId: string): Promise<TextProjection> {

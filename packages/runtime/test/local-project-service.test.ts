@@ -1,28 +1,26 @@
 import assert from "node:assert/strict";
 import { cp, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
-import { hostname, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { GitCanonStore } from "../src/artifact/git-canon-store.js";
-import { agentTurn } from "../src/agent/agent.js";
-import { CheckpointArchive } from "../src/agent/checkpoint-archive.js";
+import { context, conversationIds } from "../src/durable/records.js";
 import {
 	ArtifactError,
 	composeReviewFile,
-	InMemoryExecutionState,
 	LocalProjectService,
+	LocalSessionController,
 	materializeOpenStoryDirectorySnapshot,
 	type OpenPackageFile,
 	readOpenStoryDirectory,
 	reviewCurrency,
 	reviewsIn,
-	SqliteLocalStore,
-	SuimingHarness,
 	targetArtifactIdentity,
 	textCurrencies,
 	validateStoryProjectCandidate,
 } from "../src/index.js";
 import { LocalCheckoutSynchronizer } from "../src/local/checkout-synchronizer.js";
+import { withJournal } from "../src/local/durable-session.js";
 import { call, fauxGateway, reply, say } from "./harness-fixtures.js";
 import { sampleWorkFiles } from "./sample-work.js";
 
@@ -463,58 +461,6 @@ test("open 能恢复 Canon 已推进但 checkout 尚未写回的崩溃窗口", a
 	}
 });
 
-test("open 只收敛持有进程已死的 running session：回 idle 记 process_restart，子任务标 interrupted", async () => {
-	const fixture = await createServiceFixture();
-	let service: LocalProjectService | undefined;
-	try {
-		service = await LocalProjectService.init({ checkoutPath: fixture.checkoutPath, projectId: "project-1" });
-		const paths = service.paths;
-		const genesis = service.project().headRevisionId;
-		service.close();
-		service = undefined;
-
-		const store = new SqliteLocalStore({ databasePath: paths.databasePath, objectRootPath: paths.objectRootPath });
-		const execution = new InMemoryExecutionState({ commit: (delta) => store.applyExecutionDelta(delta) });
-		execution.createSession({
-			commandId: "session:create",
-			id: "session-1",
-			projectId: "project-1",
-			baseRevisionId: genesis,
-		});
-		execution.startTurn({
-			commandId: "turn:start",
-			sessionId: "session-1",
-			lease: { ownerId: "owner-1", pid: 1, hostname: "elsewhere", acquiredAt: new Date().toISOString() },
-		});
-		execution.addTask({ commandId: "task:add", id: "task-1", sessionId: "session-1", kind: "main", key: "a" });
-		execution.createSession({
-			commandId: "session:create:2",
-			id: "session-2",
-			projectId: "project-1",
-			baseRevisionId: genesis,
-		});
-		execution.startTurn({
-			commandId: "turn:start:2",
-			sessionId: "session-2",
-			lease: { ownerId: "owner-2", pid: process.pid, hostname: hostname(), acquiredAt: new Date().toISOString() },
-		});
-		store.close();
-
-		service = await LocalProjectService.open(fixture.checkoutPath);
-		const recovered = service.loadExecutionEntities();
-		const dead = recovered.sessions.find((session) => session.id === "session-1");
-		assert.equal(dead?.status, "idle");
-		assert.equal(dead?.lease, undefined);
-		assert.equal(dead?.lastFailure?.code, "process_restart");
-		assert.equal(recovered.tasks[0]?.status, "interrupted");
-		const alive = recovered.sessions.find((session) => session.id === "session-2");
-		assert.equal(alive?.status, "running", "本机还活着的进程持有的 session 不是崩溃遗留");
-	} finally {
-		service?.close();
-		await cleanup(fixture);
-	}
-});
-
 test("canon ref 丢了（例如 .git 被删）时 open 拒绝，不把没过 Checker 的 checkout 写成新的创世版本", async () => {
 	// 2026-10-04 审查发现：open 曾在这里按当前 checkout 直接建 Canon，绕过 Checker。
 	const fixture = await createServiceFixture();
@@ -668,28 +614,28 @@ test("完整冷备份在新目录保留 Canon、未提交文件、对话与子�
 			],
 			{ main: "main", reviewer: "main" },
 		);
-		const first = await say(new SuimingHarness({ project: service, models }), "请保留角色选择的代价。");
+		const first = await say(new LocalSessionController({ project: service, models }), "请保留角色选择的代价。");
 		assert.equal(first.failure, undefined);
 		await writeFile(join(fixture.checkoutPath, "world/places/赤壁.md"), "第三版赤壁。\n");
 		await service.commitCheckout();
 		await writeFile(join(fixture.checkoutPath, "intent/未提交.md"), "候选也必须随完整备份保留。\n");
 		await writeFile(join(fixture.checkoutPath, "README.md"), "仓库辅助文件也要保留。\n");
-		service.queueInbox(first.sessionId, "迁移后继续，保留旧消息。", "backup-inbox");
 		const history = await service.history();
 		assert.equal(history.length, 3);
 		const initial = service;
 		const snapshots = await Promise.all(history.map((r) => initial.exportRevision(r.id)));
 		const candidate = await service.checkoutCandidate();
-		const entities = service.loadExecutionEntities();
+		const entities = await service.loadExecutionEntities();
 		const events = service.readSessionEvents(first.sessionId);
-		const checkpoints = await Promise.all(
-			[...entities.sessions, ...entities.tasks].map(async (entity) => {
-				assert.ok(entity.checkpointRef);
-				return new CheckpointArchive(initial).read(
-					(await initial.readExecutionObject(entity.checkpointRef.id)).bytes,
-				);
-			}),
-		);
+		const transcripts = (project: LocalProjectService) =>
+			withJournal(project.sessionFile(first.sessionId), async ({ store }) =>
+				Promise.all(
+					(await conversationIds(store)).map((id) =>
+						store.scanEntries({ conversationId: id }, 100, undefined, context),
+					),
+				),
+			);
+		const before = await transcripts(initial);
 		service.close();
 		const backup = join(fixture.root, "backup");
 		await cp(fixture.checkoutPath, backup, { recursive: true, errorOnExist: true, force: false });
@@ -702,22 +648,13 @@ test("完整冷备份在新目录保留 Canon、未提交文件、对话与子�
 		const recovered = service;
 		assert.deepEqual(await Promise.all(history.map((r) => recovered.exportRevision(r.id))), snapshots);
 		assert.deepEqual(await service.checkoutCandidate(), candidate);
-		assert.deepEqual(service.loadExecutionEntities(), entities);
+		assert.deepEqual(await service.loadExecutionEntities(), entities);
 		assert.deepEqual(service.readSessionEvents(first.sessionId), events);
 		assert.equal(service.project().checkoutPath, await realpath(restored));
 		assert.equal(await readFile(join(restored, "README.md"), "utf8"), "仓库辅助文件也要保留。\n");
-		for (const [i, entity] of [...entities.sessions, ...entities.tasks].entries()) {
-			assert.ok(entity.checkpointRef);
-			assert.deepEqual(
-				await new CheckpointArchive(service).read(
-					(await service.readExecutionObject(entity.checkpointRef.id)).bytes,
-				),
-				checkpoints[i],
-			);
-			if ("result" in entity && entity.result) await service.readExecutionObject(entity.result.id);
-		}
+		assert.deepEqual(await transcripts(service), before);
 		let requests = 0;
-		const continued = new SuimingHarness({
+		const continued = new LocalSessionController({
 			project: service,
 			models: fauxGateway(
 				"backup-faux",
@@ -734,9 +671,9 @@ test("完整冷备份在新目录保留 Canon、未提交文件、对话与子�
 				{ main: "main", reviewer: "main" },
 			),
 		});
-		assert.equal((await continued.turn(first.sessionId, {}, (handle) => agentTurn(handle))).failure, undefined);
+		assert.equal((await say(continued, "迁移后继续，保留旧消息。", first.sessionId)).failure, undefined);
 		assert.equal(requests, 1, "只发起新一轮请求，不重放已完成任务");
-		assert.equal(service.loadExecutionEntities().tasks.length, entities.tasks.length);
+		assert.equal((await service.loadExecutionEntities()).tasks.length, entities.tasks.length);
 		assert.deepEqual(await service.history(), history, "打开和继续对话不凭空产生版本");
 		assert.equal((await service.status()).state, "dirty", "未提交候选没有被自动提交或覆盖");
 	} finally {

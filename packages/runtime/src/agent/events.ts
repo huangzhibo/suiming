@@ -14,9 +14,12 @@ import {
 	validateProductEvent,
 } from "@suiming/sdk";
 
+type TextStart = Extract<SessionEventBody, { type: EventType.TEXT_MESSAGE_START }>;
+type Activity = Extract<SessionEventBody, { type: EventType.ACTIVITY_SNAPSHOT }>;
+
 /** 从日志派生仍在流的消息；一次运行或子任务结束后，旧的半截文本只能作为历史保留。 */
-export function openTextMessages(events: readonly SessionEvent[]) {
-	const open = new Map<string, Extract<SessionEventBody, { type: EventType.TEXT_MESSAGE_START }>>();
+export function openTextMessages(events: readonly SessionEvent[]): TextStart[] {
+	const open = new Map<string, TextStart>();
 	for (const { event } of events) {
 		if (event.type === EventType.TEXT_MESSAGE_START) open.set(event.messageId, event);
 		else if (event.type === EventType.TEXT_MESSAGE_END) open.delete(event.messageId);
@@ -34,8 +37,8 @@ export function openTextMessages(events: readonly SessionEvent[]) {
 }
 
 /** 当前 turn 尚在运行的活动；结束状态由执行存储与生命周期一起确认，不依赖进程的 finally。 */
-export function openActivities(events: readonly SessionEvent[]) {
-	const open = new Map<string, Extract<SessionEventBody, { type: EventType.ACTIVITY_SNAPSHOT }>>();
+export function openActivities(events: readonly SessionEvent[]): Activity[] {
+	const open = new Map<string, Activity>();
 	for (const { event } of events) {
 		if (
 			event.type !== EventType.ACTIVITY_SNAPSHOT ||
@@ -57,9 +60,7 @@ export class SessionEventStream {
 	readonly #ids: Map<string, SessionEvent>;
 	/** 每条消息已持久的正文，随事件追加；流式补发每 40ms 一次，不能每次扫一遍整个会话的事件。 */
 	readonly #texts = new Map<string, string>();
-	readonly #read: ((afterSequence: number) => SessionEvent[]) | undefined;
 	readonly #persist: ((event: SessionEvent) => void) | undefined;
-	readonly #pendingText = new Map<string, { text: string; flushedAt: number }>();
 	#failure: { error: unknown } | undefined;
 	#sequence: number;
 	constructor(
@@ -67,14 +68,12 @@ export class SessionEventStream {
 		now: () => Date = () => new Date(),
 		options: {
 			history?: SessionEvent[];
-			read?: (afterSequence: number) => SessionEvent[];
 			persist?: (event: SessionEvent) => void;
 		} = {},
 	) {
 		this.sessionId = sessionId;
 		this.#now = now;
 		this.#persist = options.persist;
-		this.#read = options.read;
 		this.#events = structuredClone(options.history ?? []);
 		this.#sequence = this.#events.at(-1)?.sequence ?? 0;
 		this.#ids = new Map(this.#events.map((event) => [event.id, event]));
@@ -84,28 +83,12 @@ export class SessionEventStream {
 		if (event.type === EventType.TEXT_MESSAGE_CONTENT)
 			this.#texts.set(event.messageId, (this.#texts.get(event.messageId) ?? "") + event.delta);
 	}
-	refresh(): void {
-		for (const event of this.#read?.(this.#sequence) ?? []) {
-			this.#sequence = event.sequence;
-			this.#events.push(structuredClone(event));
-			this.#ids.set(event.id, structuredClone(event));
-			this.#indexText(event);
-			for (const listener of this.#listeners) {
-				try {
-					listener(structuredClone(event));
-				} catch {
-					/* UI listener 隔离 */
-				}
-			}
-		}
-	}
 	subscribe(listener: SessionEventListener): () => void {
 		this.#listeners.add(listener);
 		return () => this.#listeners.delete(listener);
 	}
 	emit(event: SessionEventBody, id: string = randomUUID()): SessionEvent {
 		this.assertWritable();
-		this.refresh();
 		validateProductEvent(event);
 		const previous = this.#ids.get(id);
 		if (previous !== undefined) {
@@ -127,8 +110,9 @@ export class SessionEventStream {
 			throw error;
 		}
 		this.#sequence = envelope.sequence;
-		this.#events.push(structuredClone(envelope));
-		this.#ids.set(id, structuredClone(envelope));
+		const stored = structuredClone(envelope);
+		this.#events.push(stored);
+		this.#ids.set(id, stored);
 		this.#indexText(envelope);
 		for (const listener of this.#listeners) {
 			try {
@@ -138,21 +122,6 @@ export class SessionEventStream {
 			}
 		}
 		return structuredClone(envelope);
-	}
-	appendText(messageId: string, delta: string, metadata: Record<string, unknown>, subagentRunId?: string): void {
-		const pending = this.#pendingText.get(messageId) ?? { text: "", flushedAt: Date.now() };
-		pending.text += delta;
-		this.#pendingText.set(messageId, pending);
-		if (pending.text.length >= 512 || Date.now() - pending.flushedAt >= 40)
-			this.#flushText(messageId, metadata, subagentRunId);
-	}
-	#flushText(messageId: string, metadata: Record<string, unknown>, subagentRunId?: string): void {
-		const pending = this.#pendingText.get(messageId);
-		if (!pending?.text) return;
-		const previous = this.messageText(messageId);
-		this.message(messageId, previous + pending.text, false, metadata, "assistant", subagentRunId);
-		pending.text = "";
-		pending.flushedAt = Date.now();
 	}
 	messageText(messageId: string): string {
 		return this.#texts.get(messageId) ?? "";
@@ -181,7 +150,6 @@ export class SessionEventStream {
 				`${messageId}:text:${previous.length}`,
 			);
 		if (complete) {
-			this.#pendingText.delete(messageId);
 			this.emit({ type: EventType.TEXT_MESSAGE_END, messageId, metadata, ...origin }, `${messageId}:end`);
 		}
 	}
@@ -190,19 +158,11 @@ export class SessionEventStream {
 	}
 	/** 最后一条已持久事件的序号；turn 开始时记下，结束时的对账只看这之后的事件。 */
 	lastSequence(): number {
-		this.refresh();
 		return this.#sequence;
 	}
 	/** 序号大于 sequence 的已持久事件，不必为一个 turn 克隆整个会话的事件。 */
 	durableEventsAfter(sequence: number): SessionEvent[] {
-		this.refresh();
 		const index = this.#events.findIndex((event) => event.sequence > sequence);
 		return index < 0 ? [] : structuredClone(this.#events.slice(index));
-	}
-	/** 按 id 取一条已持久的事件；不必为找一条而克隆整个会话的事件。 */
-	durableEvent(id: string): SessionEvent | undefined {
-		this.refresh();
-		const event = this.#ids.get(id);
-		return event === undefined ? undefined : structuredClone(event);
 	}
 }

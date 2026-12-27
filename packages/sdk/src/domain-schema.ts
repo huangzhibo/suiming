@@ -43,7 +43,7 @@ export const executionFailureSchema = Type.Object(
 	{ additionalProperties: false },
 );
 
-export const resultReferenceSchema = Type.Object({ kind: Type.Literal("object"), id }, { additionalProperties: false });
+export const resultReferenceSchema = Type.Object({ kind: Type.Literal("entry"), id }, { additionalProperties: false });
 
 const nonnegative = Type.Number({ minimum: 0 });
 

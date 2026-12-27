@@ -24,7 +24,6 @@ import {
 	loadUsageCheckpoint,
 	type ModelGateway,
 	parseStoryImpactSubject,
-	productEventSnapshot,
 	publishRelease,
 	RANK_RUBRICS,
 	type RankRubric,
@@ -38,7 +37,6 @@ import {
 	runRankExperiment,
 	type SessionEvent,
 	type SourceCoverage,
-	SuimingHarness,
 	type SuimingTelemetry,
 	sessionSummaries,
 	sessionSummary,
@@ -315,44 +313,26 @@ function sourceSummaryData(item: InspectedSource, coverage?: SourceCoverage) {
 	};
 }
 
-function sessionTitle(service: LocalProjectService, sessionId: string): string {
-	return service.firstInboxText(sessionId);
-}
-
-function sessionShowData(service: LocalProjectService, sessionId: string) {
-	const snapshot = service.loadExecutionEntities();
+async function sessionShowData(service: LocalProjectService, sessionId: string) {
+	const snapshot = await service.loadExecutionEntities(sessionId);
 	const session = snapshot.sessions.find((item) => item.id === sessionId);
 	if (session === undefined) throw new ArtifactError("session_not_found", `找不到对话：${sessionId}`);
 	return {
-		session: sessionSummary(session, sessionTitle(service, sessionId)),
+		session: sessionSummary(session),
 		tasks: taskSummaries(snapshot, sessionId),
 	};
 }
 
 /** 一个 turn 跑完后的回话：session 状态、head 与 Agent 最后一条完整回复。 */
-function sessionTurnData(service: LocalProjectService, sessionId: string) {
-	const snapshot = service.loadExecutionEntities();
+async function sessionTurnData(service: LocalProjectService, sessionId: string) {
+	const snapshot = await service.loadExecutionEntities(sessionId);
 	const session = snapshot.sessions.find((item) => item.id === sessionId);
 	if (session === undefined) throw new ArtifactError("session_not_found", `找不到对话：${sessionId}`);
-	const messages = productEventSnapshot(service.readSessionEvents(sessionId)).find(
-		(event) => event.type === "MESSAGES_SNAPSHOT",
-	);
-	const reply =
-		messages?.type === "MESSAGES_SNAPSHOT"
-			? [...messages.messages].reverse().find(
-					(message) =>
-						message.role === "assistant" &&
-						typeof message.content === "string" &&
-						// 根 Agent 的话：不带 AG-UI 的 subagentRunId；2026-10-05 之前的事件靠 taskKind 认
-						message.subagentRunId === undefined &&
-						(message.metadata?.suiming?.taskKind ?? "agent") === "agent",
-				)
-			: undefined;
 	return {
 		projectId: service.projectId,
-		session: sessionSummary(session, sessionTitle(service, sessionId)),
+		session: sessionSummary(session),
 		headRevisionId: service.project().headRevisionId,
-		reply: typeof reply?.content === "string" ? reply.content : "",
+		reply: await service.lastReply(sessionId),
 	};
 }
 
@@ -366,16 +346,8 @@ function localRankData(service: LocalProjectService, result: RankRunResult) {
 		rubric: result.rubric,
 		judge: result.judge,
 		ranking: result.ranking,
-		roundResultObjectIds: result.roundResultObjectIds,
+		roundResultEntryIds: result.roundResultEntryIds,
 	};
-}
-
-function suimingHarness(io: SuimCliIo, service: LocalProjectService, models: ModelGateway): SuimingHarness {
-	return new SuimingHarness({
-		project: service,
-		models,
-		telemetryContext: cliTelemetry(io).context,
-	});
 }
 
 /**
@@ -500,7 +472,7 @@ async function readSourceInput(path: string): Promise<Uint8Array> {
 }
 
 /**
- * 一次 CLI 调用只有一个 telemetry 实例：Gateway、SuimingHarness 与退出前的 flush 必须共用同一个 provider，
+ * 一次 CLI 调用只有一个 telemetry 实例：Gateway、Pi Durable 与退出前的 flush 必须共用同一个 provider，
  * 否则退出时 flush 的是另一个实例，最后一批 span（session / turn 根、Task、末次调用）会丢。
  */
 const telemetryByIo = new WeakMap<SuimCliIo, SuimingTelemetry>();
@@ -1289,9 +1261,9 @@ export async function runSuimCli(argv: readonly string[], io: SuimCliIo): Promis
 		.description("列出这个 Local Project 持久化的 session")
 		.action(async () => {
 			await execute("session.list", () =>
-				withProject(projectPath(program), (service) => ({
+				withProject(projectPath(program), async (service) => ({
 					projectId: service.projectId,
-					sessions: sessionSummaries(service.loadExecutionEntities(), (id) => sessionTitle(service, id)),
+					sessions: sessionSummaries(await service.loadExecutionEntities()),
 				})),
 			);
 		});
@@ -1302,9 +1274,9 @@ export async function runSuimCli(argv: readonly string[], io: SuimCliIo): Promis
 		.argument("<session-id>")
 		.action(async (sessionId: string) => {
 			await execute("session.show", () =>
-				withProject(projectPath(program), (service) => ({
+				withProject(projectPath(program), async (service) => ({
 					projectId: service.projectId,
-					...sessionShowData(service, sessionId),
+					...(await sessionShowData(service, sessionId)),
 				})),
 			);
 		});
@@ -1317,7 +1289,7 @@ export async function runSuimCli(argv: readonly string[], io: SuimCliIo): Promis
 		.action(async (sessionId: string, options: { after?: number }) => {
 			await execute("session.events", () =>
 				withProject(projectPath(program), (service) => {
-					if (!service.loadExecutionEntities().sessions.some((session) => session.id === sessionId)) {
+					if (!service.hasSession(sessionId)) {
 						throw new ArtifactError("session_not_found", `找不到对话：${sessionId}`);
 					}
 					const after = options.after ?? 0;
@@ -1375,15 +1347,18 @@ export async function runSuimCli(argv: readonly string[], io: SuimCliIo): Promis
 						const models = await modelGateway(io, options);
 						const onEvent = eventWriter(io, "rank", options.events === true);
 						const result = await withInterrupt(io, (signal) =>
-							runRankExperiment(suimingHarness(io, service, models), {
-								signal,
-								storyBeatId,
-								candidates,
-								rounds,
-								rubric: options.rubric as RankRubric,
-								...(options.goal === undefined ? {} : { goal: options.goal }),
-								...(onEvent === undefined ? {} : { onEvent }),
-							}),
+							runRankExperiment(
+								{ project: service, models, telemetryContext: cliTelemetry(io).context },
+								{
+									signal,
+									storyBeatId,
+									candidates,
+									rounds,
+									rubric: options.rubric as RankRubric,
+									...(options.goal === undefined ? {} : { goal: options.goal }),
+									...(onEvent === undefined ? {} : { onEvent }),
+								},
+							),
 						);
 						return localRankData(service, result);
 					}),

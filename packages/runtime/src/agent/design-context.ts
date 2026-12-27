@@ -2,7 +2,7 @@ import { type BoundDesign, intentCoversBeat, type StoryBeat } from "@suiming/sto
 import { bodyCharCount } from "../artifact/code-points.js";
 import { inspectStoryDesignCandidate } from "../artifact/story-design-validator.js";
 import type { ArtifactCandidate } from "../artifact/types.js";
-import { SuimingHarnessError } from "./errors.js";
+import { AgentError } from "./errors.js";
 import { textArtifacts } from "./write-context.js";
 import { DESIGN_METHOD } from "./writing-methods.js";
 
@@ -86,10 +86,7 @@ export function compileDesignContext(candidate: ArtifactCandidate, storyBeatId?:
 	} else {
 		const index = beats.findIndex((beat) => beat.id === storyBeatId);
 		if (index === -1)
-			throw new SuimingHarnessError(
-				"story_beat_not_found",
-				`StoryBeat not found in the current Design: ${storyBeatId}`,
-			);
+			throw new AgentError("story_beat_not_found", `StoryBeat not found in the current Design: ${storyBeatId}`);
 		neighbors = beats.slice(Math.max(0, index - NEIGHBORS), index + NEIGHBORS + 1);
 		heading = `## ${storyBeatId} 前后的 Design`;
 	}

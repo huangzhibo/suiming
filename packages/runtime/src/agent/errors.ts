@@ -1,9 +1,9 @@
-export class SuimingHarnessError extends Error {
+export class AgentError extends Error {
 	readonly code: string;
 
 	constructor(code: string, message: string) {
 		super(message);
-		this.name = "SuimingHarnessError";
+		this.name = "AgentError";
 		this.code = code;
 	}
 }

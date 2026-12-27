@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { compileHostContext, composeHostReview, reviewsIn, SuimingHarness, textCurrency } from "../src/index.js";
+import {
+	compileHostContext,
+	composeHostReview,
+	LocalSessionController,
+	reviewsIn,
+	textCurrency,
+} from "../src/index.js";
 import { call, fauxGateway, lastToolText, reply, say, withSampleProject } from "./harness-fixtures.js";
 
 const text = "text/beat-0001.md";
@@ -30,7 +36,7 @@ for (const changed of [text, design]) {
 					],
 					{ main: "m", reviewer: "m" },
 				);
-				const turn = await say(new SuimingHarness({ project, models }), "审第一节");
+				const turn = await say(new LocalSessionController({ project, models }), "审第一节");
 				assert.equal(turn.failure, undefined);
 				const candidate = await project.checkoutCandidate();
 				assert.deepEqual(reviewsIn(candidate), []);
@@ -103,7 +109,7 @@ test("旧稿可以按实际章节只审一章。读到的邻章不冒充审稿�
 				],
 				{ main: "main", reviewer: "editor" },
 			);
-			const result = await say(new SuimingHarness({ project, models }), "审第一章");
+			const result = await say(new LocalSessionController({ project, models }), "审第一章");
 			assert.equal(result.failure, undefined);
 			const [saved] = reviewsIn(await project.checkoutCandidate());
 			assert.deepEqual(saved?.file.scope, { kind: "texts", textIds: ["chapter-one"] });

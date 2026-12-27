@@ -226,8 +226,8 @@ export function outputView(output: string): { fields: DetailField[] } | { text: 
 	return { text: output };
 }
 
-/** 内部编号（执行对象、子任务、动作的 id）不给作者看；动作的对象是它们时不显示。 */
-export const internalId = (value: string) => /^(?:eo|task|action|call|session)_[0-9a-f]/u.test(value);
+/** 内部编号（会话、子任务与动作的 id）不给作者看；动作的对象是它们时不显示。 */
+export const internalId = (value: string) => /^(?:task|action|call|session)_[0-9a-f]/u.test(value);
 
 type TaskRole = LocalCommandOutput<"models.show">["profiles"][number]["id"];
 /**

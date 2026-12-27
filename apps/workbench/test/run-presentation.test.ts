@@ -315,7 +315,7 @@ test("点开动作：逐项「名：值」，长文本与多行单独成块，�
 	assert.deepEqual(outputView('["a.md","b.md"]'), { text: '[\n  "a.md",\n  "b.md"\n]' });
 	assert.deepEqual(outputView("已写入 intent/a.md，5 字"), { text: "已写入 intent/a.md，5 字" });
 	assert.deepEqual(outputView("{不是 JSON"), { text: "{不是 JSON" });
-	assert.equal(internalId("eo_592ea3347817cc23"), true);
+	assert.equal(internalId("task_592ea3347817cc23"), true);
 	assert.equal(internalId("text/beat-0001.md"), false);
 });
 

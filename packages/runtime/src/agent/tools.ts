@@ -19,20 +19,20 @@ import {
 } from "./confined-env.js";
 import { readableText, readWindow } from "./read-window.js";
 import { formatSourceCheck } from "./source-context.js";
-import { type HarnessTool, type HarnessToolResult, type ToolDetails, ToolRejection } from "./tool.js";
+import { type StoryTool, type StoryToolResult, type ToolDetails, ToolRejection } from "./tool.js";
 import { renderState, styleEvidenceFor } from "./write-context.js";
 
 const decoder = new TextDecoder("utf-8", { fatal: false });
 
-function text(value: string): HarnessToolResult<undefined> {
+function text(value: string): StoryToolResult<undefined> {
 	return { content: [{ type: "text", text: value }] };
 }
 
-/** 只读工具：同样的参数再调一次就拿回当前结果，边界折叠可以折它的大结果。 */
+/** 明确标记只读，同时从 TypeBox schema 推断执行参数。 */
 export function readTool<T extends TSchema, D extends ToolDetails>(
-	tool: Omit<HarnessTool<T, D>, "rereadable">,
-): HarnessTool<T, D> {
-	return { ...tool, rereadable: true };
+	tool: Omit<StoryTool<T, D>, "readOnly">,
+): StoryTool<T, D> {
+	return { ...tool, readOnly: true };
 }
 
 const ReadSchema = Type.Object(
@@ -203,7 +203,7 @@ export function fileTools(
 	sourceId?: string,
 	onRead?: (path: string, digest: string | null) => void,
 	base?: () => ArtifactCandidate,
-): HarnessTool[] {
+): StoryTool[] {
 	// 不是 checkpoint / 重放日志；只证明这一轮模型读过哪个版本。局部 edit 仍以 oldText 为条件。
 	const observed = new Map<string, string | null>();
 	const key = (path: string) => {
@@ -232,12 +232,12 @@ export function fileTools(
 	/** 改动已经落盘之后再检查：检查不过也如实返回，模型据此接着改，不回滚写入。 */
 	const written = async (summary: string, check: boolean | undefined) =>
 		text(check && scan ? `${summary}\n\n检查：${formatCheck(await scan(), sourceId, base?.())}` : summary);
-	const read: HarnessTool<typeof ReadSchema> = {
+	const read: StoryTool<typeof ReadSchema> = {
 		name: "read",
 		description:
 			"读取作品文件；非 UTF-8 文件只返回大小并确认当前版本，不展开内容。offset 从 1 开始，默认最多 2000 行且正文不超过 50 KiB；截断时按返回的 offset、column 继续读取。",
 		parameters: ReadSchema,
-		rereadable: true,
+		readOnly: true,
 		async execute(_id, params, signal) {
 			if (params.editor) {
 				const snapshot = await env.editorFile({ operation: "inspect", path: params.path }, signal);
@@ -282,11 +282,11 @@ export function fileTools(
 		},
 	};
 	// 没有 shell，找审稿、资料、正文这类文件的准确路径只能靠它；Frame 只列 Design，search 只按内容找。
-	const list: HarnessTool<typeof ListSchema> = {
+	const list: StoryTool<typeof ListSchema> = {
 		name: "list",
 		description: "列出作品目录里一层的文件与子目录（子目录以 / 结尾），用来找文件的准确路径；不读内容。",
 		parameters: ListSchema,
-		rereadable: true,
+		readOnly: true,
 		async execute(_id, params) {
 			const entries = await env.listEntries(params.path || ".");
 			const shown = entries.slice(0, MAX_LIST_ENTRIES);
@@ -298,7 +298,7 @@ export function fileTools(
 			);
 		},
 	};
-	const write: HarnessTool<typeof WriteSchema> = {
+	const write: StoryTool<typeof WriteSchema> = {
 		name: "write",
 		description:
 			"创建或完整替换允许范围内的作品文件。替换已有文件须在本轮先 read；读取后被外部修改或删除会拒绝，须重读再调整。局部修改优先用 edit。结果给出写入后的字数（按码点计，含标点与换行，与正文检查同一口径）；汇报篇幅以它为准，不要估算。带 check: true 时一并返回对整个候选的确定性检查结论，省掉紧跟着的一次 check。",
@@ -325,7 +325,7 @@ export function fileTools(
 			);
 		},
 	};
-	const edit: HarnessTool<typeof EditSchema> = {
+	const edit: StoryTool<typeof EditSchema> = {
 		name: "edit",
 		description:
 			"在作品文件中精确替换唯一一段 oldText；必须先读取文件。结果给出改后的字数；带 check: true 时一并返回确定性检查结论。",
@@ -353,7 +353,7 @@ export function fileTools(
 			);
 		},
 	};
-	const remove: HarnessTool<typeof DeleteSchema> = {
+	const remove: StoryTool<typeof DeleteSchema> = {
 		name: "delete",
 		description:
 			"删除允许范围内的作品文件，须在本轮先 read；读取后有变化会拒绝，须重读再决定。删除只改当前候选；提交时 Checker 会检查是否有引用指向它。",
@@ -369,7 +369,7 @@ export function fileTools(
 		},
 	};
 	// 2026-10-02 斗破抽取：没有它时「原样提升」只能逐个 read 再让模型整篇重打一遍 write，一百多个文件、半个多小时，还可能抄走样。
-	const copy: HarnessTool<typeof CopySchema> = {
+	const copy: StoryTool<typeof CopySchema> = {
 		name: "copy",
 		description:
 			"把允许范围内的一个文件或整个目录原样复制到新路径：目录按相对路径整棵复制。目标已有不同内容须在本轮先 read，读后有变化则拒绝；同内容不改。内容不经过你，比 read 再 write 快，也不会抄错；Source 原样提升为 Target 用它（如 source/<id>/world → world）。带 check: true 时一并返回确定性检查结论。",
@@ -407,7 +407,7 @@ export function fileTools(
 		},
 	};
 	// 2026-10-03 斗破 120 章：整合给 153 节分卷，只能逐个 copy 再 delete。换卷是改 index.yaml 加 mv 文件两步。
-	const move: HarnessTool<typeof MoveSchema> = {
+	const move: StoryTool<typeof MoveSchema> = {
 		name: "move",
 		description:
 			"把允许范围内的文件或目录挪到新位置，原处不留：from 只有一个时 to 是它的新路径（改名），多个时 to 是目录、各自保留文件名。把 Beat 换卷就是改 index.yaml 再 move 文件。目标已有不同内容时拒绝，不覆盖。带 check: true 时一并返回确定性检查结论。",
@@ -481,7 +481,7 @@ function snippet(
 }
 
 /** 结构化 Story Search：缺省查 Target，带 sourceId 查那份 Source 的抽取；返回路径、命中词与片段。 */
-export function searchTool(scan: CandidateScanner): HarnessTool<typeof SearchSchema, undefined> {
+export function searchTool(scan: CandidateScanner): StoryTool<typeof SearchSchema, undefined> {
 	return readTool({
 		name: "search",
 		description:
@@ -530,7 +530,7 @@ const ImpactSchema = Type.Object(
  * 地点 / 物品 / World / Contract（与 `suim design impact` 同一个 storyImpact）。只召回，不判断语义，不是编辑的前置门。
  * 抽取读到后文揭示、要回头补前面的铺垫时，靠它找前文。
  */
-export function impactTool(scan: CandidateScanner): HarnessTool<typeof ImpactSchema, undefined> {
+export function impactTool(scan: CandidateScanner): StoryTool<typeof ImpactSchema, undefined> {
 	return readTool({
 		name: "impact",
 		description:
@@ -566,7 +566,7 @@ export function checkTool(
 	scan: CandidateScanner,
 	sourceId?: string,
 	base?: () => ArtifactCandidate,
-): HarnessTool<typeof CheckSchema, undefined> {
+): StoryTool<typeof CheckSchema, undefined> {
 	return readTool({
 		name: "check",
 		description:
@@ -623,7 +623,7 @@ const FrameSchema = Type.Object(
 );
 
 /** Frame(t)：某个 Beat 前后的确定性硬状态与它的 refs / Contract；只投影事实，不做解读。 */
-export function frameTool(scan: CandidateScanner): HarnessTool<typeof FrameSchema, undefined> {
+export function frameTool(scan: CandidateScanner): StoryTool<typeof FrameSchema, undefined> {
 	return readTool({
 		name: "frame",
 		description: "查看某个 StoryBeat 之前与之后的硬状态（位置、持有、生死等），以及它引用的实体与 Contract。",
@@ -671,7 +671,7 @@ export interface SubmitToolOptions<TParameters extends TSchema> {
 /** 终止型工具：成功即结束该 Task 的内循环。 */
 export function submitTool<TParameters extends TSchema>(
 	options: SubmitToolOptions<TParameters>,
-): HarnessTool<TParameters, undefined> {
+): StoryTool<TParameters, undefined> {
 	return {
 		name: options.name,
 		submission: true,
@@ -698,31 +698,19 @@ export function submitTool<TParameters extends TSchema>(
 	};
 }
 
-/**
- * 模型自己生成摘要，下一请求才采用；旧消息与动作记录不删除。opening 给的话，压缩时重取一份开场快照替换会话开场那份：
- * 根 Agent 的开场是会话开始时的作品快照，一次压缩之前通常已经提交过好几个版本。
- */
-export function compactContextTool(opening?: () => Promise<string>): HarnessTool {
+/** 提示 Pi 的手动压缩任务保留哪些信息，摘要与截断都由 Pi 写入原对话。 */
+export function compactContextTool(compact: (instructions: string) => Promise<void>): StoryTool {
 	const parameters = Type.Object(
 		{ summary: Type.String({ minLength: 1, maxLength: 12000 }) },
 		{ additionalProperties: false },
 	);
 	return {
 		name: "compact_context",
-		description:
-			"将已处理的执行上下文压缩为带来源的摘要。保留目标、作者指令、尚未交付的计划、结果引用和待验证判断。原始消息仍持久保存，summary 不成为 Canon。",
+		description: "请 Pi 压缩当前对话。用 summary 指出要保留的目标、作者约束、来源和待验证判断。原消息保留。",
 		parameters,
 		async execute(_id, params: { summary: string }) {
-			return {
-				...(opening === undefined ? {} : { contextOpening: await opening() }),
-				content: [
-					{
-						type: "text",
-						text: "执行摘要已记下：之后的请求里，这次回复之前的模型回复与工具结果只由这份 summary 代表（不是作品事实），作者的消息原样保留；原始执行记录仍在执行存储里。",
-					},
-				],
-				contextSummary: params.summary,
-			};
+			await compact(params.summary);
+			return { content: [{ type: "text", text: "已请求压缩，Pi 完成后会在消息边界应用摘要。" }] };
 		},
 	};
 }

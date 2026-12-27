@@ -740,8 +740,11 @@ export function Transcript({
 	);
 }
 function InboxStatus({ sessionId }: { sessionId: string }) {
-	const query = useQuery({ queryKey: ["inbox", sessionId], queryFn: () => invoke("session.inbox", { sessionId }) });
-	const waiting = query.data?.filter((item) => !item.delivered) ?? [];
+	const query = useQuery({
+		queryKey: ["inbox", sessionId],
+		queryFn: () => invoke("session.inbox", { sessionId, pendingOnly: true }),
+	});
+	const waiting = query.data ?? [];
 	if (!waiting.length) return null;
 	return (
 		<details className="text-xs text-muted-foreground" open>

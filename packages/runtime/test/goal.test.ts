@@ -6,7 +6,6 @@ import test from "node:test";
 import {
 	type Context,
 	createModels,
-	fauxAssistantMessage,
 	fauxProvider,
 	fauxText,
 	fauxToolCall,
@@ -19,6 +18,7 @@ import {
 	ModelGateway,
 	materializeOpenStoryDirectorySnapshot,
 } from "../src/index.js";
+import { fauxAssistantMessage } from "./faux-message.js";
 import { assertAgUiConformance } from "./harness-fixtures.js";
 import { sampleWorkFiles } from "./sample-work.js";
 
@@ -86,8 +86,8 @@ async function withController(
 	}
 }
 
-const session = (project: LocalProjectService, id: string) =>
-	project.loadExecutionEntities().sessions.find((item) => item.id === id);
+const session = async (project: LocalProjectService, id: string) =>
+	(await project.loadExecutionEntities()).sessions.find((item) => item.id === id);
 
 test("设了目标，turn 结束自动续下一轮；续跑消息不是作者说的；模型标完成就停，并拿到确定性核对", async () => {
 	let firstNote = "";
@@ -118,14 +118,14 @@ test("设了目标，turn 结束自动续下一轮；续跑消息不是作者说
 			assert.match(continuation, /不是作者的新消息/);
 			assert.match(continuation, /把第一节的杖数改成六十/);
 			assert.match(completion, /未提交/, "标完成时拿到系统核对的事实");
-			const record = session(project, sent.sessionId);
+			const record = await session(project, sent.sessionId);
 			assert.equal(record?.goal?.status, "complete");
 			assert.equal(record?.goal?.reason, "第一节已按要求改好");
 			assert.equal(record?.goal?.autoTurns, 1);
-			assert.equal(record?.turn, 2);
+			assert.equal(record?.turn, 1, "Pi 在同一次运行中按目标续写");
 			assert.equal(provider.state.callCount, 4);
 			assert.deepEqual(
-				project.readInbox(sent.sessionId).map((item) => item.text),
+				(await project.readInbox(sent.sessionId)).map((item) => item.text),
 				["把第一节的杖数改成六十"],
 				"续跑消息不进作者的 inbox",
 			);
@@ -134,7 +134,7 @@ test("设了目标，turn 结束自动续下一轮；续跑消息不是作者说
 				.map((record) => record.event)
 				.filter((event) => event.type === "ACTIVITY_SNAPSHOT" && event.activityType === "suiming.turn")
 				.map((event) => (event as unknown as { content: { authorMessages: number } }).content.authorMessages);
-			assert.deepEqual(summaries, [1, 0], "续跑那一轮的作者消息数是 0");
+			assert.deepEqual(summaries, [1], "一次作者请求和所有自动续写共用一份对账");
 		},
 	);
 });
@@ -152,12 +152,12 @@ test("需要作者拍板时标 blocked，续跑停下；作者回一句目标回
 		async ({ controller, project, provider }) => {
 			const sent = await controller.send({ commandId: "goal-b1", text: "把第一节的杖数改成六十", goal: true });
 			await controller.completion(sent.sessionId);
-			assert.equal(session(project, sent.sessionId)?.goal?.status, "blocked");
+			assert.equal((await session(project, sent.sessionId))?.goal?.status, "blocked");
 			assert.equal(provider.state.callCount, 2, "标 blocked 之后没有续跑");
 
 			await controller.send({ commandId: "goal-b2", text: "只改情节", sessionId: sent.sessionId });
 			await controller.completion(sent.sessionId);
-			const record = session(project, sent.sessionId);
+			const record = await session(project, sent.sessionId);
 			assert.equal(record?.goal?.status, "complete");
 			assert.equal(provider.state.callCount, 6);
 		},
@@ -170,7 +170,7 @@ test("自动续的一轮什么都没改就停下，不再续跑", async () => {
 		async ({ controller, project, provider }) => {
 			const sent = await controller.send({ commandId: "goal-n1", text: "把第一节改好", goal: true });
 			await controller.completion(sent.sessionId);
-			const record = session(project, sent.sessionId);
+			const record = await session(project, sent.sessionId);
 			assert.equal(record?.goal?.status, "blocked");
 			assert.match(record?.goal?.reason ?? "", /没有改动/);
 			assert.equal(provider.state.callCount, 3);
@@ -189,7 +189,7 @@ test("用量检查点按作者开的那一轮计：自动续的轮次累计进�
 		async ({ controller, project, provider }) => {
 			const sent = await controller.send({ commandId: "goal-u1", text: "一直改下去", goal: true });
 			await controller.completion(sent.sessionId);
-			const record = session(project, sent.sessionId);
+			const record = await session(project, sent.sessionId);
 			assert.equal(record?.lastFailure?.code, "turn_usage_checkpoint");
 			assert.equal(provider.state.callCount, 3, "第二轮的第二次请求之前就停了：第一轮的用量带进了续跑");
 			assert.equal(record?.goal?.status, "active", "停在检查点不改目标，作者说继续就接着跑");
@@ -223,16 +223,16 @@ test("作者停止当前回复，目标转为暂停、不再续跑；跑着的�
 			);
 			controller.interrupt(sent.sessionId);
 			await controller.completion(sent.sessionId);
-			assert.equal(session(project, sent.sessionId)?.goal?.status, "paused");
+			assert.equal((await session(project, sent.sessionId))?.goal?.status, "paused");
 			assert.deepEqual(controller.activeSessionIds(), [], "停下之后没有自动续跑");
 			assert.equal(provider.state.callCount, 1);
 
 			await controller.updateGoal({ commandId: "goal-p3", sessionId: sent.sessionId, action: "resume" });
 			await controller.completion(sent.sessionId);
-			assert.equal(session(project, sent.sessionId)?.goal?.status, "complete");
+			assert.equal((await session(project, sent.sessionId))?.goal?.status, "complete");
 			assert.equal(provider.state.callCount, 3);
 			assert.deepEqual(
-				project.readInbox(sent.sessionId).map((item) => item.text),
+				(await project.readInbox(sent.sessionId)).map((item) => item.text),
 				["把第一节改好"],
 				"resume 不冒充作者说话",
 			);
@@ -243,7 +243,7 @@ test("作者停止当前回复，目标转为暂停、不再续跑；跑着的�
 				controller.updateGoal({ commandId: "goal-p4", sessionId: sent.sessionId, action: "resume" }),
 				{ code: "command_conflict" },
 			);
-			assert.equal(session(project, sent.sessionId)?.goal, undefined);
+			assert.equal((await session(project, sent.sessionId))?.goal, undefined);
 		},
 	);
 });
@@ -265,24 +265,24 @@ test("重发整条消息只取原回执，随行目标与讨论不能换，已�
 			for (const change of [{ goal: true }, { discuss: true }, { text: "另一个目标" }]) {
 				await assert.rejects(controller.send({ ...first, ...change }), { code: "command_conflict" });
 			}
-			assert.equal(session(project, sessionId)?.goal, undefined);
+			assert.equal((await session(project, sessionId))?.goal, undefined);
 			const request = { commandId: "goal", sessionId, goal: true, text: "把前两卷连起来" };
 			const [a, b] = await Promise.all([controller.send(request), controller.send(request)]);
 			assert.deepEqual(a, b);
 			await controller.completion(sessionId);
-			const before = session(project, sessionId);
+			const before = await session(project, sessionId);
 			assert.equal(before?.goal?.status, "blocked");
 			assert.deepEqual(await controller.send(first), receipt);
 			assert.deepEqual(await controller.send(request), a);
 			await assert.rejects(controller.send({ ...request, goal: false }), { code: "command_conflict" });
-			assert.deepEqual(session(project, sessionId), before);
+			assert.deepEqual(await session(project, sessionId), before);
 			const answer = { commandId: "answer", sessionId, text: "保留原句" };
 			const answered = await controller.send(answer);
 			await controller.completion(sessionId);
 			assert.deepEqual(await controller.send(answer), answered);
-			assert.equal(session(project, sessionId)?.goal?.status, "complete");
-			assert.equal(project.readInbox(sessionId).length, 3);
-			assert.equal(session(project, sessionId)?.turn, 3);
+			assert.equal((await session(project, sessionId))?.goal?.status, "complete");
+			assert.equal((await project.readInbox(sessionId)).length, 3);
+			assert.equal((await session(project, sessionId))?.turn, 3);
 		},
 	);
 });

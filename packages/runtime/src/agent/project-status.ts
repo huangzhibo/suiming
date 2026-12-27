@@ -8,7 +8,7 @@ import {
 } from "../artifact/derived.js";
 import { chaptersOf } from "../artifact/story-design-validator.js";
 import type { ArtifactCandidate } from "../artifact/types.js";
-import type { HarnessProjectPort } from "./project-port.js";
+import type { StoryProjectPort } from "./project-port.js";
 
 function counts(candidate: ArtifactCandidate) {
 	const target = candidate.artifacts.filter((artifact) => artifact.identity.namespace.kind === "target");
@@ -56,7 +56,7 @@ function listed(ids: string[]) {
  * Agent 的 project_status 也一样。作品读不出来（Design 解析失败、审稿文件损坏）时报原因，不让整份状态失败。
  */
 async function projectEvidence(
-	project: HarnessProjectPort,
+	project: StoryProjectPort,
 	head: string,
 	committed: ArtifactCandidate,
 	candidate: ArtifactCandidate,
@@ -88,7 +88,7 @@ async function projectEvidence(
  * 时效要走版本历史，eval-022 上整条 `suim status` 约 1 秒。
  */
 export async function readProjectStatus(
-	project: HarnessProjectPort,
+	project: StoryProjectPort,
 	candidate: ArtifactCandidate,
 	options: { stale?: boolean; readable?: (path: string) => boolean } = {},
 ) {

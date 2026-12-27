@@ -4,10 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { agentTurn } from "../src/agent/agent.js";
 import { readProjectStatus } from "../src/agent/project-status.js";
 import { compileWriteContext } from "../src/agent/write-context.js";
-import { LocalProjectService, SuimingHarness } from "../src/index.js";
+import { LocalProjectService, LocalSessionController } from "../src/index.js";
 import { LocalCheckoutSynchronizer } from "../src/local/checkout-synchronizer.js";
 import { assertAgUiConformance, call, fauxGateway, lastToolText, reply, say } from "./harness-fixtures.js";
 
@@ -132,7 +131,7 @@ test("《渡钱》三卷试写、隔离初读、作者插改、重开换模型�
 			{ main: "first", reviewer: "second" },
 		);
 		const first = await say(
-			new SuimingHarness({ project, models }),
+			new LocalSessionController({ project, models }),
 			"试写母亲在第一卷认出儿子，第三卷才确认。先别采用。",
 		);
 		assert.equal(first.failure, undefined);
@@ -160,10 +159,12 @@ test("《渡钱》三卷试写、隔离初读、作者插改、重开换模型�
 			],
 			{ main: "second", reviewer: "first" },
 		);
-		project.queueInbox(first.sessionId, "采用那份试写。");
-		const harness = new SuimingHarness({ project, models: nextModels });
-		const model = (await nextModels.bind("main")).snapshot;
-		const next = await harness.turn(first.sessionId, { model }, (handle) => agentTurn(handle));
+		const next = await say(
+			new LocalSessionController({ project, models: nextModels }),
+			"采用那份试写。",
+			first.sessionId,
+			{ model: { provider: (await nextModels.bind("main")).snapshot.provider, model: "second" } },
+		);
 		assert.equal(next.failure, undefined);
 		assert.equal(next.session.model?.model, "second");
 		assert.match(next.value?.reply ?? "", /同一版/u);

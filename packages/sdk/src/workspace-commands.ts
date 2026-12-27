@@ -500,9 +500,9 @@ export const LOCAL_COMMANDS = {
 		Type.Object({ status: id }, { additionalProperties: false }),
 	),
 	"session.delete": command(Type.Object({ sessionId: id }, { additionalProperties: false }), empty),
-	/** inbox 里作者已发、模型尚未收到的消息。 */
+	/** 已发送的作者消息。工作台只需待送达的部分，省去历史内容读取和传输。 */
 	"session.inbox": command(
-		Type.Object({ sessionId: id }, { additionalProperties: false }),
+		Type.Object({ sessionId: id, pendingOnly: Type.Optional(Type.Boolean()) }, { additionalProperties: false }),
 		Type.Array(
 			Type.Object(
 				{ sequence: Type.Integer({ minimum: 1 }), text: Type.String(), delivered: Type.Boolean() },
@@ -511,8 +511,8 @@ export const LOCAL_COMMANDS = {
 		),
 	),
 	/**
-	 * 对话里点开一个动作时看的完整输入与输出。事件流里的 `suiming.action` 只带一句摘要，完整内容在跑它的那个 loop
-	 * （根 Agent，或 `taskId` 指的子任务）的 checkpoint 里，点开时才读，不在事件里再存一份。动作还没交回时没有 output；
+	 * 对话里点开一个动作时看的完整输入与输出。事件里的 `suiming.action` 只带一句摘要。
+	 * 完整内容按 Pi 工具任务定位，核对所属对话后按需读取。动作还没交回时没有 output，
 	 * 找不到报 `action_not_found`。
 	 */
 	"session.action": command(

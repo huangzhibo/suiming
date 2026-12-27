@@ -7,6 +7,7 @@ import {
 import { Type } from "typebox";
 import { sourceCoverage } from "../artifact/derived.js";
 import { ArtifactError } from "../artifact/errors.js";
+import type { TaskHandle } from "../durable/story-session.js";
 import {
 	findInMaterial,
 	MAX_MATERIAL_HITS,
@@ -18,8 +19,7 @@ import {
 	type SourceMaterialText,
 	sourceMaterialText,
 } from "./material.js";
-import type { TaskHandle } from "./suiming-harness.js";
-import { type HarnessTool, ToolRejection } from "./tool.js";
+import { type StoryTool, ToolRejection } from "./tool.js";
 import { readTool } from "./tools.js";
 
 const text = (value: unknown) => ({
@@ -49,7 +49,7 @@ export interface SourceToolOptions {
 	extractionPlan?: string;
 }
 
-export function sourceTools(handle: TaskHandle, options: SourceToolOptions = {}): HarnessTool[] {
+export function sourceTools(handle: TaskHandle, options: SourceToolOptions = {}): StoryTool[] {
 	return [
 		readTool({
 			name: "read_source",
@@ -122,7 +122,7 @@ export function sourceTools(handle: TaskHandle, options: SourceToolOptions = {})
 }
 
 /** Story Language 的字段形状与语义原文。根 Agent、子任务与 Source Reviewer 共用。 */
-export function storyGuideTool(): HarnessTool {
+export function storyGuideTool(): StoryTool {
 	return readTool({
 		name: "story_guide",
 		description: `查 Story Language：不带 topic 返回 Target 或 Source 的字段形状（由真源 schema 生成，不凭记忆猜字段）；带 topic 返回该主题的语义原文——每类文件写什么、不写什么、怎样算完整。可用 topic：${STORY_LANGUAGE_DOCS.map((doc) => `${doc.topic}（${doc.title}）`).join("、")}。`,

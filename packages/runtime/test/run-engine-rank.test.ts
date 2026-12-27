@@ -1,7 +1,25 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { type Context, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import { type LocalProjectService, runRankExperiment, SuimingHarness, SuimingHarnessError } from "../src/index.js";
+import { type Context, fauxToolCall } from "@earendil-works/pi-ai";
+import type { EntryId } from "@earendil-works/pi-durable";
+import { context } from "../src/durable/records.js";
+import { AgentError, type LocalProjectService, runRankExperiment } from "../src/index.js";
+import { withJournal } from "../src/local/durable-session.js";
+import { fauxAssistantMessage } from "./faux-message.js";
+
+async function resultEntry(project: LocalProjectService, id: string, entry: string | undefined) {
+	assert.ok(entry);
+	return withJournal(
+		project.sessionFile(id),
+		async ({ store }) => (await store.entry(Number(entry) as EntryId, context))?.entry,
+	);
+}
+async function roundOrder(project: LocalProjectService, id: string, entry: string | undefined) {
+	const message = (await resultEntry(project, id, entry))?.model?.find((m) => m.role === "toolResult");
+	assert.ok(message?.details);
+	return (message.details as { submission: { order: string[] } }).submission.order;
+}
+
 import { fauxGateway, type Responses, withSampleProject } from "./harness-fixtures.js";
 
 function gateway(responses: Responses, judgeModel = "judge-model") {
@@ -32,7 +50,7 @@ const candidates = [
 	{ label: "pro", text: "赤壁的门吱呀一声。黄盖站在门口，没有马上进去；等他出来时，袖子里多了一封信。" },
 ];
 
-test("盲读评委：默认按宪法口径；候选匿名打乱、每轮一个顺序、名次经校验后按原始 label 合并，结果作为执行对象持久化", async () => {
+test("盲读评委：默认按宪法口径；候选匿名打乱、每轮一个顺序、名次经校验后按原始 label 合并，结果保存在 Pi 的评比记录中", async () => {
 	await withProject(async (project) => {
 		const orders: string[][] = [];
 		const goals: boolean[] = [];
@@ -70,13 +88,16 @@ test("盲读评委：默认按宪法口径；候选匿名打乱、每轮一个�
 				);
 			},
 		];
-		const result = await runRankExperiment(new SuimingHarness({ project, models: gateway(responses) }), {
-			storyBeatId: "beat-0001",
-			candidates,
-			goal: "看谁更像人在现场",
-			// 默认 4 轮由 CLI 那条测试守；这里看两种顺序怎么排、怎么合并
-			rounds: 2,
-		});
+		const result = await runRankExperiment(
+			{ project, models: gateway(responses) },
+			{
+				storyBeatId: "beat-0001",
+				candidates,
+				goal: "看谁更像人在现场",
+				// 默认 4 轮由 CLI 那条测试守；这里看两种顺序怎么排、怎么合并
+				rounds: 2,
+			},
+		);
 		assert.equal(result.rounds, 2);
 		// 默认按本作宪法与写作准则评，结果标明口径（读者口径另有一条测试）。
 		assert.equal(result.rubric, "constitution");
@@ -103,13 +124,13 @@ test("盲读评委：默认按宪法口径；候选匿名打乱、每轮一个�
 		for (const item of result.ranking)
 			assert.equal(item.chars, chars(candidates.find((candidate) => candidate.label === item.label)?.text ?? ""));
 		assert.ok(result.ranking.some((item) => item.flaws.includes("旁白替人物作证")));
-		assert.equal(result.roundResultObjectIds.length, 2);
+		assert.equal(result.roundResultEntryIds.length, 2);
 
-		const snapshot = project.loadExecutionEntities();
+		const snapshot = await project.loadExecutionEntities();
 		const session = snapshot.sessions.find((item) => item.id === result.session.id);
 		assert.equal(session?.kind, "rank");
 		assert.equal(session?.status, "idle");
-		assert.deepEqual(session?.result?.kind, "object");
+		assert.deepEqual(session?.result?.kind, "entry");
 		const rounds = snapshot.tasks.filter((task) => task.sessionId === result.session.id);
 		assert.deepEqual(
 			rounds.map((task) => [task.kind, task.status]),
@@ -119,20 +140,17 @@ test("盲读评委：默认按宪法口径；候选匿名打乱、每轮一个�
 			],
 		);
 		assert.ok(rounds.every((task) => task.model?.modelProfileId === "judge"));
-		const stored = JSON.parse(
-			new TextDecoder().decode((await project.readExecutionObject(session?.result?.id as string)).bytes),
-		) as { ranking: { label: string }[]; judge: { model: string } };
+		const stored = (await resultEntry(project, session.id, session.result?.id))?.data as {
+			ranking: { label: string }[];
+			judge: { model: string };
+		};
 		assert.equal(stored.ranking.length, 2);
 		assert.equal(stored.judge.model, "judge-model");
 		// 每轮结果里记着本轮顺序：作者能对照评委看的是哪一版。
-		const round = JSON.parse(
-			new TextDecoder().decode((await project.readExecutionObject(result.roundResultObjectIds[0] as string)).bytes),
-		) as { result: { order: string[] } };
-		const second = JSON.parse(
-			new TextDecoder().decode((await project.readExecutionObject(result.roundResultObjectIds[1] as string)).bytes),
-		) as { result: { order: string[] } };
-		assert.deepEqual([...round.result.order].sort(), ["flash", "pro"]);
-		assert.deepEqual(second.result.order, [...round.result.order].reverse(), "第二轮是第一轮的反序");
+		const round = await roundOrder(project, session.id, result.roundResultEntryIds[0]);
+		const second = await roundOrder(project, session.id, result.roundResultEntryIds[1]);
+		assert.deepEqual([...round].sort(), ["flash", "pro"]);
+		assert.deepEqual(second, [...round].reverse(), "第二轮是第一轮的反序");
 	});
 });
 
@@ -174,7 +192,7 @@ test("盲读评委：漏排、并列或未知盲标被工具拒绝并让评委�
 			},
 		];
 		const result = await runRankExperiment(
-			new SuimingHarness({ project, models: gateway(responses, "writer-model") }),
+			{ project, models: gateway(responses, "writer-model") },
 			{
 				storyBeatId: "beat-0001",
 				candidates,
@@ -187,18 +205,24 @@ test("盲读评委：漏排、并列或未知盲标被工具拒绝并让评委�
 		assert.equal(result.ranking.length, 2);
 
 		await assert.rejects(
-			runRankExperiment(new SuimingHarness({ project, models: gateway([]) }), {
-				storyBeatId: "beat-0001",
-				candidates: [candidates[0] as (typeof candidates)[number]],
-			}),
-			(error: unknown) => error instanceof SuimingHarnessError && error.code === "invalid_goal",
+			runRankExperiment(
+				{ project, models: gateway([]) },
+				{
+					storyBeatId: "beat-0001",
+					candidates: [candidates[0] as (typeof candidates)[number]],
+				},
+			),
+			(error: unknown) => error instanceof AgentError && error.code === "invalid_goal",
 		);
 		await assert.rejects(
-			runRankExperiment(new SuimingHarness({ project, models: gateway([]) }), {
-				storyBeatId: "beat-0099",
-				candidates,
-			}),
-			(error: unknown) => error instanceof SuimingHarnessError && error.code === "story_beat_not_found",
+			runRankExperiment(
+				{ project, models: gateway([]) },
+				{
+					storyBeatId: "beat-0099",
+					candidates,
+				},
+			),
+			{ code: "story_beat_not_found" },
 		);
 	});
 });
@@ -245,11 +269,14 @@ test("盲读评委在名次条目里多写字段、漏掉必填字段：拒绝�
 				);
 			},
 		];
-		const result = await runRankExperiment(new SuimingHarness({ project, models: gateway(responses) }), {
-			storyBeatId: "beat-0001",
-			candidates,
-			rounds: 1,
-		});
+		const result = await runRankExperiment(
+			{ project, models: gateway(responses) },
+			{
+				storyBeatId: "beat-0001",
+				candidates,
+				rounds: 1,
+			},
+		);
 		assert.equal(result.ranking.length, 2);
 		const [nested, topLevel] = feedback;
 		assert.match(
@@ -287,12 +314,15 @@ test("读者口径的评委：不带宪法与写作准则、不看 Design，只�
 					);
 				},
 			];
-			const result = await runRankExperiment(new SuimingHarness({ project, models: gateway(responses) }), {
-				storyBeatId: "beat-0002",
-				candidates,
-				rounds: 1,
-				rubric: "reader",
-			});
+			const result = await runRankExperiment(
+				{ project, models: gateway(responses) },
+				{
+					storyBeatId: "beat-0002",
+					candidates,
+					rounds: 1,
+					rubric: "reader",
+				},
+			);
 			assert.equal(result.rubric, "reader");
 			assert.match(prompt, /少年面无表情/u, "紧挨着的前文交给评委");
 			assert.doesNotMatch(prompt, /本 Beat 的 Design/u, "不给 Design");
@@ -303,16 +333,9 @@ test("读者口径的评委：不带宪法与写作准则、不看 Design，只�
 			// 样例作品的意图选了一份样章：作者认定的写法交给评委，文风以它为准（前文质量参差或没有前文时只能靠它）
 			assert.match(prompt, /作者选定的样章/u);
 			assert.match(prompt, /短句，少解释/u);
-			const stored = JSON.parse(
-				new TextDecoder().decode(
-					(
-						await project.readExecutionObject(
-							project.loadExecutionEntities().sessions.find((item) => item.id === result.session.id)?.result
-								?.id as string,
-						)
-					).bytes,
-				),
-			) as { rubric: string };
+			const stored = (await resultEntry(project, result.session.id, result.session.result?.id))?.data as {
+				rubric: string;
+			};
 			assert.equal(stored.rubric, "reader");
 		},
 		{ "text/beat-0001.md": prior },

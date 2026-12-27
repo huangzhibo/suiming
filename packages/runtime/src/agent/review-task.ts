@@ -3,7 +3,8 @@ import { Type } from "typebox";
 import { ArtifactError } from "../artifact/errors.js";
 import { composeReviewFile, reviewInputDigest } from "../artifact/review-authoring.js";
 import type { ArtifactCandidate } from "../artifact/types.js";
-import { SuimingHarnessError } from "./errors.js";
+import type { TaskHandle, TaskSpec } from "../durable/story-session.js";
+import { AgentError } from "./errors.js";
 import { readMaterialTool, searchMaterialTool } from "./material.js";
 import {
 	type CompiledReviewContext,
@@ -13,8 +14,7 @@ import {
 } from "./review-context.js";
 import { formatSourceCheck } from "./source-context.js";
 import { storyGuideTool } from "./source-tools.js";
-import type { TaskHandle, TaskSpec } from "./suiming-harness.js";
-import { type HarnessTool, ToolRejection } from "./tool.js";
+import { type StoryTool, ToolRejection } from "./tool.js";
 import { checkTool, fileTools, frameTool, readTool, searchTool, submitTool } from "./tools.js";
 
 export type { ReviewLayer, ReviewScope } from "./review-context.js";
@@ -47,7 +47,7 @@ export interface ReviewTaskHandle {
 	reportOf(result: unknown): ReviewSubmission;
 }
 
-function sourceCheckTool(handle: TaskHandle, sourceId: string): HarnessTool {
+function sourceCheckTool(handle: TaskHandle, sourceId: string): StoryTool {
 	return readTool({
 		name: "check",
 		description: `对 source/${sourceId} 运行 Source Checker。`,
@@ -61,7 +61,7 @@ function sourceCheckTool(handle: TaskHandle, sourceId: string): HarnessTool {
 	});
 }
 
-function layerTools(handle: TaskHandle, compiled: CompiledReviewContext): HarnessTool[] {
+function layerTools(handle: TaskHandle, compiled: CompiledReviewContext): StoryTool[] {
 	if (compiled.layer === "source") {
 		const sourceId = compiled.subject.kind === "source" ? compiled.subject.sourceId : "";
 		return [
@@ -118,7 +118,6 @@ export function reviewTask(input: ReviewTaskInput): ReviewTaskHandle {
 		policy: "write",
 		writable: (path) => path.startsWith("review/"),
 		...(compiled.readable === undefined ? {} : { readable: compiled.readable }),
-		maxTurns: Number.MAX_SAFE_INTEGER,
 		systemPrompt: compiled.systemPrompt,
 		prompt: compiled.prompt,
 		tools: (handle) => [
@@ -139,7 +138,7 @@ export function reviewTask(input: ReviewTaskInput): ReviewTaskHandle {
 						});
 					} catch (error) {
 						if (error instanceof ArtifactError && error.code === "review_input_changed")
-							throw new SuimingHarnessError(error.code, error.message);
+							throw new AgentError(error.code, error.message);
 						if (error instanceof ArtifactError)
 							throw new ToolRejection(error.code, error.message, { cause: error });
 						throw error;
@@ -156,7 +155,6 @@ export function reviewTask(input: ReviewTaskInput): ReviewTaskHandle {
 			}),
 		],
 		result: () => submission,
-		resultMediaType: "application/vnd.suiming.review-result+json",
 	};
 	const reportOf = (result: unknown): ReviewSubmission => {
 		const value = result as Partial<ReviewSubmission> | undefined;

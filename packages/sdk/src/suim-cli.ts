@@ -635,7 +635,7 @@ export const SuimCliRankDataSchema = Type.Object(
 			),
 			{ minItems: 2 },
 		),
-		roundResultObjectIds: Type.Array(Type.String({ minLength: 1 }), { minItems: 1 }),
+		roundResultEntryIds: Type.Array(Type.String({ minLength: 1 }), { minItems: 1 }),
 	},
 	{ additionalProperties: false },
 );

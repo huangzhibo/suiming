@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
+import { createModels, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import {
 	composeReviewFile,
 	JsonFileCredentialStore,
@@ -15,6 +15,7 @@ import {
 	ModelGateway,
 	materializeOpenStoryDirectorySnapshot,
 } from "../src/index.js";
+import { fauxAssistantMessage } from "./faux-message.js";
 import { sampleWorkFiles } from "./sample-work.js";
 
 async function fixture(body: (project: LocalProjectService, root: string) => Promise<void>) {
@@ -57,7 +58,8 @@ test("桌面选稿只提交看过的文件，点选之后再被编辑的文件�
 		}
 	}));
 
-const lease = { ownerId: "owner", hostname: "test", pid: 123, acquiredAt: new Date().toISOString() };
+import { LocalSessionController } from "../src/index.js";
+import { call, reply, say } from "./harness-fixtures.js";
 
 function fauxGateway(responses: Parameters<ReturnType<typeof fauxProvider>["setResponses"]>[0] = []) {
 	const provider = fauxProvider({ provider: "workspace-faux" });
@@ -86,14 +88,8 @@ test("执行查询独立于作品文件有效性，并保留上一轮失败的�
 		const workspace = new LocalWorkspace(project, async () => {
 			throw new Error("不应加载模型");
 		});
-		const state = project.createExecutionState();
-		state.createSession({ commandId: "s", id: "s", projectId: project.projectId });
-		state.startTurn({ commandId: "start", sessionId: "s", lease });
-		state.endTurn({
-			commandId: "end",
-			sessionId: "s",
-			failure: { code: "model_call_failed", message: "Request timed out", retryable: false },
-		});
+		const { gateway } = fauxGateway([{ ...reply(""), stopReason: "error", errorMessage: "Request rejected" }]);
+		await say(new LocalSessionController({ project, models: gateway }), "讨论");
 		await writeFile(join(root, "outline/story/index.yaml"), "invalid: [");
 		const listed = await workspace.invoke("session.list", {});
 		assert.equal(listed.sessions[0]?.status, "idle");
@@ -214,39 +210,41 @@ test("工作台查询无需模型；读写只有 workspace.file.* 一组：编�
 		assert.equal((await workspace.invoke("project.rollback", { revisionId: restored.revision.id })).created, false);
 	}));
 
-test("状态与产品事件原子确认：事件 INSERT 失败时 turn 不会先收口", async () =>
+test("事件落盘失败不发布成功，Pi 已确认的结果仍可读，重发命令不重跑模型", async () =>
 	fixture(async (project) => {
-		const execution = project.createExecutionState();
-		execution.createSession({ commandId: "s", id: "s", projectId: project.projectId });
-		execution.startTurn({ commandId: "start", sessionId: "s", lease });
 		const database = new DatabaseSync(project.paths.databasePath);
+		const { gateway, provider } = fauxGateway([reply("完成"), reply("第二轮完成")]);
+		const controller = new LocalSessionController({ project, models: gateway });
+		const input = { commandId: "event-failure", text: "开始" };
 		database.exec(
-			"CREATE TRIGGER fail_terminal BEFORE INSERT ON session_events WHEN json_extract(NEW.event_json, '$.event.type') = 'RUN_FINISHED' BEGIN SELECT RAISE(ABORT, 'event storage failed'); END",
+			"CREATE TRIGGER fail_terminal BEFORE INSERT ON session_events WHEN json_extract(NEW.event_json, '$.event.type')='RUN_FINISHED' BEGIN SELECT RAISE(ABORT,'event storage failed'); END",
 		);
-		assert.throws(() => execution.endTurn({ commandId: "end", sessionId: "s" }), /event storage failed/);
-		assert.equal(project.loadExecutionEntities().sessions[0]?.status, "running");
-		assert.equal(
-			project.readSessionEvents("s").some((record) => record.event.type === "RUN_FINISHED"),
-			false,
-		);
-		database.exec("DROP TRIGGER fail_terminal");
-		database.close();
-		project.createExecutionState().endTurn({ commandId: "end", sessionId: "s" });
-		assert.equal(project.loadExecutionEntities().sessions[0]?.status, "idle");
-		const workspace = new LocalWorkspace(project, async () => {
-			throw new Error("attach 不应启动模型");
-		});
-		const snapshot = await workspace.invoke("session.attach", { sessionId: "s" });
-		assert.ok(snapshot.snapshot?.some((event) => event.type === "RUN_FINISHED"));
-		assert.equal(snapshot.events.length, 0);
-		assert.deepEqual(
-			(await workspace.invoke("session.attach", { sessionId: "s", afterSequence: snapshot.cursor })).events,
-			[],
-		);
+		try {
+			const sent = await controller.send(input);
+			await assert.rejects(controller.completion(sent.sessionId), /event storage failed/);
+			assert.equal(
+				project.readSessionEvents(sent.sessionId).some((item) => item.event.type === "RUN_FINISHED"),
+				false,
+			);
+			assert.equal(await project.lastReply(sent.sessionId), "完成");
+			database.exec("DROP TRIGGER fail_terminal");
+			assert.deepEqual(await controller.send(input), sent);
+			assert.equal(provider.state.callCount, 1);
+			await controller.send({ commandId: "next", sessionId: sent.sessionId, text: "再问一句" });
+			await controller.completion(sent.sessionId);
+			const finished = project
+				.readSessionEvents(sent.sessionId)
+				.map(({ event }) => event)
+				.filter((event) => event.type === "RUN_FINISHED");
+			assert.equal(finished.length, 2);
+			assert.equal(finished[0]?.result, undefined, "上轮已确认成功，补齐事件不能误报成模型中断");
+			assert.equal(provider.state.callCount, 2);
+		} finally {
+			database.close();
+		}
 	}));
 
-test("本地执行库只认 v6：旧版本打开时说清怎么办且不动库；把整个执行目录挪走再 init，接上 git 里原来的版本链", async () => {
-	// 2026-10-02 删掉 v1→v6 的迁移链（删前确认在用作品都已是 v6）。旧执行数据本来就不迁，作品版本在 git 里。
+test("本地登记库只认 v7：旧版保留原件，移出执行目录后能重新登记 Git 中的历史", async () => {
 	const root = await mkdtemp(join(tmpdir(), "suiming-old-store-"));
 	try {
 		await materializeOpenStoryDirectorySnapshot(root, sampleWorkFiles());
@@ -260,16 +258,18 @@ test("本地执行库只认 v6：旧版本打开时说清怎么办且不动库�
 		const tables = (database: DatabaseSync) =>
 			database.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all();
 		const database = new DatabaseSync(databasePath);
-		database.exec("DROP TABLE session_inbox; UPDATE schema_meta SET version = 4");
+		database.exec("DROP TABLE conversation_files; UPDATE schema_meta SET version = 6; PRAGMA journal_mode=DELETE");
 		const before = tables(database);
 		database.close();
+		const original = await readFile(databasePath);
 		await assert.rejects(LocalProjectService.open(root), (error: unknown) => {
 			assert.equal((error as { code?: string }).code, "unsupported_local_store_schema");
-			assert.match((error as Error).message, /v4.*v6/su);
-			assert.match((error as Error).message, /完整备份.*objects/su);
+			assert.match((error as Error).message, /v6.*v7/su);
+			assert.match((error as Error).message, /完整备份.*对话文件/su);
 			assert.match((error as Error).message, /对话不会自动迁入/u);
 			return true;
 		});
+		assert.deepEqual(await readFile(databasePath), original, "不兼容的库连 SQLite 日志模式都不能改变");
 		const untouched = new DatabaseSync(databasePath, { readOnly: true });
 		assert.deepEqual(tables(untouched), before, "旧库不建表、不改版本");
 		untouched.close();
@@ -289,26 +289,28 @@ test("本地执行库只认 v6：旧版本打开时说清怎么办且不动库�
 
 test("idle 的 session：interrupt 原样返回；delete 带走子任务与执行记录", async () =>
 	fixture(async (project) => {
-		const execution = project.createExecutionState();
-		execution.createSession({ commandId: "s", id: "s", projectId: project.projectId });
-		execution.startTurn({ commandId: "start", sessionId: "s", lease });
-		execution.addTask({ commandId: "t", id: "t", sessionId: "s", kind: "main", key: "a" });
-		execution.endTurn({ commandId: "end", sessionId: "s" });
-		assert.equal(execution.task("t").status, "interrupted");
-		const workspace = new LocalWorkspace(project, async () => fauxGateway().gateway);
-		assert.equal((await workspace.invoke("session.interrupt", { sessionId: "s" })).status, "idle");
+		const { gateway } = fauxGateway([
+			call("delegate", { profile: "main", goal: "核对" }),
+			call("submit_task", { summary: "读完" }),
+			reply("好了"),
+		]);
+		const { sessionId } = await say(new LocalSessionController({ project, models: gateway }), "检查");
+		const file = project.sessionFile(sessionId);
+		const workspace = new LocalWorkspace(project, async () => gateway);
+		assert.equal((await workspace.invoke("session.interrupt", { sessionId })).status, "idle");
 		assert.equal((await project.history()).length, 1);
 		assert.deepEqual(
-			(await workspace.invoke("session.tasks", { sessionId: "s" })).map((task) => task.status),
-			["interrupted"],
+			(await workspace.invoke("session.tasks", { sessionId })).map((task) => task.status),
+			["completed"],
 		);
-		await workspace.invoke("session.delete", { sessionId: "s" });
-		assert.deepEqual(project.loadExecutionEntities().sessions, []);
-		assert.deepEqual(project.loadExecutionEntities().tasks, []);
-		await assert.rejects(workspace.invoke("session.tasks", { sessionId: "s" }), { code: "session_not_found" });
+		await workspace.invoke("session.delete", { sessionId });
+		assert.deepEqual((await project.loadExecutionEntities()).sessions, []);
+		await assert.rejects(readFile(file), { code: "ENOENT" });
+		assert.deepEqual((await project.loadExecutionEntities()).tasks, []);
+		await assert.rejects(workspace.invoke("session.tasks", { sessionId }), { code: "session_not_found" });
 	}));
 
-test("session.action：点开对话里的动作，从跑它的 loop 的 checkpoint 读完整输入与输出；子任务的按 taskId 找，找不到如实报错", async () =>
+test("session.action：点开对话里的动作，从 Pi 工具任务读完整输入与输出；子任务的按 taskId 找，找不到如实报错", async () =>
 	fixture(async (project) => {
 		const { gateway } = fauxGateway([
 			fauxAssistantMessage(fauxToolCall("read", { path: "world/characters/黄盖.md" })),
@@ -429,6 +431,7 @@ test("命令重发校验输入：并发 send 只有一个 controller，跑完后
 			(await workspace.invoke("session.inbox", { sessionId: sent.sessionId })).map((item) => item.delivered),
 			[true, true],
 		);
+		assert.deepEqual(await workspace.invoke("session.inbox", { sessionId: sent.sessionId, pendingOnly: true }), []);
 		assert.equal((await workspace.invoke("session.list", {})).sessions[0]?.turn, 2, "重发不开空 turn");
 		await assert.rejects(workspace.invoke("session.inbox", { sessionId: "missing" }), { code: "session_not_found" });
 		await assert.rejects(workspace.invoke("session.attach", { sessionId: "missing" }), { code: "session_not_found" });
@@ -567,7 +570,7 @@ test("send 前预检模型与凭据：缺凭据的 profile 在建 session 前按
 				return true;
 			},
 		);
-		assert.equal(project.loadExecutionEntities().sessions.length, 0);
+		assert.equal((await project.loadExecutionEntities()).sessions.length, 0);
 		assert.equal(workspace.activeSessionIds().length, 0);
 	}));
 

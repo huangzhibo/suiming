@@ -75,13 +75,12 @@ const TEXT_PATH = /^text\/(beat-.+)\.md$/u;
  * write_context 也没委派 writer，没人发现）。写作方法与硬边界只跟着 Write Context 到；取过 write_context、
  * 委派过 writer 的 Beat 不算，writer 子任务自己的写入不算，`edit` 小改不算。从这一轮的动作事件算，纯算术。
  */
-export function textWrittenWithoutContext(
-	events: readonly SessionEvent[],
-	writerTaskIds: ReadonlySet<string>,
-): string[] {
+export function textWrittenWithoutContext(events: readonly SessionEvent[]): string[] {
+	const writerTaskIds = new Set<string>();
 	const informed = new Set<string>();
 	const written = new Set<string>();
 	for (const { event } of events) {
+		if (event.type === "SUBAGENT_STARTED" && event.name === "writer") writerTaskIds.add(event.subagentRunId);
 		if (event.type !== "ACTIVITY_SNAPSHOT" || event.activityType !== "suiming.action") continue;
 		const action = event.content as { label?: string; target?: string; isError?: boolean; status?: string };
 		if (action.status !== "completed" || action.isError === true || action.target === undefined) continue;

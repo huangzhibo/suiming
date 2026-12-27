@@ -11,7 +11,7 @@ import type {
 /** Session 的对外摘要。CLI 与桌面 IPC 共用这一份，不各自投影。 */
 export interface SessionSummary {
 	id: string;
-	/** 面向作者的标题：inbox 的第一条消息。不是记录字段，由调用方从收件箱取。 */
+	/** 作者在这段对话里的第一句话。 */
 	title: string;
 	kind: SessionRecord["kind"];
 	status: SessionRecord["status"];
@@ -37,7 +37,7 @@ function choiceOf(session: SessionRecord): ModelChoice | undefined {
 	};
 }
 
-export function sessionSummary(session: SessionRecord, title = ""): SessionSummary {
+export function sessionSummary(session: SessionRecord, title = session.title ?? ""): SessionSummary {
 	const model = choiceOf(session);
 	return {
 		id: session.id,
@@ -60,11 +60,11 @@ export function sessionSummary(session: SessionRecord, title = ""): SessionSumma
 /** 列表顺序按创建时间，同刻再按更新时间。 */
 export function sessionSummaries(
 	execution: ExecutionEntities,
-	title: (sessionId: string) => string = () => "",
+	title?: (sessionId: string) => string,
 ): SessionSummary[] {
 	return [...execution.sessions]
 		.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.updatedAt.localeCompare(b.updatedAt))
-		.map((session) => sessionSummary(session, title(session.id)));
+		.map((session) => sessionSummary(session, title?.(session.id)));
 }
 
 /** 子任务的对外摘要。桌面 IPC 的 `session.tasks` 与 CLI 的 `session show` 共用这一份。 */

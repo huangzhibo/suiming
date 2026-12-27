@@ -5,7 +5,7 @@ import test from "node:test";
 import type { fauxProvider } from "@earendil-works/pi-ai";
 import { getSystemMessageText } from "@earendil-works/pi-ai/utils/text";
 import { readProjectStatus } from "../src/agent/project-status.js";
-import { compileWriteContext, composeReviewFile, SuimingHarness, textCurrencies } from "../src/index.js";
+import { compileWriteContext, composeReviewFile, LocalSessionController, textCurrencies } from "../src/index.js";
 import {
 	call,
 	fauxGateway,
@@ -38,7 +38,7 @@ test("Writer 的搜索与文件读取共用读范围，不能经 kind 参数读�
 		});
 		const results: string[] = [];
 		const outcome = await say(
-			new SuimingHarness({
+			new LocalSessionController({
 				project,
 				models: gateway([
 					call("delegate", { profile: "writer", storyBeatId: "beat-0001", goal: "核对读范围" }),
@@ -66,7 +66,7 @@ test("Writer 的搜索与文件读取共用读范围，不能经 kind 参数读�
 test("Agent 自己写正文并提交，不需要隔离 Writer；正文时效从提交历史派生", async () => {
 	await withProject(async (project, checkoutPath) => {
 		const outcome = await say(
-			new SuimingHarness({
+			new LocalSessionController({
 				project,
 				models: gateway([
 					call("write_context", { storyBeatId: "beat-0001" }),
@@ -79,7 +79,7 @@ test("Agent 自己写正文并提交，不需要隔离 Writer；正文时效从�
 		);
 		assert.equal(outcome.failure, undefined);
 		assert.equal(await readFile(join(checkoutPath, "text/beat-0001.md"), "utf8"), beatOneText);
-		assert.deepEqual(project.loadExecutionEntities().tasks, []);
+		assert.deepEqual((await project.loadExecutionEntities()).tasks, []);
 		const reader = project.historyReader();
 		const head = project.project().headRevisionId;
 		assert.deepEqual(
@@ -118,7 +118,7 @@ test("委派的 writer 只能改自己的 Beat；越界写是回到它手里的�
 				reply("已提交"),
 			];
 			const outcome = await say(
-				new SuimingHarness({ project, models: gateway(responses) }),
+				new LocalSessionController({ project, models: gateway(responses) }),
 				`委派 writer 写 ${beat}`,
 			);
 			assert.equal(outcome.failure, undefined);
@@ -128,7 +128,7 @@ test("委派的 writer 只能改自己的 Beat；越界写是回到它手里的�
 		assert.ok(compileWriteContext(candidate, "beat-0002").text.includes(beatOneText));
 		assert.equal(await readFile(join(checkoutPath, "text/beat-0002.md"), "utf8"), beatTwoText);
 		assert.deepEqual(
-			project.loadExecutionEntities().tasks.map((task) => [task.kind, task.status]),
+			(await project.loadExecutionEntities()).tasks.map((task) => [task.kind, task.status]),
 			[
 				["writer", "completed"],
 				["writer", "completed"],
@@ -141,7 +141,7 @@ test("未提交的模型候选不会因为停止输出而进入 Canon；候选�
 	await withProject(async (project, checkoutPath) => {
 		const head = project.project().headRevisionId;
 		const outcome = await say(
-			new SuimingHarness({
+			new LocalSessionController({
 				project,
 				models: gateway([call("write", { path: "text/beat-0001.md", content: beatOneText }), reply("先写到这")]),
 			}),
@@ -158,7 +158,7 @@ test("委派出去的 writer 拿到 Writer 契约，不是通用 subagent 措辞
 	await withProject(async (project) => {
 		const workerSystemPrompts: string[] = [];
 		await say(
-			new SuimingHarness({
+			new LocalSessionController({
 				project,
 				models: gateway([
 					call("delegate", { goal: "写 beat-0001 的正文", profile: "writer", storyBeatId: "beat-0001" }),
@@ -185,7 +185,7 @@ test("Agent 自己写 Beat 时，write_context 同时交付写作方法", async 
 	await withProject(async (project) => {
 		const toolResults: string[] = [];
 		await say(
-			new SuimingHarness({
+			new LocalSessionController({
 				project,
 				models: gateway([
 					call("write_context", { storyBeatId: "beat-0001" }),
@@ -224,7 +224,7 @@ test("根 Agent 的提示与工具说明：写正文先取依据；Source 抽取
 	await withProject(async (project) => {
 		let system = "";
 		await say(
-			new SuimingHarness({
+			new LocalSessionController({
 				project,
 				models: gateway([
 					(context) => {
@@ -276,7 +276,7 @@ test("写正文时结果附段落数与平均段长；作品没有样章时与�
 		);
 		const results: string[] = [];
 		await say(
-			new SuimingHarness({
+			new LocalSessionController({
 				project,
 				models: gateway([
 					call("write", {
@@ -307,7 +307,7 @@ test("委派的 writer 读不到 Source：原作既不在读范围里，也没�
 		const seen: string[] = [];
 		let system = "";
 		await say(
-			new SuimingHarness({
+			new LocalSessionController({
 				project,
 				models: gateway([
 					call("delegate", { goal: "写 beat-0001 的正文", profile: "writer", storyBeatId: "beat-0001" }),
@@ -419,7 +419,7 @@ test("作品有样章时，写正文的段长对照样章而不是前一节：�
 		);
 		const results: string[] = [];
 		await say(
-			new SuimingHarness({
+			new LocalSessionController({
 				project,
 				models: gateway([
 					call("write", { path: "text/beat-0001.md", content: "短。\n\n又短。\n" }),

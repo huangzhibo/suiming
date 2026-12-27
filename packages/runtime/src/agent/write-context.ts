@@ -12,7 +12,7 @@ import { bodyCharCount } from "../artifact/code-points.js";
 import { isTargetArtifactIdentity, targetArtifactIdentity } from "../artifact/identity.js";
 import { chaptersOf, inspectStoryDesignCandidate } from "../artifact/story-design-validator.js";
 import type { ArtifactCandidate, ArtifactIdentity, CandidateArtifact } from "../artifact/types.js";
-import { SuimingHarnessError } from "./errors.js";
+import { AgentError } from "./errors.js";
 import { type WriterHost, writerSystemPrompt } from "./writing-methods.js";
 
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -131,7 +131,7 @@ function writerChapterIndex(order: readonly ReadingChapter[], id: string) {
 	const matching = order.filter((item) => item.beatIds.includes(id));
 	const chapter = matching[0];
 	if (!chapter || matching.length !== 1 || chapter.beatIds.length !== 1) {
-		throw new SuimingHarnessError(
+		throw new AgentError(
 			"invalid_writer_scope",
 			`${id} 没有独立对应的一章。请按 text/index.yaml 中的实际章节直接试写或改稿，保留同章其他内容。`,
 		);
@@ -205,10 +205,7 @@ export function precedingStoryText(candidate: ArtifactCandidate, storyBeatId: st
 	const beats = book.story.beats;
 	const target = beats.find((beat) => beat.id === storyBeatId);
 	if (target === undefined)
-		throw new SuimingHarnessError(
-			"story_beat_not_found",
-			`StoryBeat not found in the current Design: ${storyBeatId}`,
-		);
+		throw new AgentError("story_beat_not_found", `StoryBeat not found in the current Design: ${storyBeatId}`);
 	const texts = textArtifacts(candidate);
 	const parts: string[] = [];
 	let remaining = codePoints;
@@ -244,10 +241,7 @@ export function compileWriteContext(
 	const beats = book.story.beats;
 	const target = beats.find((beat) => beat.id === storyBeatId);
 	if (target === undefined) {
-		throw new SuimingHarnessError(
-			"story_beat_not_found",
-			`StoryBeat not found in the current Design: ${storyBeatId}`,
-		);
+		throw new AgentError("story_beat_not_found", `StoryBeat not found in the current Design: ${storyBeatId}`);
 	}
 	const read = beatDesign(book, target);
 	const volume = book.story.volumes.find((item) => item.id === target.volumeId);

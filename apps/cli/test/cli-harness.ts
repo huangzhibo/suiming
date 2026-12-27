@@ -101,7 +101,7 @@ export async function jsonCommand(cwd: string, args: readonly string[], models?:
 /** 只回一句话的网关：只测 CLI 的会话 contract、不测 Agent 行为的用例用它。 */
 export function replyGateway(reply = "收到"): ModelGateway {
 	const providerId = "suiming-cli-reply-faux";
-	const provider = fauxProvider({ provider: providerId, models: [{ id: "agent-model" }] });
+	const provider = fauxProvider({ provider: providerId, api: "faux:cli-reply", models: [{ id: "agent-model" }] });
 	provider.setResponses([fauxAssistantMessage(reply)]);
 	const models = createModels();
 	models.setProvider(provider.provider);

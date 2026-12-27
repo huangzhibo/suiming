@@ -1,17 +1,22 @@
+import { randomUUID } from "node:crypto";
+import { copyJson } from "@earendil-works/chord/json";
 import { sha256Hex } from "@suiming/story";
 import { Type } from "typebox";
+import { AgentError } from "../agent/errors.js";
+import type { SessionEventListener } from "../agent/events.js";
+import { withConstitution } from "../agent/prompts.js";
+import { ToolRejection } from "../agent/tool.js";
+import { submitTool } from "../agent/tools.js";
+import { compileWriteContext, precedingStoryText, styleEvidenceFor } from "../agent/write-context.js";
 import { bodyCharCount } from "../artifact/code-points.js";
 import { designFrame } from "../artifact/design-frame.js";
 import { ArtifactError } from "../artifact/errors.js";
 import type { ArtifactCandidate } from "../artifact/types.js";
-import { executionJsonBytes } from "../execution/execution-object-codec.js";
+import { context, conversationIds, ROOT, StoryDoc, storedBinding } from "../durable/records.js";
+import { executionFailure } from "../durable/story-session.js";
 import type { SessionRecord } from "../execution/types.js";
-import { SuimingHarnessError } from "./errors.js";
-import { withConstitution } from "./prompts.js";
-import type { SuimingHarness, TurnOptions } from "./suiming-harness.js";
-import { ToolRejection } from "./tool.js";
-import { submitTool } from "./tools.js";
-import { compileWriteContext, precedingStoryText, styleEvidenceFor } from "./write-context.js";
+import { openSession } from "./durable-session.js";
+import type { LocalSessionControllerOptions } from "./local-session-controller.js";
 
 /**
  * 盲读评委（路线图 R 节，2026-09-06 作者提出）：同一个 StoryBeat 的多版正文匿名打乱后交给隔离的评委，
@@ -28,7 +33,9 @@ export interface RankCandidate {
 	text: string;
 }
 
-export type StartRankRunInput = Pick<TurnOptions, "signal" | "onEvent"> & {
+export type StartRankRunInput = {
+	signal?: AbortSignal;
+	onEvent?: SessionEventListener;
 	storyBeatId: string;
 	candidates: readonly RankCandidate[];
 	/** 评委轮数（每轮一个候选顺序，轮流换），1 到 4，默认 4。 */
@@ -74,7 +81,7 @@ export interface RankRunResult {
 	/** thinking 是评委实际用的思考档位（default 为模型自己的缺省），记下来是因为它决定评委能不能用，见 SubmitRankingSchema 上方。 */
 	judge: { provider: string; model: string; thinking: string; sameModelAsWriter: boolean };
 	ranking: RankedCandidate[];
-	roundResultObjectIds: string[];
+	roundResultEntryIds: string[];
 }
 
 /**
@@ -135,18 +142,18 @@ function seededOrder(candidates: readonly RankCandidate[], round: number): numbe
 }
 
 function validateCandidates(candidates: readonly RankCandidate[]): void {
-	if (candidates.length < 2) throw new SuimingHarnessError("invalid_goal", "rank needs at least two candidates");
+	if (candidates.length < 2) throw new AgentError("invalid_goal", "rank needs at least two candidates");
 	if (candidates.length > BLIND_LABELS.length) {
-		throw new SuimingHarnessError("invalid_goal", `rank accepts at most ${BLIND_LABELS.length} candidates`);
+		throw new AgentError("invalid_goal", `rank accepts at most ${BLIND_LABELS.length} candidates`);
 	}
 	const labels = new Set<string>();
 	for (const candidate of candidates) {
 		const label = candidate.label.trim();
-		if (label.length === 0) throw new SuimingHarnessError("invalid_goal", "rank candidate label must not be empty");
-		if (labels.has(label)) throw new SuimingHarnessError("invalid_goal", `rank candidate label repeats: ${label}`);
+		if (label.length === 0) throw new AgentError("invalid_goal", "rank candidate label must not be empty");
+		if (labels.has(label)) throw new AgentError("invalid_goal", `rank candidate label repeats: ${label}`);
 		labels.add(label);
 		if (candidate.text.trim().length === 0) {
-			throw new SuimingHarnessError("invalid_goal", `rank candidate ${label} is empty`);
+			throw new AgentError("invalid_goal", `rank candidate ${label} is empty`);
 		}
 	}
 }
@@ -176,24 +183,42 @@ function roundResultOf(value: unknown): RankRoundResult {
 	};
 }
 
-/** 盲读评委：脚本驱动的 session（kind = rank），不改作品，只把每轮排序与合并结果作为执行对象持久化。 */
-export async function runRankExperiment(engine: SuimingHarness, input: StartRankRunInput): Promise<RankRunResult> {
+/** 盲读评委：脚本驱动的 session（kind = rank），不改作品，只把每轮排序与合并结果保存到 Pi 的对话记录中。 */
+export async function runRankExperiment(
+	options: LocalSessionControllerOptions,
+	input: StartRankRunInput,
+): Promise<RankRunResult> {
 	const storyBeatId = input.storyBeatId.trim();
-	if (storyBeatId.length === 0) throw new SuimingHarnessError("invalid_goal", "storyBeatId must not be empty");
+	if (storyBeatId.length === 0) throw new AgentError("invalid_goal", "storyBeatId must not be empty");
 	const candidates = input.candidates.map((item) => ({ label: item.label.trim(), text: item.text }));
 	validateCandidates(candidates);
 	const rounds = Math.min(MAX_ROUNDS, Math.max(1, Math.trunc(input.rounds ?? MAX_ROUNDS)));
 	const goal = input.goal?.trim();
 	const rubric = input.rubric ?? "constitution";
-	if (!RANK_RUBRICS.includes(rubric)) throw new SuimingHarnessError("invalid_goal", `unknown rank rubric: ${rubric}`);
-	const created = await engine.createSession({ kind: "rank" });
-	const outcome = await engine.turn(
-		created.id,
-		{
-			...(input.signal === undefined ? {} : { signal: input.signal }),
-			...(input.onEvent === undefined ? {} : { onEvent: input.onEvent }),
-		},
-		async (session) => {
+	if (!RANK_RUBRICS.includes(rubric)) throw new AgentError("invalid_goal", `unknown rank rubric: ${rubric}`);
+	const judge = await options.models.bind("judge");
+	const connection = await openSession(options, `session_${randomUUID()}`, input.onEvent, "rank");
+	const { controller, root, pi, store } = connection;
+	const abort = () => {
+		controller.abort(input.signal?.reason);
+		void conversationIds(store)
+			.then((ids) => Promise.all(ids.map(async (id) => (await pi.conversation(id, context))?.abort(context))))
+			.catch(() => undefined);
+	};
+	input.signal?.addEventListener("abort", abort, { once: true });
+	try {
+		if (input.signal?.aborted) abort();
+		const session = await connection.story(judge.snapshot, false);
+		await root.commit(async (tx) => {
+			const doc = await tx.doc(StoryDoc, ROOT);
+			doc.createdAt = doc.updatedAt = connection.now().toISOString();
+			doc.kind = "rank";
+			doc.turn = 1;
+			doc.title = `盲读评比 · ${storyBeatId}`;
+			doc.binding = storedBinding(judge.snapshot);
+		}, context);
+		const started = await connection.start();
+		try {
 			const base = session.base;
 			let frame: ReturnType<typeof designFrame>;
 			try {
@@ -214,11 +239,9 @@ export async function runRankExperiment(engine: SuimingHarness, input: StartRank
 			const prior = rubric === "reader" ? precedingStoryText(base, storyBeatId, READER_PRIOR_TEXT_CODE_POINTS) : "";
 			// 真实创作里前文质量参差、甚至没有前文；作者选定的样章才是「这部书该这么写」
 			const samples = rubric === "reader" ? styleEvidenceFor(base, storyBeatId) : [];
-
-			const judge = await engine.bindModel("judge");
 			let sameModelAsWriter = false;
 			try {
-				const writer = await engine.bindModel("writer");
+				const writer = await options.models.bind("writer");
 				sameModelAsWriter =
 					writer.snapshot.provider === judge.snapshot.provider && writer.snapshot.model === judge.snapshot.model;
 			} catch {
@@ -226,7 +249,7 @@ export async function runRankExperiment(engine: SuimingHarness, input: StartRank
 			}
 
 			const roundResults: RankRoundResult[] = [];
-			const roundResultObjectIds: string[] = [];
+			const roundResultEntryIds: string[] = [];
 			for (let round = 1; round <= rounds; round += 1) {
 				const order = seededOrder(candidates, round);
 				const blindToLabel = new Map(
@@ -312,10 +335,9 @@ export async function runRankExperiment(engine: SuimingHarness, input: StartRank
 						}),
 					],
 					result: () => submitted,
-					resultMediaType: "application/vnd.suiming.rank-round-result+json",
 				});
 				roundResults.push(roundResultOf(result.result));
-				roundResultObjectIds.push(result.resultObjectId);
+				roundResultEntryIds.push(result.resultEntryId);
 			}
 
 			const ranking: RankedCandidate[] = candidates.map((candidate) => {
@@ -352,24 +374,21 @@ export async function runRankExperiment(engine: SuimingHarness, input: StartRank
 					sameModelAsWriter,
 				},
 				ranking,
-				roundResultObjectIds,
+				roundResultEntryIds,
 			};
-			const object = await engine.project.saveExecutionObject(
-				"application/vnd.suiming.rank-result+json",
-				executionJsonBytes(summary),
-			);
 			session.throwIfInterrupted();
-			session.execution.recordSessionResult(`${session.sessionId}:result`, session.sessionId, {
-				kind: "object",
-				id: object.id,
-			});
-			return { judge: summary.judge, ranking, roundResultObjectIds };
-		},
-	);
-	if (outcome.value === undefined)
-		throw new SuimingHarnessError(
-			outcome.failure?.code ?? "run_interrupted",
-			outcome.failure?.message ?? "盲读评比被打断",
-		);
-	return { storyBeatId, session: outcome.session, rounds, rubric, ...outcome.value };
+			await root.commit(async (tx) => {
+				const entry = await tx.appendEntry(ROOT, { kind: "suiming.rank", data: copyJson(summary) });
+				(await tx.doc(StoryDoc, ROOT)).resultEntry = entry.id;
+			}, context);
+			const completed = await connection.finish(session, started);
+			return { storyBeatId, session: completed, rounds, rubric, judge: summary.judge, ranking, roundResultEntryIds };
+		} catch (error) {
+			await connection.finish(session, started, executionFailure(error));
+			throw error;
+		}
+	} finally {
+		input.signal?.removeEventListener("abort", abort);
+		await connection.close();
+	}
 }

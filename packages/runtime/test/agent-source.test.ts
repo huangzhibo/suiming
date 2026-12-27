@@ -2,9 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { type Context, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import { codePointCount, sliceCodePoints } from "../src/artifact/code-points.js";
-import { agentTurn } from "../src/agent/agent.js";
+import { type Context, fauxToolCall } from "@earendil-works/pi-ai";
 import {
 	findInMaterial,
 	materialSegments,
@@ -12,15 +10,17 @@ import {
 	renderMaterialSpan,
 	sourceMaterialText,
 } from "../src/agent/material.js";
+import { codePointCount, sliceCodePoints } from "../src/artifact/code-points.js";
 import {
 	composeReviewFile,
 	type LocalProjectService,
+	LocalSessionController,
 	type ModelGateway,
 	reviewsIn,
-	SuimingHarness,
 	sourceCoverage,
 	storyImpact,
 } from "../src/index.js";
+import { fauxAssistantMessage } from "./faux-message.js";
 import { call, fauxGateway, lastToolText, type Responses, reply, say, withSampleProject } from "./harness-fixtures.js";
 
 function gateway(responses: Responses): ModelGateway {
@@ -112,9 +112,12 @@ function reading(): Responses {
 
 test("Source 阅读顺序由 Agent 决定；笔记是普通文件，覆盖率从它派生，提取与 Review 都以它为准", async () => {
 	await withProject(async (project, checkoutPath) => {
-		const read = await say(new SuimingHarness({ project, models: gateway(reading()) }), "读一遍访谈材料并记笔记");
+		const read = await say(
+			new LocalSessionController({ project, models: gateway(reading()) }),
+			"读一遍访谈材料并记笔记",
+		);
 		assert.equal(read.failure, undefined);
-		assert.deepEqual(project.loadExecutionEntities().tasks, [], "Agent 自己读，不必委派");
+		assert.deepEqual((await project.loadExecutionEntities()).tasks, [], "Agent 自己读，不必委派");
 		const coverage = sourceCoverage(await project.checkoutCandidate(), "访谈");
 		assert.deepEqual(coverage.gaps, []);
 		assert.deepEqual(
@@ -122,7 +125,7 @@ test("Source 阅读顺序由 Agent 决定；笔记是普通文件，覆盖率从
 			["source/访谈/notes/1.md"],
 		);
 		const extract = await say(
-			new SuimingHarness({
+			new LocalSessionController({
 				project,
 				models: gateway([
 					...extractionFiles.map(([path, content]) => call("write", { path, content })),
@@ -135,7 +138,7 @@ test("Source 阅读顺序由 Agent 决定；笔记是普通文件，覆盖率从
 		assert.equal(extract.failure, undefined);
 		assert.ok((await readFile(join(checkoutPath, extractionFiles[0]?.[0] ?? ""), "utf8")).includes("beat-0001"));
 		const reviewed = await say(
-			new SuimingHarness({
+			new LocalSessionController({
 				project,
 				models: gateway([
 					call("review", { layer: "source", sourceId: "访谈" }),
@@ -148,7 +151,7 @@ test("Source 阅读顺序由 Agent 决定；笔记是普通文件，覆盖率从
 		);
 		assert.equal(reviewed.failure, undefined);
 		assert.deepEqual(
-			project.loadExecutionEntities().tasks.map((task) => [task.kind, task.status]),
+			(await project.loadExecutionEntities()).tasks.map((task) => [task.kind, task.status]),
 			[["reviewer", "completed"]],
 		);
 		const reviews = reviewsIn(await project.checkoutCandidate());
@@ -166,7 +169,7 @@ test("委派的 source-reader 自己写独占笔记，不能改其它笔记或�
 		const results: string[] = [];
 		let assigned = "";
 		const read = await say(
-			new SuimingHarness({
+			new LocalSessionController({
 				project,
 				models: gateway([
 					call("delegate", { profile: "source-reader", sourceId: "访谈", goal: "读完全文并写笔记" }),
@@ -274,7 +277,7 @@ test("按字找原文：命中给码点区间与前后文，区间能直接交�
 	await withProject(async (project) => {
 		const results: string[] = [];
 		const outcome = await say(
-			new SuimingHarness({
+			new LocalSessionController({
 				project,
 				models: gateway([
 					call("search_source", { sourceId: "访谈", query: "火船" }),
@@ -304,7 +307,7 @@ test("read_source 读不存在的 Source 或越界区间是回到 Agent 手里�
 	await withProject(async (project) => {
 		const results: string[] = [];
 		const read = await say(
-			new SuimingHarness({
+			new LocalSessionController({
 				project,
 				models: gateway([
 					call("delegate", { profile: "source-reader", sourceId: "不存在", goal: "读" }),
@@ -352,7 +355,7 @@ test("抽取写到一半、Source Design 有格式错误时，委派的子任务
 		}
 		const results: string[] = [];
 		const outcome = await say(
-			new SuimingHarness({
+			new LocalSessionController({
 				project,
 				models: gateway([
 					call("delegate", { profile: "main", goal: "核对黄盖在材料里的原话" }),
@@ -387,7 +390,7 @@ test("笔记格式不对时 source_coverage 是回到 Agent 手里的工具错�
 		await writeFile(join(checkoutPath, "source/访谈/notes/1.md"), note("f".repeat(64), [5, 2], "区间写反了。"));
 		const results: string[] = [];
 		const outcome = await say(
-			new SuimingHarness({
+			new LocalSessionController({
 				project,
 				models: gateway([
 					call("source_coverage", { sourceId: "访谈" }),
@@ -412,7 +415,7 @@ test("委派的 source-extractor 拿到 Story Language 原文与抽取方法；�
 	await withProject(async (project) => {
 		let system = "";
 		const outcome = await say(
-			new SuimingHarness({
+			new LocalSessionController({
 				project,
 				models: gateway([
 					call("delegate", { profile: "source-extractor", sourceId: "访谈", goal: "抽取访谈材料" }),
@@ -486,7 +489,7 @@ test("委派的 source-reader 与 source-extractor：Reader 判断标准与 host
 			seen.push({ system: JSON.stringify(system), prompt: JSON.stringify(prompt) });
 		};
 		const outcome = await say(
-			new SuimingHarness({
+			new LocalSessionController({
 				project,
 				models: gateway([
 					call("delegate", { profile: "source-reader", sourceId: "访谈", goal: "读全文写笔记" }),
@@ -569,7 +572,7 @@ test("Source 审稿也查抽取是否合 Story Language 语义；host 版指向�
 	await withProject(async (project) => {
 		let reviewer = "";
 		const outcome = await say(
-			new SuimingHarness({
+			new LocalSessionController({
 				project,
 				models: gateway([
 					call("source_coverage", { sourceId: "访谈" }),
@@ -607,7 +610,7 @@ test("Source 子任务的领域查询不读取 Target 意图或其它 Source，�
 		await writeFile(join(checkoutPath, "outline/story/index.yaml"), "volumes: [坏掉的目录");
 		const seen: string[] = [];
 		const outcome = await say(
-			new SuimingHarness({
+			new LocalSessionController({
 				project,
 				models: gateway([
 					call("delegate", { profile: "source-reader", sourceId: "访谈", goal: "读材料" }),
@@ -628,19 +631,19 @@ test("Source 子任务的领域查询不读取 Target 意图或其它 Source，�
 		assert.equal(outcome.failure, undefined);
 		assert.equal(seen.length, 2);
 		assert.doesNotMatch(seen.join("\n"), /TARGET_INTENT_SECRET|OTHER_SOURCE_SECRET/u);
-		assert.equal(project.loadExecutionEntities().tasks[0]?.status, "completed");
+		assert.equal((await project.loadExecutionEntities()).tasks[0]?.status, "completed");
 	});
 });
 
 test("相邻分段委派的 Beat 号段重叠时串行，避免同时修改同一候选", async () => {
 	await withProject(async (project) => {
 		const running: number[] = [];
-		const worker = () => {
-			running.push(project.loadExecutionEntities().tasks.filter((task) => task.status === "running").length);
+		const worker = async () => {
+			running.push((await project.loadExecutionEntities()).tasks.filter((task) => task.status === "running").length);
 			return call("submit_task", { summary: "完成" });
 		};
 		const outcome = await say(
-			new SuimingHarness({
+			new LocalSessionController({
 				project,
 				models: gateway([
 					fauxAssistantMessage([
@@ -671,11 +674,29 @@ test("相邻分段委派的 Beat 号段重叠时串行，避免同时修改同�
 	});
 });
 
+/** 两个 Pi 子对话都进入 provider 才放行，比比较任务时间戳更能说明它们真的并行。 */
+function twoWorkersReady(onBoth: () => void = () => {}) {
+	let arrived = 0;
+	const ready = Promise.withResolvers<void>();
+	return async () => {
+		if (++arrived === 2) {
+			onBoth();
+			ready.resolve();
+		}
+		const timer = setTimeout(() => ready.reject(new Error("两个子任务没有同时跑")), 4000);
+		try {
+			await ready.promise;
+		} finally {
+			clearTimeout(timer);
+		}
+	};
+}
 test("一次回复里委派的多个 source-reader 同时跑，各写各的笔记，结果按派出顺序交还", async () => {
 	await withProject(async (project) => {
 		const results: string[] = [];
+		const entered = twoWorkersReady();
 		const outcome = await say(
-			new SuimingHarness({
+			new LocalSessionController({
 				project,
 				models: gateway([
 					fauxAssistantMessage([
@@ -683,8 +704,14 @@ test("一次回复里委派的多个 source-reader 同时跑，各写各的笔�
 						fauxToolCall("delegate", { profile: "source-reader", sourceId: "访谈", goal: "读后半" }),
 					]),
 					// 两个子任务并发取用 faux 回复，顺序不定，所以回复对称
-					call("submit_task", { summary: "读完一段" }),
-					call("submit_task", { summary: "读完一段" }),
+					async () => {
+						await entered();
+						return call("submit_task", { summary: "读完一段" });
+					},
+					async () => {
+						await entered();
+						return call("submit_task", { summary: "读完一段" });
+					},
 					(context) => {
 						results.push(
 							...context.messages
@@ -698,7 +725,7 @@ test("一次回复里委派的多个 source-reader 同时跑，各写各的笔�
 			"分两段读访谈",
 		);
 		assert.equal(outcome.failure, undefined);
-		const tasks = project.loadExecutionEntities().tasks;
+		const tasks = (await project.loadExecutionEntities()).tasks;
 		assert.equal(tasks.length, 2);
 		assert.deepEqual(
 			tasks.map((task) => task.status),
@@ -713,29 +740,10 @@ test("一次回复里委派的多个 source-reader 同时跑，各写各的笔�
 test("被打断的两个 source-reader：根 Agent 一次回复里用 resume_task 同时续上，各从自己的进度接着做；不存在的 taskId 是工具错误", async () => {
 	await withProject(async (project) => {
 		const controller = new AbortController();
-		/** 两个子任务都到了才放行：没有同时跑，这里就等不齐，测试超时失败。 */
-		const barrier = (onBoth: () => void) => {
-			let arrived = 0;
-			let release!: () => void;
-			const both = new Promise<void>((resolve) => {
-				release = resolve;
-			});
-			return async () => {
-				arrived += 1;
-				if (arrived === 2) {
-					onBoth();
-					release();
-				}
-				await Promise.race([
-					both,
-					new Promise((_, reject) => setTimeout(() => reject(new Error("两个子任务没有同时跑")), 5000)),
-				]);
-			};
-		};
-		const interrupted = barrier(() => controller.abort(new Error("应用退出，已请求保存进度")));
-		const resumed = barrier(() => undefined);
+		const interrupted = twoWorkersReady(() => controller.abort(new Error("应用退出，已请求保存进度")));
+		const resumed = twoWorkersReady();
 		const results: string[] = [];
-		const harness = new SuimingHarness({
+		const harness = new LocalSessionController({
 			project,
 			models: gateway([
 				fauxAssistantMessage([
@@ -778,19 +786,16 @@ test("被打断的两个 source-reader：根 Agent 一次回复里用 resume_tas
 				},
 			]),
 		});
-		const session = await harness.createSession();
-		project.queueInbox(session.id, "分两段读访谈");
-		const stopped = await harness.turn(session.id, { signal: controller.signal }, (handle) => agentTurn(handle));
+		const stopped = await say(harness, "分两段读访谈", undefined, { signal: controller.signal });
 		assert.equal(stopped.failure, undefined);
 		assert.deepEqual(
-			project.loadExecutionEntities().tasks.map((task) => task.status),
+			(await project.loadExecutionEntities()).tasks.map((task) => task.status),
 			["interrupted", "interrupted"],
 		);
-		project.queueInbox(session.id, "继续");
-		const next = await harness.turn(session.id, {}, (handle) => agentTurn(handle));
+		const next = await say(harness, "继续", stopped.sessionId);
 		assert.equal(next.failure, undefined);
 		assert.equal(next.value?.reply, "两段都读完了");
-		const tasks = project.loadExecutionEntities().tasks;
+		const tasks = (await project.loadExecutionEntities()).tasks;
 		assert.equal(tasks.length, 2, "续的是原来的两个，没有新建");
 		assert.deepEqual(
 			tasks.map((task) => task.status),
@@ -805,7 +810,7 @@ test("被打断的两个 source-reader：根 Agent 一次回复里用 resume_tas
 /** 委派一个 source-reader，它读了一步就被打断；返回 session 与被打断的 taskId。 */
 async function interruptedReader(project: LocalProjectService) {
 	const controller = new AbortController();
-	const harness = new SuimingHarness({
+	const harness = new LocalSessionController({
 		project,
 		models: gateway([
 			call("delegate", { profile: "source-reader", sourceId: "访谈", goal: "读访谈" }),
@@ -815,13 +820,9 @@ async function interruptedReader(project: LocalProjectService) {
 			},
 		]),
 	});
-	const session = await harness.createSession();
-	project.queueInbox(session.id, "读访谈");
-	assert.equal(
-		(await harness.turn(session.id, { signal: controller.signal }, (handle) => agentTurn(handle))).failure,
-		undefined,
-	);
-	const [task] = project.loadExecutionEntities().tasks;
+	const { session, failure } = await say(harness, "读访谈", undefined, { signal: controller.signal });
+	assert.equal(failure, undefined);
+	const [task] = (await project.loadExecutionEntities()).tasks;
 	assert.equal(task?.status, "interrupted");
 	return { session, taskId: task.id };
 }
@@ -830,7 +831,7 @@ test("同一次回复里对同一个子任务调两次 resume_task：只续一�
 	await withProject(async (project) => {
 		const { session, taskId } = await interruptedReader(project);
 		const results: string[] = [];
-		const harness = new SuimingHarness({
+		const harness = new LocalSessionController({
 			project,
 			models: gateway([
 				fauxAssistantMessage([fauxToolCall("resume_task", { taskId }), fauxToolCall("resume_task", { taskId })]),
@@ -846,11 +847,10 @@ test("同一次回复里对同一个子任务调两次 resume_task：只续一�
 				},
 			]),
 		});
-		project.queueInbox(session.id, "继续");
-		const outcome = await harness.turn(session.id, {}, (handle) => agentTurn(handle));
+		const outcome = await say(harness, "继续", session.id);
 		assert.equal(outcome.failure, undefined);
 		assert.deepEqual(
-			project.loadExecutionEntities().tasks.map((task) => task.status),
+			(await project.loadExecutionEntities()).tasks.map((task) => task.status),
 			["completed"],
 		);
 		assert.equal(results.length, 2);
@@ -864,7 +864,7 @@ test("子任务当初用的模型现在用不了：resume_task 是回到根 Agen
 		const { session, taskId } = await interruptedReader(project);
 		let rejection = "";
 		// 模型目录里不再有 reader-model（provider 升级改了 id 之类），对话的模型还在
-		const harness = new SuimingHarness({
+		const harness = new LocalSessionController({
 			project,
 			models: fauxGateway(
 				"suiming-source-faux",
@@ -878,13 +878,12 @@ test("子任务当初用的模型现在用不了：resume_task 是回到根 Agen
 				{ main: "agent-model", reviewer: "reviewer-model", "source-reader": "agent-model" },
 			),
 		});
-		project.queueInbox(session.id, "继续");
-		const outcome = await harness.turn(session.id, {}, (handle) => agentTurn(handle));
+		const outcome = await say(harness, "继续", session.id);
 		assert.equal(outcome.failure, undefined);
 		assert.match(rejection, /reader-model/u);
 		assert.match(rejection, /重新委派/u);
 		assert.deepEqual(
-			project.loadExecutionEntities().tasks.map((task) => task.status),
+			(await project.loadExecutionEntities()).tasks.map((task) => task.status),
 			["interrupted"],
 		);
 	});
@@ -942,7 +941,7 @@ test("Target 层审稿读不到 Source：Design 与正文的 Reviewer 只看 Tar
 	await withProject(async (project) => {
 		const seen: string[] = [];
 		const outcome = await say(
-			new SuimingHarness({
+			new LocalSessionController({
 				project,
 				models: gateway([
 					call("review", { layer: "design" }),
@@ -986,7 +985,7 @@ test("impact 与 search 也查 Source 的抽取：读到后文要回头修人物
 		const results: string[] = [];
 		let extractor = "";
 		const outcome = await say(
-			new SuimingHarness({
+			new LocalSessionController({
 				project,
 				models: gateway([
 					call("impact", { subject: "resource:火船", sourceId: "访谈" }),
@@ -1029,7 +1028,7 @@ test("分段抽取：带 span 与 beatRange 的 source-extractor 直接读原文
 		};
 		const beat = (id: string) => `source/访谈/outline/story/vol-0001/${id}.md`;
 		const outcome = await say(
-			new SuimingHarness({
+			new LocalSessionController({
 				project,
 				models: gateway([
 					(context) => {
@@ -1110,7 +1109,7 @@ test("分段抽取时还没有 index，impact 查这份 Source 是回到子任�
 			return next();
 		};
 		const outcome = await say(
-			new SuimingHarness({
+			new LocalSessionController({
 				project,
 				models: gateway([
 					call("delegate", {
@@ -1137,7 +1136,7 @@ test("分段抽取时还没有 index，impact 查这份 Source 是回到子任�
 		assert.match(results[1] ?? "", /search/u, "告诉它现在怎么查");
 		assert.match(results[2] ?? "", /beat-0101\.md/u, "search 不依赖 index，照常命中");
 		assert.deepEqual(
-			project.loadExecutionEntities().tasks.map((task) => task.status),
+			(await project.loadExecutionEntities()).tasks.map((task) => task.status),
 			["completed"],
 		);
 	});
@@ -1154,7 +1153,7 @@ test("补全：只预载本段抽取，保留跨段读取，仍只改自己号�
 		let prompt = "";
 		const results: string[] = [];
 		const outcome = await say(
-			new SuimingHarness({
+			new LocalSessionController({
 				project,
 				models: gateway([
 					call("delegate", {
@@ -1207,8 +1206,9 @@ test("带号段的 source-extractor 同一次回复里并行；不带范围的�
 	await withProject(async (project) => {
 		let coverage = "";
 		let integrator = "";
+		const entered = twoWorkersReady();
 		const outcome = await say(
-			new SuimingHarness({
+			new LocalSessionController({
 				project,
 				models: gateway([
 					call("source_coverage", { sourceId: "访谈" }),
@@ -1232,8 +1232,14 @@ test("带号段的 source-extractor 同一次回复里并行；不带范围的�
 						]);
 					},
 					// 两个子任务并发取用 faux 回复，顺序不定，所以回复对称
-					call("submit_task", { summary: "写完一段" }),
-					call("submit_task", { summary: "写完一段" }),
+					async () => {
+						await entered();
+						return call("submit_task", { summary: "写完一段" });
+					},
+					async () => {
+						await entered();
+						return call("submit_task", { summary: "写完一段" });
+					},
 					call("delegate", { profile: "source-extractor", sourceId: "访谈", goal: "整合" }),
 					(context) => {
 						integrator = JSON.stringify(context.messages[0]);
@@ -1261,9 +1267,8 @@ test("带号段的 source-extractor 同一次回复里并行；不带范围的�
 		// 10-03 前 24 章：根 Agent 只派了第一段，goal 里要它「说明本段引向下一段的状态」，打算串行交接
 		assert.match(steps, /segments 的每一段各委派一个/u);
 		assert.match(steps, /不要让前一段给后一段交代状态/u);
-		const tasks = project
-			.loadExecutionEntities()
-			.tasks.filter((task) => task.status === "completed")
+		const tasks = (await project.loadExecutionEntities()).tasks
+			.filter((task) => task.status === "completed")
 			.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 		assert.equal(tasks.length, 3);
 		assert.ok((tasks[1]?.createdAt ?? "") <= (tasks[0]?.updatedAt ?? ""), "第二段在第一段结束前就开始了");
@@ -1275,7 +1280,7 @@ test("story_guide 带 topic 返回 Story Language 语义原文，不带时照旧
 	await withProject(async (project) => {
 		const results: string[] = [];
 		const outcome = await say(
-			new SuimingHarness({
+			new LocalSessionController({
 				project,
 				models: gateway([
 					call("story_guide", { topic: "character" }),
@@ -1301,7 +1306,7 @@ test("笔记没覆盖全文时 Source Review 是回到 Agent 手里的工具错�
 	await withProject(async (project) => {
 		let rejected = 0;
 		const outcome = await say(
-			new SuimingHarness({
+			new LocalSessionController({
 				project,
 				models: gateway([
 					call("source_coverage", { sourceId: "访谈" }),
@@ -1349,7 +1354,7 @@ test("笔记没覆盖全文时 Source Review 是回到 Agent 手里的工具错�
 		);
 		assert.equal(rejected, 1);
 		assert.equal(outcome.failure, undefined);
-		assert.equal(project.loadExecutionEntities().sessions.length, 1);
+		assert.equal((await project.loadExecutionEntities()).sessions.length, 1);
 		const committed = await project.checkoutCandidate();
 		assert.deepEqual(sourceCoverage(committed, "访谈").gaps, []);
 		assert.equal(reviewsIn(committed).length, 1);

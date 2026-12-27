@@ -6,16 +6,16 @@ import { sourceCoverage } from "../artifact/derived.js";
 import { designFrame } from "../artifact/design-frame.js";
 import { ArtifactError } from "../artifact/errors.js";
 import { isSourceArtifactIdentity } from "../artifact/identity.js";
+import type { RootSpec, StorySession, TaskHandle, TaskSpec } from "../durable/story-session.js";
 import { compileDesignContext } from "./design-context.js";
-import { SuimingHarnessError } from "./errors.js";
+import { AgentError } from "./errors.js";
 import { readProjectStatus, revisionLabel } from "./project-status.js";
 import { withConstitution } from "./prompts.js";
 import { readableText, readWindow } from "./read-window.js";
 import { reviewTask } from "./review-task.js";
 import { renderSourceRange } from "./source-context.js";
 import { sourceTools } from "./source-tools.js";
-import type { HarnessSession, RootLoopOutcome, TaskHandle, TaskSpec } from "./suiming-harness.js";
-import { type HarnessTool, ToolRejection } from "./tool.js";
+import { type StoryTool, ToolRejection } from "./tool.js";
 import {
 	checkTool,
 	compactContextTool,
@@ -131,7 +131,7 @@ function text(value: unknown) {
 }
 
 function requireDomain(error: unknown): never {
-	// 领域 ArtifactError 回到模型手里；Story 诊断（StoryParseError 等）由 loop 统一转，见 rejectionForToolError。
+	// 领域 ArtifactError 回到模型手里；Story 诊断（StoryParseError 等）由 Pi 扩展统一转，见 rejectionForToolError。
 	if (
 		error instanceof ArtifactError &&
 		(error.code === "change_conflict" || !/corrupt|integrity|store|lock|conflict/u.test(error.code))
@@ -153,17 +153,21 @@ const CHILD_FAILURE_CODES = new Set([
 	"model_output_truncated",
 	"run_no_progress",
 ]);
-async function childOutcome<T>(body: () => Promise<T>, progress: () => string): Promise<T> {
+async function childOutcome<T>(body: () => Promise<T>, progress: () => string | Promise<string>): Promise<T> {
 	try {
 		return await body();
 	} catch (error) {
-		if (error instanceof SuimingHarnessError && CHILD_FAILURE_CODES.has(error.code)) {
+		if (error instanceof AgentError && CHILD_FAILURE_CODES.has(error.code)) {
 			// 暂时的调用失败和未交付仍有可复用的进度；只给错误文字会让父模型拿不到 taskId，只能重建任务。
 			// 开场超窗、模型不可用和反复无进展需要改范围或方向，不建议原样重试。
 			const resumable = ["model_call_failed", "model_output_truncated", "task_not_submitted"].includes(error.code);
-			throw new ToolRejection(error.code, `子任务没有完成：${error.message}${resumable ? `\n${progress()}` : ""}`, {
-				cause: error,
-			});
+			throw new ToolRejection(
+				error.code,
+				`子任务没有完成：${error.message}${resumable ? `\n${await progress()}` : ""}`,
+				{
+					cause: error,
+				},
+			);
 		}
 		throw error;
 	}
@@ -174,19 +178,19 @@ async function childOutcome<T>(body: () => Promise<T>, progress: () => string): 
  * 材料；候选扫描也按读范围过滤，留出评测里原作就是参照答案，Skill 的 Writer 契约也不给它 Source。
  */
 function subagentTools(
-	session: HarnessSession,
+	session: StorySession,
 	handle: TaskHandle,
 	policy: "read" | "write",
 	source: boolean,
 	sourceId?: string,
-): HarnessTool[] {
+): StoryTool[] {
 	return [
 		projectStatusTool(session, handle),
 		...workbenchTools(session.workbench, handle.env),
 		...fileTools(handle.env, policy, handle.scan, sourceId),
 		searchTool(handle.scan),
 		impactTool(handle.scan),
-		compactContextTool(),
+		compactContextTool(handle.compact),
 		checkTool(handle.scan, sourceId),
 		frameTool(handle.scan),
 		...(source ? sourceTools(handle, { segmentCodePoints: () => segmentCodePoints(session) }) : []),
@@ -199,7 +203,7 @@ function subagentTools(
  * 设计、续写或成段修订 Design 前取设计依据（2026-10-19 补回旧 suim-design 的方法）：设计方法、按前文算的设计容量与前后 Design。
  * 与 `write_context` 同一个做法，方法随那一步交付，不常驻根 Agent 的提示。
  */
-function designContextTool(handle: TaskHandle): HarnessTool {
+function designContextTool(handle: TaskHandle): StoryTool {
 	return {
 		name: "design_context",
 		description:
@@ -208,7 +212,7 @@ function designContextTool(handle: TaskHandle): HarnessTool {
 			{ storyBeatId: Type.Optional(Type.String({ minLength: 1 })) },
 			{ additionalProperties: false },
 		),
-		rereadable: true,
+		readOnly: true,
 		async execute(_id, params: { storyBeatId?: string }) {
 			try {
 				return text(compileDesignContext(await handle.scan(), params.storyBeatId));
@@ -219,13 +223,13 @@ function designContextTool(handle: TaskHandle): HarnessTool {
 	};
 }
 
-function projectStatusTool(session: HarnessSession, handle: TaskHandle): HarnessTool {
+function projectStatusTool(session: StorySession, handle: TaskHandle): StoryTool {
 	return {
 		name: "project_status",
 		description:
 			"读取权威的已提交版本数、情节和正文进度，区分已提交作品与当前候选；stale 列出写成之后 Design 改过的正文、主体改过的审稿。readiness 只核对已采用版本生成发布稿的条件，作品是否写完、文学效果和发布授权仍由作者判断。",
 		parameters: Type.Object({}, { additionalProperties: false }),
-		rereadable: true,
+		readOnly: true,
 		async execute() {
 			return text(
 				await readProjectStatus(session.projectPort, await handle.scan(), {
@@ -248,13 +252,13 @@ const ReadVersionSchema = Type.Object(
 );
 const AdoptSchema = Type.Object({ previewId: Type.String({ minLength: 1 }) }, { additionalProperties: false });
 
-function revisionTools(session: HarnessSession, handle: TaskHandle): HarnessTool[] {
-	const read: HarnessTool<typeof ReadVersionSchema> = {
+function revisionTools(session: StorySession, handle: TaskHandle): StoryTool[] {
+	const read: StoryTool<typeof ReadVersionSchema> = {
 		name: "read_version",
 		description:
 			"不传 path 返回已采用的版本列表。传 path 读取已采用的原文，默认当前版，可指定 revisionId 或 r3 这样的版本号；工作稿另用 read。行号从 1 起。",
 		parameters: ReadVersionSchema,
-		rereadable: true,
+		readOnly: true,
 		async execute(_id, params) {
 			const history = await session.projectPort.history();
 			if (!params.path) return text(history.map((item, index) => ({ revisionId: item.id, label: `r${index + 1}` })));
@@ -270,7 +274,7 @@ function revisionTools(session: HarnessSession, handle: TaskHandle): HarnessTool
 			return text({ ...source, ...readWindow(content, params) });
 		},
 	};
-	const preview: HarnessTool<typeof previewChangeInputSchema> = {
+	const preview: StoryTool<typeof previewChangeInputSchema> = {
 		name: "preview_change",
 		description:
 			"在采用稿上按唯一原文试写，或用 revert 撤回一个版本的改动。返回改动片段和 previewId，不写入作品。baseRevisionId 用 project_status 或 read_version 的完整 id。若同段手改已核对且要合并，draft 填工作稿原文。只把必须不变的前提列入 requires，用 protect 保护原句。",
@@ -283,7 +287,7 @@ function revisionTools(session: HarnessSession, handle: TaskHandle): HarnessTool
 			}
 		},
 	};
-	const adopt: HarnessTool<typeof AdoptSchema> = {
+	const adopt: StoryTool<typeof AdoptSchema> = {
 		name: "adopt_change",
 		description:
 			"获作者授权后，按 previewId 一次采用这项试写或撤回。无需复述原文。若同段有冲突，读两稿再试写。keptDrafts 中的文件仍有手改。",
@@ -296,7 +300,6 @@ function revisionTools(session: HarnessSession, handle: TaskHandle): HarnessTool
 						...result,
 						revisionLabel: revisionLabel(await session.projectPort.history(), result.revisionId),
 					}),
-					contextBoundary: true,
 				};
 			} catch (error) {
 				requireDomain(error);
@@ -339,13 +342,13 @@ function segmentNotesPath(sourceId: string, range: { from: number; to: number })
 }
 
 /** source-extractor 抽取一段时的分段大小：窗口的两成（中文约一字一 token），一段原文要与整份 Beat 一起装下。 */
-async function segmentCodePoints(session: HarnessSession): Promise<number | undefined> {
+async function segmentCodePoints(session: StorySession): Promise<number | undefined> {
 	const window = await session.contextWindow("source-extractor");
 	return window === undefined ? undefined : Math.floor(window * 0.2);
 }
 
 /** 角色定义与写入范围都由 profile 决定。 */
-function delegation(session: HarnessSession, parent: TaskHandle): HarnessTool<typeof DelegateSchema> {
+function delegation(session: StorySession, parent: TaskHandle): StoryTool<typeof DelegateSchema> {
 	const execute = async (actionId: string, params: Static<typeof DelegateSchema>) => {
 		const candidate = await session.scan();
 		if (params.profile === "writer" && params.storyBeatId === undefined)
@@ -446,7 +449,6 @@ function delegation(session: HarnessSession, parent: TaskHandle): HarnessTool<ty
 					: {}),
 			systemPrompt: roleSystemPrompt ?? withConstitution(SUBAGENT_PROMPT),
 			prompt: `任务：${params.goal}\n${context?.text ?? (sourceRole ? source : designFrame(candidate, { seeds: [] }).text)}`,
-			maxTurns: Number.MAX_SAFE_INTEGER,
 			tools: (handle) => [
 				...subagentTools(
 					session,
@@ -466,7 +468,6 @@ function delegation(session: HarnessSession, parent: TaskHandle): HarnessTool<ty
 				}),
 			],
 			result: () => submission,
-			resultMediaType: "application/vnd.suiming.task-result+json",
 		};
 		const child = await childOutcome(
 			() => session.executeChild(parent, actionId, spec),
@@ -497,7 +498,7 @@ function delegation(session: HarnessSession, parent: TaskHandle): HarnessTool<ty
 }
 
 /** 只有固定读者指令和可见原文进入新请求。不能让父 Agent 的问题本身暗示答案。 */
-function firstReading(session: HarnessSession, parent: TaskHandle): HarnessTool<typeof firstReadingSchema> {
+function firstReading(session: StorySession, parent: TaskHandle): StoryTool<typeof firstReadingSchema> {
 	return {
 		name: "first_read",
 		description:
@@ -525,7 +526,6 @@ function firstReading(session: HarnessSession, parent: TaskHandle): HarnessTool<
 							tools: () => [],
 							result: "reply",
 							inputDigest: evidence.digest,
-							resultMediaType: "application/vnd.suiming.first-reading+json",
 						}),
 					() => "这次试读没有得到完整反应，请检查阅读范围后重新试读。",
 				);
@@ -537,7 +537,7 @@ function firstReading(session: HarnessSession, parent: TaskHandle): HarnessTool<
 	};
 }
 
-function review(session: HarnessSession, parent: TaskHandle): HarnessTool<typeof ReviewSchema> {
+function review(session: StorySession, parent: TaskHandle): StoryTool<typeof ReviewSchema> {
 	const execute = async (actionId: string, params: Static<typeof ReviewSchema>) => {
 		let task: ReturnType<typeof reviewTask>;
 		if (params.textIds && params.storyBeatIds)
@@ -581,24 +581,24 @@ function review(session: HarnessSession, parent: TaskHandle): HarnessTool<typeof
 }
 
 /** 委派或审稿被打断后补给父模型的一句：子任务做到哪、怎么接着做。actionId 是建它的那次动作。 */
-function childProgress(session: HarnessSession, actionId: string): string {
-	const task = session.execution.tasksOf(session.sessionId).find((item) => item.key === actionId);
+async function childProgress(session: StorySession, actionId: string): Promise<string> {
+	const task = await session.taskForAction(actionId);
 	if (task === undefined) return "子任务还没开始，没有进度；要做就重新委派。";
 	const name = task.title === undefined ? task.id : `${task.id}（${task.title}）`;
 	if (task.status === "completed")
 		return `子任务 ${name} 其实已经做完了，调用 resume_task（taskId: "${task.id}"）取回它的结果。`;
-	return `子任务 ${name} 做了 ${task.usage?.confirmedCalls ?? 0} 次模型调用后停下，写进作品目录的改动都还在（没有提交）。要接着做就调用 resume_task（taskId: "${task.id}"），它从自己的进度继续、不从头来；方向变了就不用管它。`;
+	return `子任务 ${name} 做了 ${task.usage?.confirmedCalls ?? task.usage?.calls ?? 0} 次模型调用后停下，写进作品目录的改动都还在（没有提交）。要接着做就调用 resume_task（taskId: "${task.id}"），它从自己的进度继续、不从头来；方向变了就不用管它。`;
 }
 
 /**
- * 接着做一个被打断的子任务（Harness 设计第 5 节）。参数沿用当初那次委派或审稿的——从父 loop 的 checkpoint 里读，
- * 不让模型转抄；用同一个动作 id 再执行那个工具，executeTask 按 key 找到子任务，从它自己的 checkpoint 接着跑，
+ * 接着做一个被打断的子任务（Harness 设计第 5 节）。参数沿用当初那次委派或审稿的——从 Pi 的原始工具调用里读，
+ * 不让模型转抄；按原工具的 Pi task ID 取回同一个子对话并续做，
  * 已完成的直接读回结果。能不能并行也照原工具的判定。
  */
-function resumeTask(session: HarnessSession, tools: HarnessTool[]): HarnessTool<typeof ResumeTaskSchema> {
+function resumeTask(session: StorySession, tools: StoryTool[]): StoryTool<typeof ResumeTaskSchema> {
 	const resuming = new Set<string>();
 	const original = async (taskId: string) => {
-		const task = session.execution.tasksOf(session.sessionId).find((item) => item.id === taskId);
+		const task = await session.task(taskId);
 		if (task === undefined) throw new ToolRejection("task_not_found", `这个对话里没有子任务 ${taskId}`);
 		if (task.status === "running") throw new ToolRejection("task_running", `子任务 ${taskId} 正在跑`);
 		const call = task.parent?.taskId === undefined ? await session.originalCall(task) : undefined;
@@ -620,7 +620,8 @@ function resumeTask(session: HarnessSession, tools: HarnessTool[]): HarnessTool<
 				const { tool, args } = await original(params.taskId);
 				return (await tool.parallel?.(args)) ?? false;
 			} catch {
-				return false;
+				// 无效的任务编号只返回拒绝，不会写入作品。
+				return [];
 			}
 		},
 		async execute(_id, params, signal) {
@@ -635,7 +636,7 @@ function resumeTask(session: HarnessSession, tools: HarnessTool[]): HarnessTool<
 			}
 		},
 		async interrupted(_id, params) {
-			const task = session.execution.tasksOf(session.sessionId).find((item) => item.id === params.taskId);
+			const task = await session.task(params.taskId);
 			return task === undefined ? undefined : childProgress(session, task.key);
 		},
 	};
@@ -647,10 +648,9 @@ function shortId(id: string): string {
 
 /**
  * 作品快照：作品状态与 Design Frame。Frame 取已提交的作品（权威真源），未提交的候选由状态与附注点名。
- * 会话开场取一次；之后每次压缩重取一次，替换开场那份（loop 的 reduction.opening）——永续的会话里，开场那份
- * 到第一次压缩时通常已经落后好几个版本。
+ * 仅在对话开场提供快照。之后收到作者消息时附上当前版本，工具可以随时查询最新状态。
  */
-async function workSnapshot(session: HarnessSession, when: "会话开始" | "压缩上下文"): Promise<string> {
+async function workSnapshot(session: StorySession, when: "会话开始" | "压缩上下文"): Promise<string> {
 	const frame = designFrame(session.base, { seeds: [] });
 	const status = await readProjectStatus(session.projectPort, await session.scan());
 	return `${when}时的作品快照（只代表采集时，不随之后的修改与提交更新；作者消息附注也只代表收到那条消息时，最新状态用 project_status 查询）：${JSON.stringify(status)}\n\n${when}时的作品：\n${frame.text}`;
@@ -661,13 +661,11 @@ async function workSnapshot(session: HarnessSession, when: "会话开始" | "压
  * 之后作者消息从 inbox 进消息列表，每条后面附一行确定性状态（当前版本、是否有新提交、候选里未提交的文件数），
  * 在取走消息的那一刻现算，并标明采集时点；后续修改不会重写历史附注，最新状态由 project_status 读取。
  */
-export async function agentTurn(session: HarnessSession): Promise<RootLoopOutcome> {
+export function agentDefinition(session: StorySession): RootSpec {
 	const project = session.projectPort;
-	return session.runRoot({
+	return {
 		systemPrompt: withConstitution(AGENT_PROMPT),
 		prompt: () => workSnapshot(session, "会话开始"),
-		refreshOpening: () => workSnapshot(session, "压缩上下文"),
-		...(session.continuingGoal && session.goal !== undefined ? { continuation: goalContinuation(session.goal) } : {}),
 		decorateInbox: async (text) => {
 			const current = await readProjectStatus(project, await session.scan(), { stale: false });
 			return `${text}\n\n[系统附注：收到这条消息时，版本 ${shortId(session.currentRevisionId)}${session.headMoved ? "，上一轮之后作品有新提交" : ""}；候选里未提交的文件 ${current.candidate.uncommittedChanges} 个；${session.discuss ? DISCUSS_NOTE : "讨论：关"}${goalNote(session.goal)}。此后修改不更新本附注，最新状态用 project_status 查询]`;
@@ -677,7 +675,7 @@ export async function agentTurn(session: HarnessSession): Promise<RootLoopOutcom
 			const discuss = session.discuss;
 			const delegate = delegation(session, handle);
 			const reviewTool = review(session, handle);
-			const tools: HarnessTool[] = [
+			const tools: StoryTool[] = [
 				projectStatusTool(session, handle),
 				...revisionTools(session, handle),
 				firstReading(session, handle),
@@ -692,7 +690,7 @@ export async function agentTurn(session: HarnessSession): Promise<RootLoopOutcom
 				),
 				searchTool(handle.scan),
 				impactTool(handle.scan),
-				compactContextTool(() => workSnapshot(session, "压缩上下文")),
+				compactContextTool(handle.compact),
 				checkTool(handle.scan, undefined, () => session.base),
 				frameTool(handle.scan),
 				...sourceTools(handle, {
@@ -707,7 +705,7 @@ export async function agentTurn(session: HarnessSession): Promise<RootLoopOutcom
 					description:
 						"写一个 Beat 的正文或成段重写前先取：返回写作方法、这一节的 Design 分区与硬边界、前后正文。委派 writer 时子任务自己拿到同一份，不必先取；按选段改一两段也不必取。",
 					parameters: Type.Object({ storyBeatId: Type.String({ minLength: 1 }) }, { additionalProperties: false }),
-					rereadable: true,
+					readOnly: true,
 					async execute(_id, params: { storyBeatId: string }) {
 						try {
 							const candidate = await handle.scan();
@@ -738,7 +736,7 @@ export async function agentTurn(session: HarnessSession): Promise<RootLoopOutcom
 			];
 			return discuss ? tools.filter((tool) => tool.name !== "commit") : tools;
 		},
-	});
+	};
 }
 
 /** 作者消息的附注里点明进行中的目标（ADR-0038）；目标原文太长时截断，全文在续跑消息里。 */
@@ -753,7 +751,7 @@ function goalNote(goal: SessionGoal | undefined): string {
  * 目标自动续跑那一轮接进消息列表的系统消息（ADR-0038）。措辞参照 Codex 的 goal 续跑：目标跨轮保留、
  * 不缩小目标、有证据才标完成；我们多一条「需要作者拍板就标 blocked 并问清楚」，因为创作里的取舍常常不归 Agent 定。
  */
-function goalContinuation(goal: SessionGoal): string {
+export function goalContinuation(goal: SessionGoal): string {
 	return [
 		`[系统：按作者设定的目标继续（自动续跑第 ${goal.autoTurns} 轮）。这条不是作者的新消息。]`,
 		`目标：${goal.objective}`,
@@ -775,14 +773,14 @@ const UpdateGoalSchema = Type.Object(
 );
 
 /** 只在有进行中的目标时声明。标完成时附上系统核对的事实（检查结论、未提交、未写正文、过时审稿），不替模型判断。 */
-function updateGoalTool(session: HarnessSession, handle: TaskHandle): HarnessTool<typeof UpdateGoalSchema> {
+function updateGoalTool(session: StorySession, handle: TaskHandle): StoryTool<typeof UpdateGoalSchema> {
 	return {
 		name: "update_goal",
 		description:
 			"作者给这段对话设了目标时才有。目标的全部要求都做到、有证据时标 complete，reason 写依据；意图与 Design 都定不下来、需要作者拍板的取舍标 blocked，reason 写要作者决定什么，并在回复里问清楚。标完照常写回复，然后停下。",
 		parameters: UpdateGoalSchema,
-		async execute(id, params: Static<typeof UpdateGoalSchema>) {
-			session.markGoal(`${session.sessionId}:goal:${id}`, params.status, params.reason);
+		async execute(_id, params: Static<typeof UpdateGoalSchema>) {
+			await session.markGoal(params.status, params.reason);
 			if (params.status === "blocked")
 				return text("续跑已停下，等作者答复。在回复里把要作者决定的事问清楚，然后停下。");
 			const candidate = await handle.scan();
@@ -807,7 +805,7 @@ const MAX_COMMITTED_PATHS = 30;
  * 成功时如实交出这次进版本的文件——作者未提交的修改与 Agent 自己的改动在同一份候选里。
  */
 async function commit(
-	session: HarnessSession,
+	session: StorySession,
 	actionId: string,
 	selection: Static<typeof CommitSchema>,
 	telemetry: TaskHandle["telemetryContext"],
@@ -825,10 +823,7 @@ async function commit(
 			.filter((item) => item.kind === "repository-auxiliary")
 			.map((item) => item.path);
 		const { remaining } = committed;
-		// 产生了新版本就是上下文的边界：提交之前读过的大结果，之后的请求里折成头尾（loop 的 FOLD_BYTES）。
-		const boundary = committed.created ? { contextBoundary: true } : {};
 		return {
-			...boundary,
 			...text({
 				revisionId: committed.revision.id,
 				// 作者看到的是 r7 这样的号；不给的话模型自己推，斗破运行里一直少报一位。

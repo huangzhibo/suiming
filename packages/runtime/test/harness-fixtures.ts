@@ -4,27 +4,21 @@
  * 普通文件（AGENTS.md：不建 testing 包、不进产品导出面）。
  */
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type BaseEvent, verifyEvents } from "@ag-ui/client";
-import {
-	type Context,
-	createModels,
-	fauxAssistantMessage,
-	fauxProvider,
-	fauxToolCall,
-	type JsonObject,
-} from "@earendil-works/pi-ai";
+import { type Context, createModels, fauxProvider, fauxToolCall, type JsonObject } from "@earendil-works/pi-ai";
 import { from, lastValueFrom, toArray } from "rxjs";
-import { agentTurn } from "../src/agent/agent.js";
 import { productEventSnapshot } from "../src/agent/event-snapshot.js";
 import {
 	LocalProjectService,
+	type LocalSessionController,
 	ModelGateway,
 	materializeOpenStoryDirectorySnapshot,
-	type SuimingHarness,
 } from "../src/index.js";
+import { fauxAssistantMessage } from "./faux-message.js";
 import { sampleWorkFiles } from "./sample-work.js";
 
 export type Responses = Parameters<ReturnType<typeof fauxProvider>["setResponses"]>[0];
@@ -35,7 +29,7 @@ export type Responses = Parameters<ReturnType<typeof fauxProvider>["setResponses
  * Agent 测试收尾时都跑一遍，于是每条测试顺带是协议测试（2026-10-05 起）。
  */
 export async function assertAgUiConformance(project: LocalProjectService): Promise<void> {
-	for (const session of project.loadExecutionEntities().sessions) {
+	for (const session of (await project.loadExecutionEntities()).sessions) {
 		const records = project.readSessionEvents(session.id);
 		for (let at = 0; at <= records.length; at += 1) {
 			const stream = [
@@ -122,9 +116,41 @@ export function lastToolText(context: Context): string {
 }
 
 /** 作者说一句话并跑完一个 turn；每次新建 session。 */
-export async function say(harness: SuimingHarness, text: string) {
-	const session = await harness.createSession();
-	// 收件箱不在 Harness 的端口上（harness 只读 inbox）；测试里的 project 都是 LocalProjectService。
-	(harness.project as LocalProjectService).queueInbox(session.id, text);
-	return { sessionId: session.id, ...(await harness.turn(session.id, {}, (handle) => agentTurn(handle))) };
+export async function say(
+	controller: LocalSessionController,
+	text: string,
+	sessionId?: string,
+	options: Partial<import("../src/local/local-session-controller.js").SendInput> & { signal?: AbortSignal } = {},
+) {
+	const sent = await controller.send({
+		commandId: randomUUID(),
+		text,
+		...(sessionId ? { sessionId } : {}),
+		...options,
+	});
+	const cancel = () => controller.interrupt(sent.sessionId, options.signal?.reason);
+	if (options.signal?.aborted) cancel();
+	else options.signal?.addEventListener("abort", cancel, { once: true });
+	try {
+		await controller.completion(sent.sessionId);
+	} finally {
+		options.signal?.removeEventListener("abort", cancel);
+	}
+	const session = (await controller.options.project.loadExecutionEntities(sent.sessionId)).sessions[0];
+	assert.ok(session);
+	const project = controller.options.project;
+	const reply = await project.lastReply(session.id);
+	const summary = project
+		.readSessionEvents(session.id)
+		.findLast((item) => item.event.type === "ACTIVITY_SNAPSHOT" && item.event.activityType === "suiming.turn")?.event;
+	return {
+		sessionId: session.id,
+		session,
+		failure: session.lastFailure,
+		value: { reply },
+		summary:
+			summary?.type === "ACTIVITY_SNAPSHOT"
+				? (summary.content as import("@suiming/sdk").SuimingTurnSummary)
+				: undefined,
+	};
 }

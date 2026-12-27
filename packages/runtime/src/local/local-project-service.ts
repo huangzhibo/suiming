@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { lstat, realpath, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { TelemetryContext } from "@earendil-works/pi-telemetry";
+import { actionDetail } from "../agent/action-detail.js";
+import type { SessionEvent } from "../agent/events.js";
 import { candidateFromStoryFiles, changeOperationsBetween } from "../artifact/change-operations.js";
 import { type CheckoutSelection, selectCheckout } from "../artifact/checkout-selection.js";
 import type { RevisionHistoryReader } from "../artifact/derived.js";
@@ -28,31 +30,21 @@ import type {
 	ChangeSet,
 	ProjectRevision,
 } from "../artifact/types.js";
-import type { InMemoryExecutionState } from "../execution/in-memory-execution-state.js";
+import { messageText } from "../durable/projection.js";
+import { lastAnswer, ROOT, readAction, readAuthorInputs, readViews, taskId } from "../durable/records.js";
 import type {
 	ExecutionEntities,
 	ExecutionEntitySnapshot,
 	ExecutionEntityType,
-	ExecutionStateDelta,
 	ExecutionStateEvent,
-	ExecutionStateSnapshot,
-	SessionRecord,
-	TaskRecord,
 } from "../execution/types.js";
-import type { SessionEvent } from "../agent/events.js";
-import { executionProductEvents } from "../agent/state-events.js";
 import { LocalCheckoutSynchronizer } from "./checkout-synchronizer.js";
-import { LocalProjectLock, leaseHolderAlive } from "./project-lock.js";
+import { journalStamp, withJournal } from "./durable-session.js";
+import { LocalProjectLock } from "./project-lock.js";
 import { scaffoldOpenStoryDirectory } from "./starter-project.js";
 
 /** 并行 `suim` 调用重叠在 open / commit 临界区时的最长等待；超过就是真的有人长期持锁。 */
 const PROJECT_LOCK_WAIT_MS = 5_000;
-/**
- * 执行对象回收的节奏。一次回收要把所有还被引用的对象读一遍（三国作品约 9,700 个），每个 turn 后都跑划不来；
- * 一天一次够把增长压住。宽限一小时是给「在 turn 外写对象」留的余地，现在没有这样的写入。
- */
-const EXECUTION_OBJECT_COLLECTION_INTERVAL_MS = 24 * 60 * 60 * 1000;
-const EXECUTION_OBJECT_COLLECTION_GRACE_MS = 60 * 60 * 1000;
 
 import {
 	type AdoptedChange,
@@ -67,13 +59,7 @@ import { Value } from "typebox/value";
 import { GitCanonStore } from "../artifact/git-canon-store.js";
 import { readingSample } from "../artifact/reading.js";
 import { changeReceiptId, planStoryChange } from "../artifact/story-change.js";
-import type { ExecutionObjectCollection, LocalExecutionObject } from "./sqlite-local-store.js";
-import {
-	type InboxMessage,
-	type LocalProjectRecord,
-	SqliteLocalStore,
-	type SqliteLocalStoreOptions,
-} from "./sqlite-local-store.js";
+import { type LocalProjectRecord, SqliteLocalStore, type SqliteLocalStoreOptions } from "./sqlite-local-store.js";
 
 /** 作品在本地的当前样子：登记信息来自 SQLite，`headRevisionId` 只来自作品仓的 canon ref。 */
 export interface LocalProject extends LocalProjectRecord {
@@ -84,7 +70,6 @@ export interface LocalProjectPaths {
 	checkoutPath: string;
 	privatePath: string;
 	databasePath: string;
-	objectRootPath: string;
 }
 
 export interface InitLocalProjectInput {
@@ -185,12 +170,11 @@ async function pathsFor(checkoutPath: string): Promise<LocalProjectPaths> {
 		checkoutPath: normalized,
 		privatePath,
 		databasePath: join(privatePath, "local.sqlite"),
-		objectRootPath: join(privatePath, "objects"),
 	};
 }
 
 function storeOptions(paths: LocalProjectPaths): SqliteLocalStoreOptions {
-	return { databasePath: paths.databasePath, objectRootPath: paths.objectRootPath };
+	return { databasePath: paths.databasePath };
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -209,12 +193,12 @@ export class LocalProjectService {
 	readonly #store: SqliteLocalStore;
 	/**
 	 * Canon 存储（[ADR-0010](../../../../docs/adr/0010-git-as-canon-storage-engine.md)）。
-	 * 已提交的版本化 Story Artifact 在 git 里；SQLite 只留执行数据（Session / Task、事件、
-	 * inbox、execution object）与作品-目录绑定。
+	 * 已提交的版本化 Story Artifact 在 git 里；每个对话使用一份独立的 Pi 日志。
 	 */
 	readonly #canon: GitCanonStore;
 	readonly #digestCache = new Map<string, ReadonlyMap<string, string>>();
 	readonly #checkout: LocalCheckoutSynchronizer;
+	readonly #idleViews = new Map<string, { stamp: string; views: ExecutionEntities }>();
 	readonly #executionListeners = new Set<LocalExecutionStateListener>();
 	#executionEventSequence = 0;
 	#closed = false;
@@ -334,12 +318,11 @@ export class LocalProjectService {
 				// 执行库里的 session 也还指着原版本。优先找回 Canon，不能把重置说成恢复。
 				throw new ArtifactError(
 					"local_project_canon_missing",
-					`作品目录里找不到 refs/suiming/canon：${paths.checkoutPath}。先保留整个作品目录（含 .git、.suiming 与未提交文件），从完整备份找回 .git；若目录来自 git clone，须从原仓库或 bundle 显式恢复 refs/suiming/canon 后再打开。不要用重新初始化代替历史恢复；仅有当前作品文件无法找回原版本链，对话也需要 .suiming 内的执行库与 objects 一起保留。`,
+					`作品目录里找不到 refs/suiming/canon：${paths.checkoutPath}。先保留整个作品目录（含 .git、.suiming 与未提交文件），从完整备份找回 .git；若目录来自 git clone，须从原仓库或 bundle 显式恢复 refs/suiming/canon 后再打开。不要用重新初始化代替历史恢复；仅有当前作品文件无法找回原版本链，对话也需要 .suiming 内的 Pi 日志一起保留。`,
 				);
 			}
 			const service = new LocalProjectService(paths, store, canon, project.id, head);
 			await service.#checkout.recover(head);
-			service.#recoverExecutionAfterProcessRestart();
 			return service;
 		} catch (error) {
 			store?.close();
@@ -611,32 +594,6 @@ export class LocalProjectService {
 		await materializeOpenStoryDirectorySnapshot(destinationPath, await this.exportRevision(revisionId));
 	}
 
-	async saveExecutionObject(mediaType: string, bytes: Uint8Array): Promise<LocalExecutionObject> {
-		this.#requireOpen();
-		return this.#store.saveExecutionObject(mediaType, bytes);
-	}
-
-	async readExecutionObject(id: string): Promise<LocalExecutionObject> {
-		this.#requireOpen();
-		return this.#store.readExecutionObject(id);
-	}
-
-	/**
-	 * 到点了就回收执行对象：距上次完整回收满一天才跑，只动一小时以前写的。`LocalSessionController` 在一次 drive 的
-	 * turn 都收口之后调；有 turn 在跑时回收自己会停下（见 `SqliteLocalStore.collectExecutionObjects`）。
-	 * 没到点返回 undefined。`now` 给测试拨钟用。
-	 */
-	async collectExecutionObjects(options: { now?: Date } = {}): Promise<ExecutionObjectCollection | undefined> {
-		this.#requireOpen();
-		const now = options.now ?? new Date();
-		const last = this.#store.executionObjectsCollectedAt();
-		if (last !== undefined && now.getTime() - Date.parse(last) < EXECUTION_OBJECT_COLLECTION_INTERVAL_MS)
-			return undefined;
-		return this.#store.collectExecutionObjects({
-			before: new Date(now.getTime() - EXECUTION_OBJECT_COLLECTION_GRACE_MS),
-		});
-	}
-
 	/**
 	 * 派生状态（正文时效、审稿时效、可发布性）的历史读取面。摘要按 revision 缓存——revision 不可变；
 	 * 历史与 `history()` 共用按 head 的缓存。
@@ -657,19 +614,59 @@ export class LocalProjectService {
 		};
 	}
 
-	/** 每条执行命令先持久确认；调用方无需另行保存快照。回执不读进来，重放时按 id 查。 */
-	createExecutionState(options: { now?: () => Date } = {}): InMemoryExecutionState {
+	sessionFile(id: string): string {
 		this.#requireOpen();
-		return this.#store.createExecutionState({
-			...(options.now === undefined ? {} : { now: options.now }),
-			commit: (delta) => this.applyExecutionDelta(delta),
-		});
+		if (!this.#store.known(id)) throw new ArtifactError("session_not_found", `找不到对话：${id}`);
+		return this.#store.sessionFile(id);
 	}
 
-	/** 只读查询用：session 与 task。turn 期间 `workspace.show` 每 100ms 一次，不能每次把全部命令回执读一遍。 */
-	loadExecutionEntities(): ExecutionEntities {
+	hasSession(id: string): boolean {
 		this.#requireOpen();
-		return this.#store.loadExecutionEntities();
+		return this.#store.known(id);
+	}
+	sessionWriterId(id: string) {
+		this.#requireOpen();
+		return this.#store.writerId(id);
+	}
+	sessionOwned(id: string) {
+		this.#requireOpen();
+		return this.#store.owns(id);
+	}
+	claimSession(id: string) {
+		this.#requireOpen();
+		return this.#store.claim(id);
+	}
+	deleteSession(id: string) {
+		this.#requireOpen();
+		this.#store.deleteSession(id);
+		this.#idleViews.delete(id);
+	}
+
+	async loadExecutionEntities(only?: string): Promise<ExecutionEntities> {
+		this.#requireOpen();
+		const views: ExecutionEntities = { sessions: [], tasks: [] };
+		const ids = only === undefined ? this.#store.sessionIds() : this.#store.known(only) ? [only] : [];
+		if (only === undefined && this.#idleViews.size) {
+			const present = new Set(ids);
+			for (const id of this.#idleViews.keys()) if (!present.has(id)) this.#idleViews.delete(id);
+		}
+		for (const id of ids) {
+			const file = this.#store.sessionFile(id);
+			const stamp = this.#store.owns(id) ? undefined : journalStamp(file);
+			const cached = this.#idleViews.get(id);
+			let items: ExecutionEntities;
+			if (cached && cached.stamp === stamp) items = structuredClone(cached.views);
+			else {
+				this.#idleViews.delete(id);
+				items = await withJournal(file, (journal) => readViews(journal, this.projectId, id, this.#store.owns(id)));
+				if (stamp !== undefined && !this.#store.owns(id) && stamp === journalStamp(file)) {
+					this.#idleViews.set(id, { stamp, views: structuredClone(items) });
+				}
+			}
+			views.sessions.push(...items.sessions);
+			views.tasks.push(...items.tasks);
+		}
+		return views;
 	}
 
 	subscribeExecutionState(listener: LocalExecutionStateListener): () => void {
@@ -678,58 +675,34 @@ export class LocalProjectService {
 		return () => this.#executionListeners.delete(listener);
 	}
 
-	/** 产品事件与变更通知都只看这条命令改动的实体：改动前取已持久的那几行，改动后就是写集合本身。 */
-	applyExecutionDelta(delta: ExecutionStateDelta): void {
-		this.#requireOpen();
-		const previous = this.#store.readExecutionEntities(
-			delta.changed.map((item) => ({ type: item.type, id: item.record.id })),
-		);
-		const current: ExecutionEntities = {
-			sessions: delta.changed.flatMap((item) => (item.type === "session" ? [item.record as SessionRecord] : [])),
-			tasks: delta.changed.flatMap((item) => (item.type === "task" ? [item.record as TaskRecord] : [])),
-		};
-		this.#store.applyExecutionDelta(delta, executionProductEvents(previous, current));
-		this.#emitExecutionChanges(previous, current);
+	async lastReply(sessionId: string): Promise<string> {
+		const message = await withJournal(this.sessionFile(sessionId), lastAnswer);
+		return message ? messageText(message) : "";
 	}
 
-	inboxReceipt(message: InboxMessage): number | undefined {
-		this.#requireOpen();
-		return this.#store.inboxReceipt(message);
+	async readInbox(sessionId: string, options: { pendingOnly?: boolean } = {}) {
+		return withJournal(this.sessionFile(sessionId), (journal) => readAuthorInputs(journal, options.pendingOnly));
 	}
 
-	acceptMessage(message: InboxMessage, prepare: (current: SessionRecord | undefined) => SessionRecord | undefined) {
-		this.#requireOpen();
-		const accepted = this.#store.acceptMessage(message, prepare);
-		// idle 的对话不产生 AG-UI 运行事件。只有事务成功才通知工作台。
-		if (accepted.updated)
-			this.#emitExecutionChanges(
-				{ sessions: accepted.previous ? [accepted.previous] : [], tasks: [] },
-				{ sessions: [accepted.updated], tasks: [] },
-			);
-		return accepted;
+	async action(sessionId: string, id: string, childId?: string) {
+		return withJournal(this.sessionFile(sessionId), async ({ store }) => {
+			const action = await readAction(store, id);
+			if (!action) return;
+			const origin = action.conversationId === ROOT ? sessionId : taskId(sessionId, action.conversationId);
+			if ((childId ?? sessionId) !== origin) return;
+			return actionDetail(action);
+		});
 	}
 
-	/** 作者消息持久入队；相同命令返回原回执。 */
-	queueInbox(sessionId: string, text: string, commandId?: string, fingerprintInput?: unknown): { sequence: number } {
+	appendSessionEvent(event: SessionEvent): void {
 		this.#requireOpen();
-		return this.#store.queueInbox(sessionId, text, commandId, fingerprintInput);
+		this.#store.appendEvent(event);
 	}
 
-	firstInboxText(sessionId: string): string {
+	projectionTail(sessionId: string) {
 		this.#requireOpen();
-		return this.#store.firstInboxText(sessionId);
+		return this.#store.projectionTail(sessionId);
 	}
-
-	readInbox(sessionId: string): { sequence: number; text: string }[] {
-		this.#requireOpen();
-		return this.#store.readInbox(sessionId);
-	}
-
-	appendSessionEvents(events: readonly SessionEvent[], ownerFence?: ExecutionStateSnapshot["ownerFence"]): void {
-		this.#requireOpen();
-		this.#store.appendSessionEvents(events, ownerFence);
-	}
-
 	readSessionEvents(sessionId: string, afterSequence = 0): SessionEvent[] {
 		this.#requireOpen();
 		return this.#store.readSessionEvents(sessionId, afterSequence);
@@ -867,26 +840,7 @@ export class LocalProjectService {
 		return changes;
 	}
 
-	#recoverExecutionAfterProcessRestart(): void {
-		// 2026-10-06 之前落盘的 paused 也在这里收敛成 idle（recoverUnfinished）。
-		const unfinished = this.#store
-			.loadExecutionEntities()
-			.sessions.filter(
-				(session) =>
-					(session.status === "running" || (session.status as string) === "paused") &&
-					(session.lease === undefined || !leaseHolderAlive(session.lease)),
-			)
-			.map((session) => `${session.id}@${session.version}`)
-			.sort();
-		if (unfinished.length === 0) return;
-		const execution = this.createExecutionState();
-		// 活着的 owner 不进入命令指纹：否则只读打开会保存一份空恢复回执，真正退出后同版本被去重，永远留在 running。
-		execution.recoverUnfinished(`process-restart:dead-owner:${unfinished.join(",")}`, {
-			holderAlive: leaseHolderAlive,
-		});
-	}
-
-	#emitExecutionChanges(previous: ExecutionEntities, current: ExecutionEntities): void {
+	publishExecutionChanges(previous: ExecutionEntities, current: ExecutionEntities): void {
 		if (this.#executionListeners.size === 0) return;
 		const before = new Map<string, number>();
 		const index = (

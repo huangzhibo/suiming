@@ -3,21 +3,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import {
-	type AssistantMessage,
-	type Context,
-	createModels,
-	fauxAssistantMessage,
-	fauxProvider,
-	fauxToolCall,
-} from "@earendil-works/pi-ai";
-import {
-	HOST_ADAPTER_ROOTS,
-	LocalProjectService,
-	ModelGateway,
-	NOOP_TELEMETRY,
-	readOpenStoryDirectory,
-} from "@suiming/runtime";
+import { type AssistantMessage, type Context, createModels, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
+import { HOST_ADAPTER_ROOTS, ModelGateway, NOOP_TELEMETRY, readOpenStoryDirectory } from "@suiming/runtime";
 import {
 	SuimCliContextCompileDataSchema,
 	SuimCliDesignImpactDataSchema,
@@ -40,6 +27,8 @@ import {
 import { parse } from "smol-toml";
 import type { Static } from "typebox";
 import { Value } from "typebox/value";
+import { crashGateway, crashSession } from "../../../packages/runtime/test/crash-session.js";
+import { fauxAssistantMessage } from "../../../packages/runtime/test/faux-message.js";
 import { runSuimCli, SUIM_CLI_EXIT } from "../src/cli.js";
 import { HOST_IDS, installHost } from "../src/host-install.js";
 import { fixture, harness, jsonCommand, replyGateway, response } from "./cli-harness.js";
@@ -286,33 +275,12 @@ test("suim source ingest 导入本地文本，拒绝覆盖同名 Source 与缺�
 });
 
 test("上一个进程崩溃留下的 running session：下一次 suim 打开时收敛回 idle，session send --session 接着跑", async () => {
-	// 收敛本身由 runtime 测（local-project-service 的 open、agent.test 的续跑）；这里守的是 host 看到的 CLI contract：
-	// session list 如实报 process_restart，session send --session 接着同一个 session 跑。
+	// 通过真实进程崩溃守住 CLI 的故障报告和接续语义。
 	const checkoutPath = await fixture();
 	try {
 		assert.equal((await jsonCommand(checkoutPath, ["init"])).exitCode, SUIM_CLI_EXIT.success);
-		const models = replyGateway();
-		const sessionId = "session-crashed";
-		const project = await LocalProjectService.open(checkoutPath);
-		try {
-			const execution = project.createExecutionState();
-			execution.createSession({
-				commandId: "crash:create",
-				id: sessionId,
-				projectId: project.projectId,
-				model: (await models.bind("main")).snapshot,
-				baseRevisionId: project.project().headRevisionId,
-			});
-			project.queueInbox(sessionId, "讨论一下诈降的代价");
-			// 持有进程已经不在：lease 指向别的机器上的进程。
-			execution.startTurn({
-				commandId: "crash:start",
-				sessionId,
-				lease: { ownerId: "dead-owner", pid: 1, hostname: "elsewhere", acquiredAt: new Date().toISOString() },
-			});
-		} finally {
-			project.close();
-		}
+		const sessionId = await crashSession(checkoutPath);
+		const models = crashGateway([fauxAssistantMessage("已经接上。")]);
 
 		const listed = await jsonCommand(checkoutPath, ["session", "list"]);
 		assert.ok(Value.Check(SuimCliSessionListDataSchema, listed.value.data));
@@ -625,7 +593,7 @@ test("session goal set 一直跑到 Agent 标完成才返回；动作或参数�
 		};
 		assert.equal(data.session.goal?.status, "complete");
 		assert.equal(data.session.goal?.autoTurns, 1);
-		assert.equal(data.session.turn, 2);
+		assert.equal(data.session.turn, 1, "Pi onYield 在同一作者轮里继续");
 		assert.equal(data.reply, "目标完成。");
 		const missing = await jsonCommand(checkoutPath, ["session", "goal", "pause"]);
 		assert.equal(missing.exitCode, SUIM_CLI_EXIT.usage);

@@ -1,4 +1,7 @@
 export { ReviewDraftSchema } from "@suiming/story";
+export { AgentError } from "./agent/errors.js";
+export * from "./agent/index.js";
+export { readProjectStatus } from "./agent/project-status.js";
 export type { CanonStore } from "./artifact/canon-store.js";
 export {
 	applyChangeOperations,
@@ -113,18 +116,6 @@ export type {
 	ChangeSet,
 	ProjectRevision,
 } from "./artifact/types.js";
-export { ExecutionStateError } from "./execution/errors.js";
-export type {
-	AddTaskInput,
-	CreateSessionInput,
-	EndTurnInput,
-	FailTaskInput,
-	InMemoryExecutionStateOptions,
-	RecordUsageInput,
-	StartTurnInput,
-} from "./execution/in-memory-execution-state.js";
-export { InMemoryExecutionState } from "./execution/in-memory-execution-state.js";
-export { addModelUsage, emptyModelUsage } from "./execution/model-usage.js";
 export {
 	type SessionSummary,
 	sessionSummaries,
@@ -133,31 +124,21 @@ export {
 	taskSummaries,
 } from "./execution/session-summary.js";
 export type {
-	ExecutionCommandReceipt,
 	ExecutionEntities,
 	ExecutionEntitySnapshot,
 	ExecutionEntityType,
 	ExecutionFailure,
-	ExecutionRecoveryResult,
 	ExecutionResultReference,
-	ExecutionStateDelta,
 	ExecutionStateEvent,
-	ExecutionStateSnapshot,
 	ModelUsage,
 	SessionKind,
-	SessionLease,
 	SessionRecord,
 	SessionStatus,
 	TaskRecord,
 	TaskStatus,
 } from "./execution/types.js";
-export { SuimingHarnessError } from "./agent/errors.js";
-export * from "./agent/index.js";
-export { readProjectStatus } from "./agent/project-status.js";
 export { type CheckDiagnostic, type CheckSummary, checkDiagnostic, checkSummary } from "./local/check-summary.js";
 export { LocalCheckoutSynchronizer } from "./local/checkout-synchronizer.js";
-export type { StoredObjectFile } from "./local/content-addressed-object-store.js";
-export { ContentAddressedObjectStore } from "./local/content-addressed-object-store.js";
 export type {
 	InitLocalProjectInput,
 	LocalExecutionStateListener,
@@ -185,10 +166,9 @@ export {
 } from "./local/local-session-controller.js";
 export { LocalWorkspace } from "./local/local-workspace.js";
 export { LocalProjectLock } from "./local/project-lock.js";
+export * from "./local/rank-experiment.js";
 export { type ReviewSummary, reviewSummaries, reviewSummary } from "./local/review-summary.js";
 export type {
-	ExecutionObjectCollection,
-	LocalExecutionObject,
 	LocalProjectRecord,
 	SqliteLocalStoreOptions,
 } from "./local/sqlite-local-store.js";

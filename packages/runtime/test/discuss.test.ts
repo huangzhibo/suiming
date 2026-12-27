@@ -3,14 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import {
-	type Context,
-	createModels,
-	fauxAssistantMessage,
-	fauxProvider,
-	fauxToolCall,
-	type JsonObject,
-} from "@earendil-works/pi-ai";
+import { type Context, createModels, fauxProvider, fauxToolCall, type JsonObject } from "@earendil-works/pi-ai";
 import type { EditorFileHandler } from "@suiming/sdk";
 import {
 	ArtifactError,
@@ -19,6 +12,7 @@ import {
 	ModelGateway,
 	materializeOpenStoryDirectorySnapshot,
 } from "../src/index.js";
+import { fauxAssistantMessage } from "./faux-message.js";
 import { sampleWorkFiles } from "./sample-work.js";
 
 // ADR-0039：讨论开关由工具面结构性保证，不靠模型自觉。走产品路径 LocalSessionController.send。
@@ -125,7 +119,7 @@ test("讨论开着只读：没有写入、委派、审稿与提交；Agent 硬�
 			assert.deepEqual(saved, [], "讨论开着读文件不同步作者草稿");
 			assert.equal(await readFile(join(root, TEXT), "utf8"), before);
 			assert.equal(await readFile(join(root, BEAT), "utf8"), beat, "硬要写也写不进去");
-			const session = project.loadExecutionEntities().sessions.find((item) => item.id === sent.sessionId);
+			const session = (await project.loadExecutionEntities()).sessions.find((item) => item.id === sent.sessionId);
 			assert.equal(session?.discuss, true);
 			assert.equal(session?.status, "idle");
 		},
@@ -155,7 +149,7 @@ test("讨论随对话保留，关掉才有写入与 commit；新对话默认关�
 			await controller.completion(sent.sessionId);
 			for (const name of ["edit", "delegate", "review", "commit"])
 				assert.ok(declared[2]?.includes(name), `关掉讨论后应声明 ${name}`);
-			const session = project.loadExecutionEntities().sessions.find((item) => item.id === sent.sessionId);
+			const session = (await project.loadExecutionEntities()).sessions.find((item) => item.id === sent.sessionId);
 			assert.equal(session?.discuss, false);
 
 			const fresh = await controller.send({ commandId: "d-4", text: "另起一段" });
@@ -195,10 +189,10 @@ test("对话正在跑时开关讨论明确拒绝，不排进去悄悄失效", as
 			await controller.send({ commandId: "run-3", text: "顺便看看大纲", sessionId: sent.sessionId });
 			release();
 			await controller.completion(sent.sessionId);
-			const session = project.loadExecutionEntities().sessions.find((item) => item.id === sent.sessionId);
+			const session = (await project.loadExecutionEntities()).sessions.find((item) => item.id === sent.sessionId);
 			assert.notEqual(session?.discuss, true);
 			assert.deepEqual(
-				project.readInbox(sent.sessionId).map((item) => item.text),
+				(await project.readInbox(sent.sessionId)).map((item) => item.text),
 				["写第一节", "顺便看看大纲"],
 			);
 		},

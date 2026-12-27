@@ -8,7 +8,7 @@ export interface ConfirmedStateEvent {
 }
 
 /**
- * 纯投影；由持久 adapter 将状态与这些事件在同一事务确认。
+ * 从 Pi 已提交状态派生，投影落盘后才通知界面。
  *
  * AG-UI 的 threadId 是 sessionId，runId 是 turn id：一个 turn 一对 RUN_STARTED / RUN_FINISHED。
  * turn 结束回 idle 是 success，非正常结束的原因放在 result（lastFailure）。

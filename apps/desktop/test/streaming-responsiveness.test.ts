@@ -4,8 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { createModels, fauxProvider } from "@earendil-works/pi-ai";
-import { LocalProjectService, ModelGateway, materializeOpenStoryDirectorySnapshot } from "@suiming/runtime";
+import {
+	LocalProjectService,
+	LocalSessionController,
+	ModelGateway,
+	materializeOpenStoryDirectorySnapshot,
+} from "@suiming/runtime";
 import { type DesktopBridge, EventType, type SessionEvent, type SessionEventBody } from "@suiming/sdk";
+import { fauxAssistantMessage } from "../../../packages/runtime/test/faux-message.js";
 import { sampleWorkFiles } from "../../../packages/runtime/test/sample-work.js";
 import { collectPageErrors, eventually, launchDesktop, waitForSessionIdle } from "./launch.js";
 
@@ -23,7 +29,9 @@ interface Control {
 }
 
 /** 合成规模历史只用于 renderer 压力；本轮读取、流式输出、停止和补读都经真实 Harness / SQLite / IPC。 */
-async function seedHistory(root: string): Promise<void> {
+const HISTORY_PAIRS = 120;
+const OPENING_PAIRS = 1;
+async function seedHistory(root: string): Promise<string> {
 	const project = await LocalProjectService.init({ checkoutPath: root });
 	try {
 		const provider = fauxProvider({ provider: "desktop-test", api: "desktop-test-api" });
@@ -31,25 +39,22 @@ async function seedHistory(root: string): Promise<void> {
 		models.setProvider(provider.provider);
 		const profile = { provider: provider.getModel().provider, model: provider.getModel().id };
 		const gateway = new ModelGateway(models, { profiles: { main: profile, reviewer: profile } });
-		const model = (await gateway.bind("main")).snapshot;
-		project.createExecutionState().createSession({
-			commandId: "seed",
-			id: "streaming-history",
-			projectId: project.projectId,
-			model,
-			baseRevisionId: await project.refreshHead(),
-		});
+		provider.setResponses([fauxAssistantMessage("接着讨论。")]);
+		const controller = new LocalSessionController({ project, models: gateway });
+		const { sessionId } = await controller.send({ commandId: "seed", text: "讨论人物动机。" });
+		await controller.completion(sessionId);
+		const base = project.readSessionEvents(sessionId).length;
 		const events: SessionEvent[] = [];
 		const add = (event: SessionEventBody) =>
 			events.push({
-				sessionId: "streaming-history",
+				sessionId,
 				id: `seed-${events.length}`,
-				sequence: events.length + 1,
+				sequence: base + events.length + 1,
 				at: new Date().toISOString(),
 				event,
 			});
-		add({ type: EventType.RUN_STARTED, threadId: "streaming-history", runId: "seed" });
-		for (let i = 0; i < 120; i++) {
+		add({ type: EventType.RUN_STARTED, threadId: sessionId, runId: "seed" });
+		for (let i = 0; i < HISTORY_PAIRS; i++) {
 			for (const role of ["user", "assistant"] as const) {
 				const id = `history-${role}-${i}`;
 				add({ type: EventType.TEXT_MESSAGE_START, messageId: id, role });
@@ -71,8 +76,9 @@ async function seedHistory(root: string): Promise<void> {
 					content: { label: "read", status: "completed", target: "text/beat-0001.md" },
 				});
 		}
-		add({ type: EventType.RUN_FINISHED, threadId: "streaming-history", runId: "seed" });
-		project.appendSessionEvents(events);
+		add({ type: EventType.RUN_FINISHED, threadId: sessionId, runId: "seed" });
+		for (const event of events) project.appendSessionEvent(event);
+		return sessionId;
 	} finally {
 		project.close();
 	}
@@ -85,7 +91,7 @@ test("长对话窄窗流式输出：展开动作时输入，断线补读、重�
 	const root = join(directory, "work");
 	await mkdir(root);
 	await materializeOpenStoryDirectorySnapshot(root, sampleWorkFiles());
-	await seedHistory(root);
+	const sessionId = await seedHistory(root);
 	const app = await launchDesktop({ directory, project: root, flags: ["--streaming-test"] });
 	const page = await app.firstWindow();
 	page.setDefaultTimeout(15000);
@@ -94,7 +100,11 @@ test("长对话窄窗流式输出：展开动作时输入，断线补读、重�
 	const metrics: Record<string, unknown> = {};
 	try {
 		await page.locator('[data-message-id="history-assistant-119"]').waitFor();
-		assert.equal(await page.locator(".message").count(), 240);
+		assert.equal(
+			await page.locator(".message").count(),
+			(OPENING_PAIRS + HISTORY_PAIRS) * 2,
+			"Pi 开场两条和压力历史 120 组问答",
+		);
 		await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(960, 740));
 		await page.waitForFunction(() => (globalThis as unknown as { innerWidth: number }).innerWidth <= 960);
 		await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
@@ -183,8 +193,8 @@ test("长对话窄窗流式输出：展开动作时输入，断线补读、重�
 		await flowing.waitFor();
 		metrics.reloadMs = performance.now() - reload;
 		assert.equal(await input.inputValue(), "keep this draft while the story is streaming after disconnect");
-		assert.equal(await page.locator(".message.user").count(), 121);
-		assert.equal(await page.locator(".message.assistant").count(), 121);
+		assert.equal(await page.locator(".message.user").count(), OPENING_PAIRS + HISTORY_PAIRS + 1);
+		assert.equal(await page.locator(".message.assistant").count(), OPENING_PAIRS + HISTORY_PAIRS + 1);
 		const control = await app.evaluate(() => {
 			const c = (globalThis as unknown as { streamingTest: Control }).streamingTest;
 			return { failedAttaches: c.failedAttaches, calls: c.calls() };
@@ -198,7 +208,7 @@ test("长对话窄窗流式输出：展开动作时输入，断线补读、重�
 		metrics.streamingDurationMs = performance.now() - streamStarted;
 		const stop = performance.now();
 		await page.getByRole("button", { name: "停止", exact: true }).click();
-		await waitForSessionIdle(page, "streaming-history");
+		await waitForSessionIdle(page, sessionId, 2);
 		metrics.stopIdleMs = performance.now() - stop;
 		assert.ok((metrics.stopIdleMs as number) < 3000, "包括断线时，停止命令也应及时返回 idle");
 		await app.evaluate(() => {
@@ -210,8 +220,9 @@ test("长对话窄窗流式输出：展开动作时输入，断线补读、重�
 			.waitFor();
 		metrics.stopMs = performance.now() - stop;
 		// 停止后读取权威事件快照，与 UI 文本逐字核对，发现重复片段或丢尾部。
-		const snapshot = await page.evaluate(() =>
-			window.suiming.invoke("session.attach", { sessionId: "streaming-history" }),
+		const snapshot = await page.evaluate(
+			(id) => window.suiming.invoke("session.attach", { sessionId: id }),
+			sessionId,
 		);
 		const messages = snapshot.snapshot?.find((event) => event.type === "MESSAGES_SNAPSHOT");
 		const expected = messages?.messages.find(
@@ -278,7 +289,7 @@ test("长对话窄窗流式输出：展开动作时输入，断线补读、重�
 		await input.fill("继续");
 		await input.press("Meta+Enter");
 		await page.locator(".message.assistant").filter({ hasText: "停止之后可以继续" }).waitFor();
-		await waitForSessionIdle(page, "streaming-history", 2);
+		await waitForSessionIdle(page, sessionId, 3);
 		assert.equal(
 			await app.evaluate(() => (globalThis as unknown as { streamingTest: Control }).streamingTest.calls()),
 			3,

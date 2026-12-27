@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { LocalProjectService, materializeOpenStoryDirectorySnapshot, SuimingHarness } from "@suiming/runtime";
+import { LocalProjectService, LocalSessionController, materializeOpenStoryDirectorySnapshot } from "@suiming/runtime";
 import type { DesktopBridge } from "@suiming/sdk";
 import { call, fauxGateway, reply, say } from "../../../packages/runtime/test/harness-fixtures.js";
 import { sampleWorkFiles } from "../../../packages/runtime/test/sample-work.js";
@@ -19,6 +19,7 @@ test("macOS 安装包：首次启动、新建、替换安装、启动拒绝与�
 	assert.equal(process.platform, "darwin");
 	const currentZip = process.env.SUIMING_TEST_MAC_ZIP;
 	const previousZip = process.env.SUIMING_TEST_PREVIOUS_MAC_ZIP;
+	// 两个包都应支持本次执行格式。跨格式保护另用不兼容副本验收。
 	assert.ok(currentZip && previousZip, "指定隔离验收的新旧 macOS zip，不能使用开发 Electron 代替");
 	const directory = await mkdtemp(join(tmpdir(), "suiming-installed-"));
 	const applications = join(directory, "Applications");
@@ -36,18 +37,21 @@ test("macOS 安装包：首次启动、新建、替换安装、启动拒绝与�
 		const service = await LocalProjectService.open(project);
 		try {
 			const history = await service.history();
-			const entities = service.loadExecutionEntities();
-			const objectRoot = join(project, ".suiming/objects");
-			const objects: Record<string, string> = {};
-			for (const file of await readdir(objectRoot, { recursive: true, withFileTypes: true }))
-				if (file.isFile()) {
-					const path = join(file.parentPath, file.name);
-					objects[path.slice(objectRoot.length)] = createHash("sha256")
-						.update(await readFile(path))
-						.digest("hex");
-				}
+			const entities = await service.loadExecutionEntities();
+			const conversations = await Promise.all(
+				entities.sessions.map(async ({ id }) => {
+					const lastReply = await service.lastReply(id);
+					return {
+						id,
+						file: service.sessionFile(id),
+						lastReplyLength: lastReply.length,
+						lastReplyHash: createHash("sha256").update(lastReply).digest("hex"),
+						inputs: await service.readInbox(id),
+					};
+				}),
+			);
 			return {
-				objects,
+				conversations,
 				history,
 				versions: await Promise.all(history.map((version) => service.exportRevision(version.id))),
 				candidate: await service.checkoutCandidate(),
@@ -101,7 +105,7 @@ test("macOS 安装包：首次启动、新建、替换安装、启动拒绝与�
 	const service = await LocalProjectService.init({ checkoutPath: project });
 	try {
 		const result = await say(
-			new SuimingHarness({
+			new LocalSessionController({
 				project: service,
 				models: fauxGateway(
 					"install-fixture",
@@ -127,7 +131,11 @@ test("macOS 安装包：首次启动、新建、替换安装、启动拒绝与�
 	const expected = await snapshot();
 	assert.equal(expected.history.length, 3);
 	assert.equal(expected.entities.tasks.length, 1);
-	assert.ok(Object.keys(expected.objects).length > 0, "长回复必须覆盖 SQLite 之外的执行对象文件");
+	assert.equal(
+		expected.conversations[0]?.lastReplyLength,
+		"安装前的对话与任务结果必须保留。".length * 6000,
+		"安装前 Pi 已保存完整的长回复",
+	);
 	async function openAndCheck(label: string, explicit = false) {
 		app = await launchDesktop({ directory, executablePath, ...(explicit ? { project } : {}) });
 		try {
@@ -185,7 +193,7 @@ test("macOS 安装包：首次启动、新建、替换安装、启动拒绝与�
 	report.revisions = expected.history.length;
 	report.sessions = expected.entities.sessions.length;
 	report.tasks = expected.entities.tasks.length;
-	report.executionObjects = Object.keys(expected.objects).length;
+	report.conversations = expected.conversations.length;
 	await writeFile(join(directory, "result.json"), JSON.stringify(report, null, 2));
 	console.log(JSON.stringify(report));
 });

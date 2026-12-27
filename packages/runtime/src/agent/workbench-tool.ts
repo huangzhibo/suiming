@@ -1,7 +1,7 @@
 import type { WorkbenchHandler, WorkbenchRequest } from "@suiming/sdk";
 import { Type } from "typebox";
 import type { ConfinedExecutionEnv } from "./confined-env.js";
-import { type HarnessTool, ToolRejection } from "./tool.js";
+import { type StoryTool, ToolRejection } from "./tool.js";
 
 const Parameters = Type.Object(
 	{
@@ -20,9 +20,9 @@ const Parameters = Type.Object(
 );
 
 /** 只有桌面根 Agent 获得界面能力，子任务与 CLI 不声明不可用的工具。 */
-export function workbenchTools(handler: WorkbenchHandler | undefined, env: ConfinedExecutionEnv): HarnessTool[] {
+export function workbenchTools(handler: WorkbenchHandler | undefined, env: ConfinedExecutionEnv): StoryTool[] {
 	if (!handler) return [];
-	const tool: HarnessTool<typeof Parameters> = {
+	const tool: StoryTool<typeof Parameters> = {
 		name: "workbench",
 		description:
 			"查看作者当前页面、视图、选区及打开文件的元数据，或应作者要求打开文档、定位原文、展示差异。发送时的界面上下文是历史快照，当前现场用 context 查询。仅当作者要求展示、定位、比较时使用 open/diff；后台创作不要反复切页。不会保存或提交文件，不替代 read/write。diff 的 disk 比较磁盘与作者草稿，canon 比较当前 Canon 与草稿/候选。定位打开源码编辑视图，但不抢键盘焦点。",

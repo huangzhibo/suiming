@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, type JsonObject } from "@earendil-works/pi-ai";
+import { createModels, fauxProvider, fauxToolCall, type JsonObject } from "@earendil-works/pi-ai";
 import {
 	LocalModelSettings,
 	LocalProjectService,
@@ -13,6 +13,7 @@ import {
 	materializeOpenStoryDirectorySnapshot,
 } from "../src/index.js";
 import { configuredThinking, thinkingLevels, withThinking } from "../src/model/thinking-options.js";
+import { fauxAssistantMessage } from "./faux-message.js";
 import { sampleWorkFiles } from "./sample-work.js";
 
 const _answer = (name: string, args: JsonObject) => fauxAssistantMessage(fauxToolCall(name, args));
@@ -96,7 +97,7 @@ test("session 的模型独立于全局默认，思考参数真实传入；turn �
 		assert.ok(workspace.activeSessionIds().includes(started.sessionId), "保存默认值不停止当前回复");
 		release();
 		await idle(workspace);
-		assert.equal(project.loadExecutionEntities().sessions[0]?.status, "idle");
+		assert.equal((await project.loadExecutionEntities()).sessions[0]?.status, "idle");
 		assert.deepEqual((await workspace.invoke("session.list", {})).sessions[0]?.model, choice);
 		const next = {
 			commandId: "switch-choice",
@@ -110,7 +111,7 @@ test("session 的模型独立于全局默认，思考参数真实传入；turn �
 		assert.deepEqual(await workspace.invoke("session.send", next), switched, "同一命令重发返回原回执，不再开 turn");
 		await idle(workspace);
 		await assert.rejects(workspace.invoke("session.send", { ...next, model: choice }), { code: "command_conflict" });
-		const state = project.loadExecutionEntities();
+		const state = await project.loadExecutionEntities();
 		assert.equal(state.sessions.length, 1);
 		assert.equal(state.sessions[0]?.turn, 2);
 		assert.deepEqual((await workspace.invoke("session.list", {})).sessions[0]?.model, next.model);

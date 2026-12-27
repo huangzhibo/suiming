@@ -5,7 +5,7 @@ import { sourceCoverage } from "../artifact/derived.js";
 import { ArtifactError } from "../artifact/errors.js";
 import { sourceMaterialFromCandidate } from "../artifact/source-material.js";
 import type { ArtifactCandidate, ArtifactIdentity } from "../artifact/types.js";
-import { type HarnessTool, ToolRejection } from "./tool.js";
+import { type StoryTool, ToolRejection } from "./tool.js";
 import { readTool } from "./tools.js";
 
 /** read_material 单次最多返回的码点数，防止模型把整份材料拉进一个 Context。 */
@@ -109,7 +109,7 @@ export interface ReadMaterialToolOptions {
 }
 
 /** Reviewer 按码点范围回读它在审的那一份材料；范围上限由引擎决定，不让模型一次拉整份材料。 */
-export function readMaterialTool(options: ReadMaterialToolOptions): HarnessTool<typeof ReadMaterialSchema, undefined> {
+export function readMaterialTool(options: ReadMaterialToolOptions): StoryTool<typeof ReadMaterialSchema, undefined> {
 	const { material } = options;
 	return readTool({
 		name: "read_material",
@@ -187,7 +187,7 @@ const SearchMaterialSchema = Type.Object(
 
 export function searchMaterialTool(
 	options: ReadMaterialToolOptions,
-): HarnessTool<typeof SearchMaterialSchema, undefined> {
+): StoryTool<typeof SearchMaterialSchema, undefined> {
 	const { material } = options;
 	return readTool({
 		name: "search_material",

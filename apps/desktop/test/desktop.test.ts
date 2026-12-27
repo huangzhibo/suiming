@@ -348,7 +348,7 @@ test("Electron typed IPC：编辑 CAS、版本比较、窗口重载只 attach、
 
 		const reopened = await LocalProjectService.open(root);
 		try {
-			const state = reopened.loadExecutionEntities();
+			const state = await reopened.loadExecutionEntities();
 			assert.equal(state.sessions.length, 1, "追问接着同一个 session");
 			assert.equal(state.sessions[0]?.turn, 2);
 			assert.equal(state.tasks.filter((task) => task.kind === "reviewer").length, 1);
@@ -409,27 +409,22 @@ test("主进程 SIGKILL 后重开：没收到回复的请求作废，再发一�
 		assert.ok(sessionId);
 		const streaming = await LocalProjectService.open(root);
 		try {
-			// 旧实现只读打开活跃作品也落空回执；同版本随后真的崩溃时不能被它去重。
-			const execution = streaming.createExecutionState();
-			const version = execution.session(sessionId).version;
-			execution.recoverUnfinished(`process-restart:${sessionId}@${version}`, { holderAlive: () => true });
+			assert.equal((await streaming.loadExecutionEntities(sessionId)).sessions[0]?.status, "running");
 			const last = streaming.readSessionEvents(sessionId).at(-1)?.sequence ?? 0;
-			streaming.appendSessionEvents([
-				{
-					sessionId,
-					id: "partial:start",
-					sequence: last + 1,
-					at: new Date().toISOString(),
-					event: { type: EventType.TEXT_MESSAGE_START, messageId: "partial", role: "assistant" },
-				},
-				{
-					sessionId,
-					id: "partial:text:0",
-					sequence: last + 2,
-					at: new Date().toISOString(),
-					event: { type: EventType.TEXT_MESSAGE_CONTENT, messageId: "partial", delta: "分析还没说完" },
-				},
-			]);
+			streaming.appendSessionEvent({
+				sessionId,
+				id: "partial:start",
+				sequence: last + 1,
+				at: new Date().toISOString(),
+				event: { type: EventType.TEXT_MESSAGE_START, messageId: "partial", role: "assistant" },
+			});
+			streaming.appendSessionEvent({
+				sessionId,
+				id: "partial:text:0",
+				sequence: last + 2,
+				at: new Date().toISOString(),
+				event: { type: EventType.TEXT_MESSAGE_CONTENT, messageId: "partial", delta: "分析还没说完" },
+			});
 		} finally {
 			streaming.close();
 		}
@@ -460,7 +455,7 @@ test("主进程 SIGKILL 后重开：没收到回复的请求作废，再发一�
 		assert.equal(usage.calls - (usage.confirmedCalls ?? usage.calls), 1, "被杀时在途的那次可能已计费，照记");
 		const opened = await LocalProjectService.open(root);
 		try {
-			const state = opened.loadExecutionEntities();
+			const state = await opened.loadExecutionEntities();
 			assert.equal(state.sessions.length, 1);
 			assert.equal(state.sessions[0]?.status, "idle");
 			assert.ok((state.sessions[0]?.usage?.calls ?? 0) >= 2);
@@ -476,7 +471,7 @@ test("主进程 SIGKILL 后重开：没收到回复的请求作废，再发一�
 		console.error("recovery state", await page.evaluate(() => window.suiming?.invoke("session.list", {})));
 		const diagnostic = await LocalProjectService.open(root);
 		try {
-			const id = diagnostic.loadExecutionEntities().sessions[0]?.id;
+			const id = (await diagnostic.loadExecutionEntities()).sessions[0]?.id;
 			console.error("recovery events", id && diagnostic.readSessionEvents(id).slice(-8));
 		} finally {
 			diagnostic.close();

@@ -1,13 +1,8 @@
 import assert from "node:assert/strict";
-import {
-	createModels,
-	type FauxResponseFactory,
-	fauxAssistantMessage,
-	fauxProvider,
-	fauxToolCall,
-} from "@earendil-works/pi-ai";
+import { createModels, type FauxResponseFactory, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import { JsonFileCredentialStore, LocalModelSettings, loadModelRoutingConfig, ModelGateway } from "@suiming/runtime";
 import { app, type BrowserWindow, ipcMain, screen } from "electron";
+import { fauxAssistantMessage } from "../../../packages/runtime/test/faux-message.js";
 import { oauthFixture } from "../../../packages/runtime/test/oauth-fixture.js";
 import { startDesktop } from "../dist/main.js";
 
@@ -315,11 +310,16 @@ if (process.argv.includes("--discuss-test")) {
 			return fauxAssistantMessage(fauxToolCall("write", { path: "world/core.md", content: "讨论里偷偷改" }));
 		},
 		async (context) => {
-			assert.match(last(context), /unknown_tool/);
+			const rejection = context.messages.at(-1);
+			assert.equal(rejection?.role, "toolResult");
+			assert.equal(rejection.toolName, "write");
+			assert.equal(rejection.isError, true);
+			assert.match(last(context), /Tool write is not available/u);
 			return fauxAssistantMessage("方案：核心设定的开头压短一句，关掉讨论再动手。");
 		},
 		async (context) => {
-			assert.match(last(context), /讨论：关/);
+			// Pi 会把工具面的变更作为 system entry 放在作者消息之后。
+			assert.match(JSON.stringify(context.messages.findLast((m) => m.role === "user")), /讨论：关/);
 			return fauxAssistantMessage(fauxToolCall("read", { path: "world/core.md" }));
 		},
 		async (context) => {

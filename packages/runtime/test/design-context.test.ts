@@ -3,10 +3,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { bodyCharCount } from "../src/artifact/code-points.js";
-import { inspectStoryDesignCandidate } from "../src/artifact/story-design-validator.js";
 import { compileDesignContext, designCapacity } from "../src/agent/design-context.js";
 import { DESIGN_METHOD } from "../src/agent/writing-methods.js";
+import { bodyCharCount } from "../src/artifact/code-points.js";
+import { inspectStoryDesignCandidate } from "../src/artifact/story-design-validator.js";
 import {
 	candidateFromOpenStoryFiles,
 	compileHostContext,

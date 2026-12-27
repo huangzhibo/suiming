@@ -13,13 +13,7 @@
  * 少数不符合约定的历史错误码写在 OVERRIDES 里；宁可在这里显式列出，也不让它们默认落到 internal。
  */
 export type SuimErrorCategory =
-	| "usage"
-	| "validation"
-	| "conflict"
-	| "configuration"
-	| "not_found"
-	| "interrupted"
-	| "internal";
+	"usage" | "validation" | "conflict" | "configuration" | "not_found" | "interrupted" | "internal";
 
 const OVERRIDES: Readonly<Record<string, SuimErrorCategory>> = {
 	session_running: "conflict",
@@ -27,6 +21,7 @@ const OVERRIDES: Readonly<Record<string, SuimErrorCategory>> = {
 	invalid_cli_usage: "usage",
 	run_interrupted: "interrupted",
 	run_no_progress: "interrupted",
+	task_not_submitted: "interrupted",
 	turn_usage_checkpoint: "interrupted",
 	session_owner_lost: "conflict",
 	dirty_checkout: "conflict",
