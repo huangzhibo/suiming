@@ -17,12 +17,7 @@ export const MODEL_PROFILE_LABELS: Readonly<Record<ModelProfileId, { label: stri
 export type RequiredModelProfileId = "main" | "reviewer";
 
 export type ModelOptionValue =
-	| string
-	| number
-	| boolean
-	| null
-	| readonly ModelOptionValue[]
-	| { readonly [key: string]: ModelOptionValue };
+	string | number | boolean | null | readonly ModelOptionValue[] | { readonly [key: string]: ModelOptionValue };
 
 export type ModelProfileOptions = Readonly<Record<string, ModelOptionValue>>;
 

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { cp, glob, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,22 +25,43 @@ try {
 		.trim()
 		.split("\n")
 		.filter((path) => path !== root);
+	// npm 会把版本不同的间接依赖放在 workspace 自己的 node_modules 下。
+	// 安装包没有 workspace 符号链接，这些依赖须跟随所属的包移动，不能提升到根目录。
+	const workspaces = new Map();
+	const external = [];
 	for (const source of dependencies) {
-		const destination = join(stage, relative(root, source));
-		await mkdir(dirname(destination), { recursive: true });
 		const actual = await realpath(source);
-		if (!actual.startsWith(join(root, "node_modules/"))) {
-			// workspace 只带 manifest 和编译产物，不能沿符号链接复制源码、测试、作品或开发配置。
-			await mkdir(destination, { recursive: true });
-			await cp(join(actual, "package.json"), join(destination, "package.json"));
-			await cp(join(actual, "dist"), join(destination, "dist"), { recursive: true });
-		} else {
-			await cp(source, destination, { recursive: true, dereference: true });
+		if (relative(root, actual).split("/").includes("node_modules")) {
+			external.push(source);
+			continue;
+		}
+		const workspace = relative(root, actual);
+		if (!/^(apps|packages)\/[^/]+$/u.test(workspace)) throw new Error(`无法定位工作区包 ${workspace}`);
+		const destination = join(stage, workspace === "apps/desktop" ? workspace : relative(root, source));
+		workspaces.set(actual, destination);
+		await mkdir(destination, { recursive: true });
+		await cp(join(actual, "package.json"), join(destination, "package.json"));
+		// 增量编译不会移除已删除的模块。只装入本次源码对应的 JS，避免旧执行器随 dist 残留进包。
+		for await (const file of glob("**/*.ts", { cwd: join(actual, "src"), exclude: ["**/*.d.ts"] })) {
+			const script =
+				file === "preload.ts" && workspace === "apps/desktop" ? "preload.cjs" : file.replace(/\.ts$/u, ".js");
+			await cp(join(actual, "dist", script), join(destination, "dist", script));
 		}
 	}
-	// 保留生产入口相对 renderer / preload 的路径关系。workspace 包仍由 node_modules 解析。
-	for (const path of ["apps/desktop/dist", "apps/workbench/dist"])
-		await cp(join(root, path), join(stage, path), { recursive: true });
+	for (const source of external) {
+		const parent = [...workspaces.keys()].find((dir) => source.startsWith(`${dir}/node_modules/`));
+		const destination = join(parent ? workspaces.get(parent) : stage, relative(parent ?? root, source));
+		await mkdir(dirname(destination), { recursive: true });
+		await cp(source, destination, {
+			recursive: true,
+			dereference: true,
+			filter: (path) => !path.endsWith("/node_modules"),
+		});
+	}
+	await cp(join(root, "apps/workbench/dist"), join(stage, "apps/workbench/dist"), {
+		recursive: true,
+		filter: (path) => !path.endsWith(".map"),
+	});
 	await cp(join(root, "LICENSE"), join(stage, "LICENSE"));
 	await writeFile(
 		join(stage, "package.json"),

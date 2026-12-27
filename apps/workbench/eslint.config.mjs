@@ -1,5 +1,5 @@
 import { plugin as shadcn } from "@shadcn/lint";
-import tsParser from "@typescript-eslint/parser";
+import tsParser from "@babel/eslint-parser";
 import { defineConfig } from "eslint/config";
 
 /**
@@ -21,7 +21,10 @@ export default defineConfig([
 		files: ["src/**/*.ts", "src/**/*.tsx"],
 		languageOptions: {
 			parser: tsParser,
-			parserOptions: { ecmaFeatures: { jsx: true } },
+			parserOptions: {
+				requireConfigFile: false,
+				babelOptions: { babelrc: false, configFile: false, parserOpts: { plugins: ["typescript", "jsx"] } },
+			},
 		},
 		plugins: { shadcn },
 		rules: {

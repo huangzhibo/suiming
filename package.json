@@ -38,20 +38,19 @@
 		"test:mac-package": "node --import tsx --test apps/desktop/test/packaged-smoke.ts"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "2.5.15",
-		"@electron/osx-sign": "2.7.1",
-		"@electron/packager": "20.3.0",
-		"@types/node": "24.19.1",
+		"@biomejs/biome": "2.6.12",
+		"@electron/osx-sign": "2.7.3",
+		"@electron/packager": "20.3.1",
+		"@types/node": "24.19.5",
 		"esbuild": "0.28.2",
-		"playwright": "1.63.0",
-		"tsx": "4.23.15",
-		"typescript": "6.0.3"
+		"playwright": "1.66.1",
+		"tsx": "4.23.16",
+		"typescript": "7.1.2"
 	},
 	"engines": {
 		"node": ">=24.0.0"
 	},
 	"allowScripts": {
-		"@google/genai@3.6.1": false,
 		"esbuild@0.28.2": true,
 		"fsevents@2.3.3": true,
 		"protobufjs@7.6.6": false

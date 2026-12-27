@@ -95,9 +95,7 @@ export const ReviewFileFrontmatterSchema = Type.Object(
 export type ReviewFileFrontmatter = Static<typeof ReviewFileFrontmatterSchema>;
 
 export type ReviewScope =
-	| { kind: "book" }
-	| { kind: "texts"; textIds: string[] }
-	| { kind: "source"; sourceId: string };
+	{ kind: "book" } | { kind: "texts"; textIds: string[] } | { kind: "source"; sourceId: string };
 
 export interface ReviewFile {
 	layer: ReviewLayer;
