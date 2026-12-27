@@ -1,4 +1,4 @@
-import type { ModelChoice, WorkbenchActiveContext } from "@suiming/sdk";
+import type { AuthorChoice, ModelChoice, WorkbenchActiveContext } from "@suiming/sdk";
 
 export interface ComposerDraft {
 	model?: ModelChoice;
@@ -40,6 +40,18 @@ export interface ComposerSubmission {
 	error?: string;
 }
 export const emptyComposer = (): ComposerDraft => ({ goal: "", attachments: [] });
+
+/** 答案仍是普通草稿。只替换这次问题自动填入、作者尚未改写的整行。 */
+export function addChoiceReply(draft: ComposerDraft, choice: AuthorChoice, label: string): ComposerDraft {
+	if (draft.pending || draft.goalMode) return draft;
+	const answer = (name: string) => `关于「${choice.question}」，我倾向于「${name}」。`.replaceAll(/\s*\n\s*/gu, " ");
+	const lines = draft.goal ? draft.goal.split("\n") : [];
+	const offered = new Set(choice.options.map((option) => answer(option.label)));
+	const previous = lines.findLastIndex((line) => offered.has(line));
+	if (previous < 0) lines.push(answer(label));
+	else lines[previous] = answer(label);
+	return { ...draft, goal: lines.join("\n") };
+}
 export function composerText(draft: ComposerDraft): string {
 	return [draft.goal.trim(), ...draft.attachments.map((item) => item.content)].filter(Boolean).join("\n\n");
 }

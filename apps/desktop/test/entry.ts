@@ -175,33 +175,48 @@ provider.setResponses([
 	fauxAssistantMessage("首场正文与独立审稿已提交，取信动作的意见留给作者裁决。"),
 ]);
 if (process.argv.includes("--proposal-test")) {
+	const result = (ctx: Parameters<FauxResponseFactory>[0]) => {
+		const last = ctx.messages.at(-1);
+		assert.ok(last?.role === "toolResult" && !last.isError);
+		const text = last.content.find((part) => part.type === "text");
+		assert.ok(text?.type === "text");
+		return JSON.parse(text.text);
+	};
+	let baseRevisionId: string;
+	let first: string;
+	const trial = (replacement: string) =>
+		fauxAssistantMessage(
+			fauxToolCall("preview_change", {
+				change: {
+					kind: "revise",
+					baseRevisionId,
+					edits: [{ path: "text/chapter-0001.md", original: "他递过两文。", replacement }],
+				},
+			}),
+		);
 	provider.setResponses([
 		fauxAssistantMessage(fauxToolCall("project_status", {})),
 		(ctx) => {
-			const last = ctx.messages.at(-1);
-			assert.ok(last?.role === "toolResult");
-			const text = last.content.find((part) => part.type === "text");
-			assert.ok(text?.type === "text");
-			const { headRevisionId } = JSON.parse(text.text);
-			assert.ok(headRevisionId);
-			return fauxAssistantMessage(
-				fauxToolCall("preview_change", {
-					change: {
-						kind: "revise",
-						baseRevisionId: headRevisionId,
-						edits: [
-							{
-								path: "text/chapter-0001.md",
-								original: "他递过两文。",
-								replacement: "钱在船沿上搁着，字朝下。",
-							},
-						],
-					},
-				}),
-			);
+			baseRevisionId = result(ctx).headRevisionId;
+			return trial("钱在船沿上搁着，字朝下。");
 		},
 		(ctx) => {
-			assert.match(JSON.stringify(ctx.messages.at(-1)), /previewId/);
+			first = result(ctx).previewId;
+			return trial("他伸出手，掌心里两文钱背靠着背。");
+		},
+		(ctx) =>
+			fauxAssistantMessage(
+				fauxToolCall("present_choices", {
+					question: "钱落在哪里？",
+					options: [
+						{ label: "船沿", tradeoff: "动作更轻，暗示他怕水鬼认字。", previewId: first, recommended: true },
+						{ label: "掌心", tradeoff: "保留两人的距离，悬念更重。", previewId: result(ctx).previewId },
+					],
+				}),
+			),
+		(ctx) => {
+			const last = ctx.messages.at(-1);
+			assert.ok(last?.role === "toolResult" && !last.isError);
 			return fauxAssistantMessage("试写好了，原稿还在。");
 		},
 	]);

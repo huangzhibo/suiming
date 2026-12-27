@@ -1,6 +1,6 @@
 import type { GoalAction, WorkbenchActiveContext } from "@suiming/sdk";
 import { ArrowUp, FileText, Loader2, Plus, RotateCcw, Square, Target, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { type RefObject, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -52,6 +52,7 @@ export interface ComposerBinding {
 	isCurrentProject(): boolean;
 }
 export function AgentComposer({
+	textarea,
 	book,
 	session,
 	expanded,
@@ -59,6 +60,7 @@ export function AgentComposer({
 	openSettings,
 	...binding
 }: ComposerBinding & {
+	textarea: RefObject<HTMLTextAreaElement | null>;
 	book: Book;
 	session:
 		| {
@@ -104,7 +106,6 @@ export function AgentComposer({
 	const menu = dismissed === composer.goal ? [] : commandMenu(composer.goal);
 	const highlighted = Math.min(highlight, Math.max(menu.length - 1, 0));
 	const input = useRef<HTMLInputElement>(null);
-	const textarea = useRef<HTMLTextAreaElement>(null);
 	const attachmentFiles = useRef(new Map<string, File>());
 	const replacement = useRef<ComposerAttachment | null>(null);
 	const update = (change: (draft: ComposerDraft) => ComposerDraft, persist = false) =>

@@ -1,4 +1,5 @@
-import type { ChangePreview, StoryChange } from "@suiming/sdk";
+import type { AuthorChoice, ChangePreview, StoryChange } from "@suiming/sdk";
+import { useQuery } from "@tanstack/react-query";
 import { FileUp } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -17,7 +18,9 @@ import { type Book, versionPage } from "./model.js";
 import type { OpenPage } from "./view-state.js";
 import { useWorkspace } from "./workspace-context.js";
 
-export type ChangeRequest =
+type CompareRequest = { kind: "compare"; sessionId: string; choice: AuthorChoice };
+export type ChangeRequest = CompareRequest | EditRequest;
+type EditRequest =
 	| { kind: "proposal"; sessionId: string; actionId: string }
 	| { kind: "append"; baseRevisionId: string }
 	| { kind: "revise"; baseRevisionId: string; path: string; quote: string }
@@ -62,7 +65,108 @@ function Passage({ value, other = "" }: { value: string; other?: string }) {
 	);
 }
 
-/** 只在打开的对话框里保存一份可修改的提案。预览与采用通过同一作品接口，重试仍用原操作编号。 */
+function PreviewPassages({ preview, book }: { preview: Preview; book: Book }) {
+	const chapters = preview.change.kind === "append" ? preview.change.chapters : undefined;
+	return (
+		<div className="space-y-5">
+			{preview.result.keptDrafts.length > 0 && (
+				<p className="text-sm text-amber">另有手改的文件会保留工作稿，未选中的文字不进版本。</p>
+			)}
+			{chapters
+				? chapters.map((chapter, i) => (
+						<section key={preview.result.passages[i]?.path} className="space-y-2">
+							<h3 className="text-sm font-medium">{chapter.title ?? `第 ${book.chapters.length + i + 1} 章`}</h3>
+							<Passage value={chapter.text} />
+						</section>
+					))
+				: preview.result.passages.map((passage) => (
+						<section key={`${passage.path}:${passage.before}`} className="space-y-2">
+							<h3 className="text-xs font-medium text-muted-foreground">
+								{book.title(book.byPath.get(passage.path)) || passage.path}
+							</h3>
+							{passage.before && (
+								<div className="border-l-2 border-hair pl-3 text-muted-foreground">
+									<span className="text-xs">原文</span>
+									<Passage value={passage.before} other={passage.after} />
+								</div>
+							)}
+							{passage.draft && (
+								<div className="border-l-2 border-amber pl-3">
+									<span className="text-xs text-amber">将一同替换的手改</span>
+									<Passage value={passage.draft} other={passage.after} />
+								</div>
+							)}
+							<div className="border-l-2 border-primary pl-3">
+								<span className="text-xs font-medium">{passage.after ? "采用后" : "删除"}</span>
+								<Passage value={passage.after} other={passage.before} />
+							</div>
+						</section>
+					))}
+		</div>
+	);
+}
+
+async function readProposal(sessionId: string, actionId: string): Promise<Preview | { adopted: string }> {
+	const detail = await invoke("session.action", { sessionId, actionId });
+	if (!("proposal" in detail)) throw new Error("没有找到这次试写，请重新预览。");
+	if (detail.proposal.revisionId) return { adopted: detail.proposal.revisionId };
+	const { change } = detail.input;
+	const result = await invoke("change.preview", { change });
+	return { result, change, commandId: detail.proposal.commandId };
+}
+
+/** 每稿独立重验。一份与手改冲突时，其他稿和已采用的回执仍然可读。 */
+function ComparisonColumn({
+	book,
+	sessionId,
+	actionId,
+	option,
+}: {
+	book: Book;
+	sessionId: string;
+	actionId: string;
+	option: AuthorChoice["options"][number];
+}) {
+	const { setChangeRequest, projectId } = useWorkspace();
+	const check = useQuery({
+		queryKey: ["proposal", projectId, sessionId, actionId, book.data.revisionId],
+		queryFn: () => readProposal(sessionId, actionId),
+		retry: false,
+		gcTime: 0,
+	});
+	const adopted = check.data && "adopted" in check.data;
+	return (
+		<section className="min-w-0 space-y-3 rounded-lg border border-border p-4 wrap-anywhere">
+			<div className="flex items-center justify-between gap-2">
+				<h3 className="font-medium">{option.label}</h3>
+				{!check.isError && check.data && (
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						aria-label={`${adopted ? "查看记录" : "预览"}：${option.label}`}
+						onClick={() => setChangeRequest({ kind: "proposal", sessionId, actionId })}
+					>
+						{adopted ? "查看记录" : "预览"}
+					</Button>
+				)}
+			</div>
+			<p className="text-xs leading-5 text-muted-foreground">{option.tradeoff}</p>
+			{check.isPending ? (
+				<p role="status">正在核对原文…</p>
+			) : check.isError ? (
+				<p role="alert" className="text-sm text-destructive">
+					{check.error.message}
+				</p>
+			) : "adopted" in check.data ? (
+				<p className="font-medium text-primary">已采用</p>
+			) : (
+				<PreviewPassages preview={check.data} book={book} />
+			)}
+		</section>
+	);
+}
+
 export function ChangeDialog({
 	request,
 	book,
@@ -70,6 +174,51 @@ export function ChangeDialog({
 	open,
 }: {
 	request: ChangeRequest;
+	book: Book;
+	refresh(): void;
+	open: OpenPage;
+}) {
+	const { setChangeRequest } = useWorkspace();
+	if (request.kind !== "compare") return <EditDialog request={request} book={book} refresh={refresh} open={open} />;
+	return (
+		<Dialog
+			open
+			onOpenChange={(value) => {
+				if (!value) setChangeRequest(null);
+			}}
+		>
+			<DialogContent className="flex max-h-[86vh] flex-col gap-4 sm:max-w-5xl">
+				<DialogHeader>
+					<DialogTitle className="pr-6 wrap-anywhere">{request.choice.question}</DialogTitle>
+					<DialogDescription>按当前稿核对每份试写。打开预览后可以单独采用。</DialogDescription>
+				</DialogHeader>
+				<div className="grid min-h-0 grid-cols-1 items-start gap-4 overflow-y-auto sm:grid-cols-2">
+					{request.choice.options.map(
+						(option) =>
+							option.previewId && (
+								<ComparisonColumn
+									key={option.previewId}
+									book={book}
+									sessionId={request.sessionId}
+									actionId={option.previewId}
+									option={option}
+								/>
+							),
+					)}
+				</div>
+			</DialogContent>
+		</Dialog>
+	);
+}
+
+/** 只在打开的对话框里保存一份可修改的提案。预览与采用通过同一作品接口，重试仍用原操作编号。 */
+function EditDialog({
+	request,
+	book,
+	refresh,
+	open,
+}: {
+	request: EditRequest;
 	book: Book;
 	refresh(): void;
 	open: OpenPage;
@@ -121,16 +270,11 @@ export function ChangeDialog({
 		setPending(true);
 		try {
 			let change: StoryChange;
-			let commandId: string = crypto.randomUUID();
 			if (request.kind === "proposal") {
-				const detail = await invoke("session.action", { sessionId: request.sessionId, actionId: request.actionId });
-				if (!("proposal" in detail)) throw new Error("没有找到这次试写，请重新预览。");
-				if (detail.proposal.revisionId) {
-					setAdopted(detail.proposal.revisionId);
-					return;
-				}
-				change = detail.input.change;
-				commandId = detail.proposal.commandId;
+				const loaded = await readProposal(request.sessionId, request.actionId);
+				if ("adopted" in loaded) setAdopted(loaded.adopted);
+				else setPreview(loaded);
+				return;
 			} else if (request.kind === "append") {
 				change = {
 					...request,
@@ -149,7 +293,7 @@ export function ChangeDialog({
 				};
 			} else change = request;
 			const result = await invoke("change.preview", { change });
-			setPreview({ result, change, commandId });
+			setPreview({ result, change, commandId: crypto.randomUUID() });
 		} catch (cause) {
 			setError(cause instanceof Error ? cause.message : String(cause));
 		} finally {
@@ -222,43 +366,7 @@ export function ChangeDialog({
 				</DialogHeader>
 				<div className="min-h-0 space-y-4 overflow-y-auto px-0.5 py-1">
 					{preview ? (
-						<div className="space-y-5">
-							{preview.result.keptDrafts.length > 0 && (
-								<p className="text-sm text-amber">另有手改的文件会保留工作稿，未选中的文字不进版本。</p>
-							)}
-							{chapters
-								? chapters.map((chapter, i) => (
-										<section key={preview.result.passages[i]?.path} className="space-y-2">
-											<h3 className="text-sm font-medium">
-												{chapter.title ?? `第 ${book.chapters.length + i + 1} 章`}
-											</h3>
-											<Passage value={chapter.text} />
-										</section>
-									))
-								: preview.result.passages.map((passage) => (
-										<section key={`${passage.path}:${passage.before}`} className="space-y-2">
-											<h3 className="text-xs font-medium text-muted-foreground">
-												{book.title(book.byPath.get(passage.path)) || passage.path}
-											</h3>
-											{passage.before && (
-												<div className="border-l-2 border-hair pl-3 text-muted-foreground">
-													<span className="text-xs">原文</span>
-													<Passage value={passage.before} other={passage.after} />
-												</div>
-											)}
-											{passage.draft && (
-												<div className="border-l-2 border-amber pl-3">
-													<span className="text-xs text-amber">将一同替换的手改</span>
-													<Passage value={passage.draft} other={passage.after} />
-												</div>
-											)}
-											<div className="border-l-2 border-primary pl-3">
-												<span className="text-xs font-medium">{passage.after ? "采用后" : "删除"}</span>
-												<Passage value={passage.after} other={passage.before} />
-											</div>
-										</section>
-									))}
-						</div>
+						<PreviewPassages preview={preview} book={book} />
 					) : request.kind === "proposal" ? (
 						adopted ? null : (
 							<p className="text-sm">{pending ? "正在核对原文…" : "请与当前稿对照后重新试写。"}</p>

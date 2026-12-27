@@ -1,14 +1,16 @@
-import type { SessionEvent, SuimingTurnSummary } from "@suiming/sdk";
+import type { AuthorChoice, SessionEvent, SuimingActivity, SuimingTurnSummary } from "@suiming/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { Check, ChevronRight, Copy, Quote } from "lucide-react";
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { AuthorChoiceCard } from "./author-choice.js";
 import { invoke } from "./bridge.js";
 import { Markdown } from "./markdown.js";
 import {
 	actionRuns,
 	type DetailField,
 	detailFields,
+	exportTranscript,
 	internalId,
 	messageReferences,
 	outputView,
@@ -89,6 +91,7 @@ const actionLabels: Record<string, string> = {
 	search: "检索作品",
 	commit: "提交作品",
 	preview_change: "试写",
+	present_choices: "整理写法",
 	adopt_change: "采用改稿",
 	read_version: "查阅原稿",
 	first_read: "初读反应（模型假设）",
@@ -115,16 +118,12 @@ const actionLabels: Record<string, string> = {
 	submit_task: "交回子任务结果",
 	submit_review: "交回审稿",
 };
-type Activity = {
+type Activity = SuimingActivity & {
 	progress?: boolean;
 	id: string;
 	sequence: number;
 	/** 执行这个动作的子任务（事件上的 subagentRunId）；根 Agent 的没有，2026-10-05 之前的事件是 sessionId。 */
 	taskId?: string;
-	label: string;
-	status: string;
-	target?: string;
-	summary?: string;
 };
 /**
  * 活动的 target 可能是路径、Beat id、检索词或结果 id；只有真实作品路径才做成可打开的链接，显示作品标题，
@@ -487,6 +486,7 @@ function SubtaskGroup({
 
 type Row =
 	| { kind: "message"; id: string; sequence: number; role: string; text: string }
+	| { kind: "choice"; id: string; sequence: number; choice: AuthorChoice }
 	| { kind: "activity"; id: string; sequence: number; activity: Activity }
 	| { kind: "summary"; id: string; sequence: number; text: string };
 
@@ -537,6 +537,7 @@ export function Transcript({
 	titles,
 	open,
 	onExport,
+	onChoice,
 	onReference,
 }: {
 	sessionId: string;
@@ -548,8 +549,10 @@ export function Transcript({
 	titles: ReadonlyMap<string, string>;
 	open(path: string): void;
 	onExport(sessionId: string, read: () => string): void;
+	onChoice: ((choice: AuthorChoice, label: string) => void) | undefined;
 	onReference(id: string, text: string): void;
 }) {
+	const { setChangeRequest } = useWorkspace();
 	// 父窗格的事件回调会随草稿等状态更新；行的显示不依赖这些函数的身份，但点击必须用最新回调。
 	const callbacks = useRef({ open, onReference });
 	callbacks.current = { open, onReference };
@@ -588,14 +591,8 @@ export function Transcript({
 				summary: event.content as SuimingTurnSummary,
 			});
 		else {
-			const body = event.content as {
-				/** 2026-10-05 之前落盘的事件：执行者写在内容里（根 Agent 是 sessionId），现在是事件上的 subagentRunId。 */
-				taskId?: string;
-				label: string;
-				status: string;
-				target?: string;
-				summary?: string;
-			};
+			// 2026-10-05 前落盘的子任务编号位于内容中。
+			const body = event.content as SuimingActivity & { taskId?: string };
 			activities.set(event.messageId, {
 				progress: event.activityType === "suiming.progress",
 				...body,
@@ -621,33 +618,24 @@ export function Transcript({
 		text: message.text,
 	}));
 	const latest = rows.at(-1)?.id;
-	// 导出只在作者点击时拼全文；逐片段把全文送回父窗格会让输入器和整段历史跟着重绘。
-	const exportMessages = useRef(messages);
-	exportMessages.current = messages;
-	const readExport = useCallback(
-		() =>
-			exportMessages.current
-				.map((message) => `## ${message.role === "user" ? "作者" : "Suiming"}\n\n${message.text}`)
-				.join("\n\n"),
-		[],
-	);
-	const hasMessages = messages.length > 0;
-	useEffect(() => {
-		if (connectionState === "ready" && hasMessages) onExport(sessionId, readExport);
-	}, [sessionId, readExport, onExport, connectionState, hasMessages]);
-	rows.push(
-		...[...store.current.activities.values()].map((activity) => ({
-			kind: "activity" as const,
-			id: activity.id,
-			sequence: activity.sequence,
-			activity,
-		})),
-	);
+	const lastAuthor = rows.findLast((row) => row.kind === "message" && row.role === "user")?.sequence ?? 0;
+	for (const activity of store.current.activities.values()) {
+		const { id, sequence, choice } = activity;
+		rows.push(choice ? { kind: "choice", id, sequence, choice } : { kind: "activity", id, sequence, activity });
+	}
 	for (const [id, { sequence, summary }] of store.current.summaries) {
 		const text = turnSummaryText(summary);
 		if (text) rows.push({ kind: "summary", id, sequence, text });
 	}
 	const groups = transcriptGroups(rows, sessionId);
+	// 只在作者点击时拼全文，避免逐片段把整段历史送回父窗格。
+	const exportGroups = useRef(groups);
+	exportGroups.current = groups;
+	const readExport = useCallback(() => exportTranscript(exportGroups.current), []);
+	const hasMessages = messages.length > 0;
+	useEffect(() => {
+		if (connectionState === "ready" && hasMessages) onExport(sessionId, readExport);
+	}, [sessionId, readExport, onExport, connectionState, hasMessages]);
 	const tasks = useQuery({ queryKey: ["tasks", sessionId], queryFn: () => invoke("session.tasks", { sessionId }) });
 	const taskOf = (taskId: string) => tasks.data?.find((task) => task.id === taskId);
 	// 子任务每一段的开头（委派、审稿或续做）放进子任务那一行，不在根 Agent 的动作里重复列。
@@ -683,6 +671,14 @@ export function Transcript({
 						<p key={group.id} data-turn-summary="" className="text-xs text-muted-foreground">
 							{group.text}
 						</p>
+					) : group.kind === "choice" ? (
+						<AuthorChoiceCard
+							key={group.id}
+							choice={group.choice}
+							onReply={history || group.sequence < lastAuthor ? undefined : onChoice}
+							onCompare={() => setChangeRequest({ kind: "compare", sessionId, choice: group.choice })}
+							onPreview={(actionId) => setChangeRequest({ kind: "proposal", sessionId, actionId })}
+						/>
 					) : group.kind === "message" ? (
 						<MessageRow
 							key={group.id}

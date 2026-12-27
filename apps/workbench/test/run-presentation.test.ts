@@ -3,6 +3,7 @@ import test from "node:test";
 import {
 	actionRuns,
 	detailFields,
+	exportTranscript,
 	internalId,
 	isSessionActive,
 	messageReferences,
@@ -13,6 +14,27 @@ import {
 	transcriptGroups,
 	turnSummaryText,
 } from "../src/run-presentation.js";
+
+test("对话导出按消息顺序保留写法与得失，不携带工具、编号或未发送的倾向", () => {
+	const markdown = exportTranscript([
+		{ kind: "message", role: "user", text: "给两个写法" },
+		{ kind: "activities" },
+		{
+			kind: "choice",
+			choice: {
+				question: "钱放在哪里？",
+				options: [
+					{ label: "船沿", tradeoff: "动作轻", previewId: "action_42", recommended: true },
+					{ label: "掌心", tradeoff: "距离感", previewId: null },
+				],
+			},
+		},
+		{ kind: "message", role: "assistant", text: "等你拍板" },
+		{ kind: "summary" },
+	]);
+	assert.match(markdown, /给两个写法.*钱放在哪里？.*船沿（建议）.*动作轻.*掌心.*距离感.*等你拍板/su);
+	assert.doesNotMatch(markdown, /action_|倾向于/u);
+});
 
 test("子任务按角色显示名称，与设置页的档位名一致；10-05 之前按入口记的旧记录照样认得", () => {
 	// 原来 kind 是 subagent / review / rank.round：三种都是子智能体，subagent 说的却是类别本身，写手、读原作、抽取都叫「子任务」。

@@ -1,4 +1,4 @@
-import type { LocalCommandOutput, SuimingTurnSummary } from "@suiming/sdk";
+import type { AuthorChoice, LocalCommandOutput, SuimingTurnSummary } from "@suiming/sdk";
 
 export type SessionSummary = LocalCommandOutput<"session.list">["sessions"][number];
 export const sessionStatusLabels: Record<string, string> = {
@@ -67,8 +67,27 @@ export function turnSummaryText(summary: SuimingTurnSummary): string | undefined
 	return `${summary.stopped ? "已停止 · " : ""}本轮：${parts.join(" · ")}`;
 }
 
+/** 导出作者与根 Agent 的对话和写法取舍，省去内部动作与试写引用。 */
+export function exportTranscript(
+	groups: readonly (
+		| { kind: "message"; role: string; text: string }
+		| { kind: "choice"; choice: AuthorChoice }
+		| { kind: "summary" | "activities" }
+	)[],
+): string {
+	return groups
+		.flatMap((group) => {
+			if (group.kind === "message") return [`## ${group.role === "user" ? "作者" : "Suiming"}\n\n${group.text}`];
+			if (group.kind !== "choice") return [];
+			const { question, options } = group.choice;
+			const lines = options.map((o) => `- ${o.label}${o.recommended ? "（建议）" : ""}　${o.tradeoff}`);
+			return [`## 写法选择\n\n${question}\n\n${lines.join("\n")}`];
+		})
+		.join("\n\n");
+}
+
 type TranscriptRow =
-	| { kind: "message" | "summary"; id: string; sequence: number }
+	| { kind: "message" | "summary" | "choice"; id: string; sequence: number }
 	| { kind: "activity"; id: string; sequence: number; activity: { taskId?: string | undefined } };
 type ActivityOf<R> = R extends { kind: "activity"; activity: infer A } ? A : never;
 type ActivityGroup<R> = { kind: "activities"; taskId?: string; rows: ActivityOf<R>[] };

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
 	acknowledgeSubmission,
+	addChoiceReply,
 	type ComposerState,
 	composerText,
 	emptyComposer,
@@ -13,6 +14,31 @@ import {
 } from "../src/composer-state.js";
 import { DEFAULT_VIEW } from "../src/view-state.js";
 import { mergeGroup, splitGroup, workspaceLayout } from "../src/workspace-layout.js";
+
+test("选写法只改待发回复，保留作者补充和引用，改选不重复追加，不改目标或待确认的消息", () => {
+	const choice = {
+		question: "选哪种写法？",
+		options: [
+			{ label: "翻钱", tradeoff: "更含蓄", previewId: "action_4" },
+			{ label: "收篙", tradeoff: "动作更轻", previewId: null },
+		],
+	};
+	const original = {
+		...emptyComposer(),
+		goal: "末句别动。",
+		attachments: [{ id: "a", label: "引用", content: "渡钱", kind: "text" as const, status: "ready" as const }],
+	};
+	const first = addChoiceReply(original, choice, "翻钱");
+	assert.equal(first.goal, "末句别动。\n关于「选哪种写法？」，我倾向于「翻钱」。");
+	assert.equal(first.attachments, original.attachments);
+	assert.equal(first.pending, undefined);
+	assert.deepEqual(addChoiceReply(first, choice, "翻钱"), first);
+	const second = addChoiceReply(first, choice, "收篙");
+	assert.doesNotMatch(second.goal, /翻钱|action_|采用/u);
+	assert.match(second.goal, /收篙/u);
+	for (const protectedDraft of [stageSubmission(original, undefined), { ...original, goalMode: true }])
+		assert.equal(addChoiceReply(protectedDraft, choice, "收篙"), protectedDraft);
+});
 
 test("发送冻结文字与引用，等待期间的新输入跟随新 session，迟到回执不清空其他草稿", () => {
 	const before = {

@@ -70,7 +70,7 @@ test("原稿优先打开，试读位置按码点计算，版本比较只采用�
 		await rm(directory, { recursive: true, force: true });
 	}
 });
-test("对话中的试写在重启后可以直接预览和采用，重复点开定位到实际版本", { timeout: 90000 }, async () => {
+test("多份试写在重启后并读，改选只填回复，采用一份后能定位版本并识别另一稿冲突", { timeout: 90000 }, async () => {
 	const directory = await mkdtemp(join(tmpdir(), "suiming-dialog-proposal-"));
 	const root = join(directory, "work");
 	await mkdir(root);
@@ -89,7 +89,7 @@ test("对话中的试写在重启后可以直接预览和采用，重复点开�
 		let page = await app.firstWindow();
 		page.setDefaultTimeout(10000);
 		const input = page.getByRole("textbox", { name: "输入消息", exact: true });
-		await input.fill("能不能让他把钱翻过去？只试写。");
+		await input.fill("写两个翻钱的版本让我比较。只试写。");
 		await input.press("Meta+Enter");
 		await page.getByText("试写好了，原稿还在。", { exact: true }).waitFor();
 		assert.equal(await readFile(path, "utf8"), old);
@@ -99,8 +99,30 @@ test("对话中的试写在重启后可以直接预览和采用，重复点开�
 		page.setDefaultTimeout(10000);
 		const errors = collectPageErrors(page);
 		const button = (name: string) => page.getByRole("button", { name, exact: true });
-		await button("查看试写").click();
+		await page.getByRole("heading", { name: "钱落在哪里？" }).waitFor();
+		const decision = page.getByRole("region", { name: "写法选择" });
+		assert.equal(await decision.count(), 1);
+		assert.equal(await decision.evaluate((el) => el.scrollWidth <= el.clientWidth), true);
+		if (process.env.SUIMING_CAPTURE_DIR)
+			await page.screenshot({ path: join(process.env.SUIMING_CAPTURE_DIR, "choices.png") });
+		const composer = page.getByRole("textbox", { name: "输入消息", exact: true });
+		await composer.fill("末句别改。");
+		await button("填入回复：掌心").click();
+		await eventually(async () => (await composer.inputValue()).includes("掌心"), "填入当前倾向");
+		await button("填入回复：船沿").click();
+		await eventually(
+			async () => (await composer.inputValue()) === "末句别改。\n关于「钱落在哪里？」，我倾向于「船沿」。",
+			"保留原输入，替换尚未发送的选择",
+		);
+		await button("比较两稿").click();
 		const dialog = page.getByRole("dialog");
+		await dialog.getByText("钱在船沿上搁着，字朝下。", { exact: true }).waitFor();
+		await dialog.getByText("他伸出手，掌心里两文钱背靠着背。", { exact: true }).waitFor();
+		if (process.env.SUIMING_CAPTURE_DIR)
+			await page.screenshot({ path: join(process.env.SUIMING_CAPTURE_DIR, "compare.png") });
+		assert.equal(await readFile(path, "utf8"), old);
+		assert.equal(await button("采用改稿").count(), 0);
+		await button("预览：船沿").click();
 		await dialog.getByText("钱在船沿上搁着，字朝下。", { exact: true }).waitFor();
 		await button("采用改稿").click();
 		await dialog.waitFor({ state: "detached" });
@@ -111,7 +133,11 @@ test("对话中的试写在重启后可以直接预览和采用，重复点开�
 		const viewport = await page.locator('main [data-scroll-key^="body:"]').first().boundingBox();
 		const box = await revised.boundingBox();
 		assert.ok(viewport && box && box.y >= viewport.y && box.y + box.height <= viewport.y + viewport.height);
-		await button("查看试写").click();
+		await button("比较两稿").click();
+		await dialog.getByText("已采用", { exact: true }).waitFor();
+		await dialog.getByRole("alert").waitFor();
+		assert.equal(await button("预览：掌心").count(), 0);
+		await button("查看记录：船沿").click();
 		await dialog.getByText("这次试写已经采用。", { exact: true }).waitFor();
 		assert.equal(await button("采用改稿").count(), 0);
 		await button("查看采用版本").click();

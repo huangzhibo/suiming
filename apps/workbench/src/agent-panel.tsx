@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Ellipsis, Maximize2, Minimize2, Plus } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -15,6 +15,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { AgentComposer, type ComposerBinding } from "./agent-composer.js";
 import { Transcript } from "./agent-transcript.js";
 import { bridge, invoke } from "./bridge.js";
+import { addChoiceReply } from "./composer-state.js";
 import { ConversationGoalBar } from "./conversation-goal-bar.js";
 import { type ConversationPosition, ConversationViewport } from "./conversation-viewport.js";
 import type { Book, SessionSummary } from "./model.js";
@@ -106,6 +107,7 @@ export function AgentPanel({
 	const [error, setError] = useState("");
 	const [picker, setPicker] = useState(false);
 	const [showLog, setShowLog] = useState(false);
+	const textarea = useRef<HTMLTextAreaElement>(null);
 	const [confirmDelete, setConfirmDelete] = useState(false);
 	const [exportSource, setExportSource] = useState<{ id: string; read: () => string }>();
 	const receiveExport = useCallback((id: string, read: () => string) => {
@@ -304,6 +306,16 @@ export function AgentPanel({
 							titles={titles}
 							open={open}
 							onExport={receiveExport}
+							onChoice={
+								active || binding.composer.pending || binding.composer.goalMode
+									? undefined
+									: (choice, label) => {
+											binding.updateComposer(binding.draftKey, (draft) =>
+												addChoiceReply(draft, choice, label),
+											);
+											textarea.current?.focus();
+										}
+							}
 							onReference={(id, text) =>
 								binding.updateComposer(binding.draftKey, (draft) => ({
 									...draft,
@@ -374,6 +386,7 @@ export function AgentPanel({
 				/>
 			)}
 			<AgentComposer
+				textarea={textarea}
 				{...binding}
 				book={book}
 				session={session}
