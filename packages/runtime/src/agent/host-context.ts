@@ -3,19 +3,20 @@ import { type RevisionHistoryReader, sourceCoverage } from "../artifact/derived.
 import { designContextSelections, renderDesign } from "../artifact/design-frame.js";
 import { ArtifactError } from "../artifact/errors.js";
 import { type ComposedReview, composeReviewFile, reviewInputDigest } from "../artifact/review-authoring.js";
+import { chaptersOf, inspectStoryDesignCandidate } from "../artifact/story-design-validator.js";
 import { storyPackageCodec } from "../artifact/story-package-codec.js";
 import type { ArtifactCandidate, ArtifactIdentity } from "../artifact/types.js";
-import { designCapacity } from "./design-context.js";
+import { contractCheck, designCapacity } from "./design-context.js";
 import { compileDesignViewContext, type DesignViewTask } from "./design-view-context.js";
 import { type MaterialSpan, materialSpan, renderSourceNotes, sourceMaterialText } from "./material.js";
 import { withConstitution } from "./prompts.js";
 import { compileReviewContext, type ReviewLayer, type ReviewScope } from "./review-context.js";
-import { compileWriteContext } from "./write-context.js";
+import { compileWriteContext, textArtifacts, type WriteContextOptions, type WriteTarget } from "./write-context.js";
 import { DESIGN_METHOD, DESIGN_READER_PROMPT, SOURCE_READER_METHOD } from "./writing-methods.js";
 
 /**
  * host 能拿到的 Context 任务（ADR-0008 决定 14 的 host-native 一侧）：
- * - `write:<beat-id>`：Writer 的 Write Context，与桌面「写这个 Beat」交给 Agent 的完全相同；
+ * - `write:<beat-id|chapter-id>` 或 `write-text:<text-id>`：Writer 的 Write Context，与桌面「写这个 Beat」交给 Agent 的完全相同；
  * - `design`：Agent 看到的完整 Target Design；
  * - `design:state:<beat-id>:before|changes|after[:character|resource|contract:<id>]`：明确边界的故事状态；
  * - `design:character:<id>[:at:<beat-id>]` / `design:family:<id>` / `design:volume:<id>`：Design 的派生视图；
@@ -24,7 +25,7 @@ import { DESIGN_METHOD, DESIGN_READER_PROMPT, SOURCE_READER_METHOD } from "./wri
  * - `review:design` / `review:text[:<chapter-id>,...|:<beat-id>,...]` / `review:source:<source-id>`：Reviewer 的输入投影。
  */
 export type HostContextTask =
-	| { kind: "write"; storyBeatId: string }
+	| { kind: "write"; target: WriteTarget }
 	| { kind: "design" }
 	| { kind: "design-view"; view: DesignViewTask }
 	| { kind: "source-read"; sourceId: string; span?: MaterialSpan }
@@ -48,7 +49,10 @@ function nonEmpty(value: string | undefined): value is string {
 export function parseHostContextTask(value: string): HostContextTask {
 	const parts = value.split(":");
 	if (parts[0] === "write" && parts.length === 2 && (parts[1] ?? "").length > 0) {
-		return { kind: "write", storyBeatId: parts[1] as string };
+		return { kind: "write", target: parts[1] as string };
+	}
+	if (parts[0] === "write-text" && parts.length === 2 && parts[1]) {
+		return { kind: "write", target: { textId: parts[1] } };
 	}
 	if (value === "design") return { kind: "design" };
 	if (parts[0] === "design") {
@@ -109,12 +113,13 @@ export function parseHostContextTask(value: string): HostContextTask {
 	}
 	throw new ArtifactError(
 		"invalid_context_task",
-		`Unknown context task: ${value}. Use write:<beat-id>, design, design:state:<beat-id>:before|changes|after[:character|resource|contract:<id>], design:character:<id>[:at:<beat-id>], design:family:<id>, design:volume:<id>, source:read:<source-id>[:<start>:<end>], review:design, review:text[:<chapter-id>,...|:<beat-id>,...], or review:source:<source-id>`,
+		`Unknown context task: ${value}. Use write:<beat-id|chapter-id>, write-text:<text-id>, design, design:state:<beat-id>:before|changes|after[:character|resource|contract:<id>], design:character:<id>[:at:<beat-id>], design:family:<id>, design:volume:<id>, source:read:<source-id>[:<start>:<end>], review:design, review:text[:<chapter-id>,...|:<beat-id>,...], or review:source:<source-id>`,
 	);
 }
 
 export function formatHostContextTask(task: HostContextTask): string {
-	if (task.kind === "write") return `write:${task.storyBeatId}`;
+	if (task.kind === "write")
+		return typeof task.target === "string" ? `write:${task.target}` : `write-text:${task.target.textId}`;
 	if (task.kind === "design") return "design";
 	if (task.kind === "design-view") {
 		const view = task.view;
@@ -147,7 +152,7 @@ export interface CompiledHostContext {
 	/** 交给模型的输入文本。 */
 	text: string;
 	/** 输入引用的作品文件。 */
-	artifacts: { path: string; range?: { start: number; end: number } }[];
+	artifacts: { path: string; range?: { start: number; end: number }; contentSha256?: string }[];
 	write?: {
 		targetPath: string;
 		previousStoryBeatId?: string;
@@ -163,10 +168,15 @@ export interface CompiledHostContext {
 
 function artifactPaths(
 	candidate: ArtifactCandidate,
-	selections: readonly { identity: ArtifactIdentity; range?: { start: number; end: number } }[],
+	selections: readonly {
+		identity: ArtifactIdentity;
+		range?: { start: number; end: number };
+		contentSha256?: string;
+	}[],
 ) {
 	return selections.map((selection) => ({
 		path: storyPackageCodec.pathForIdentity(selection.identity, candidate),
+		...(selection.contentSha256 ? { contentSha256: selection.contentSha256 } : {}),
 		...(selection.range === undefined ? {} : { range: { ...selection.range } }),
 	}));
 }
@@ -177,6 +187,7 @@ function artifactPaths(
  * 「先提交再取写作依据、先提交再审」，平白多出版本，而审稿时效早已按被审文件的内容摘要判，不需要先提交。
  */
 export interface HostContextProject {
+	readonly projectId?: string;
 	historyReader(): RevisionHistoryReader;
 	checkoutCandidate(): Promise<ArtifactCandidate>;
 }
@@ -194,22 +205,30 @@ async function hostCandidate(
 export async function compileHostContext(
 	project: HostContextProject,
 	taskText: string,
-	options: { revisionId?: string } = {},
+	options: Pick<WriteContextOptions, "query" | "mode" | "selection" | "rerank"> & { revisionId?: string } = {},
 ): Promise<CompiledHostContext> {
 	const task = parseHostContextTask(taskText);
 	const { revisionId, candidate } = await hostCandidate(project, options.revisionId);
 	let systemPrompt: string;
 	let text: string;
-	let selections: { identity: ArtifactIdentity; range?: { start: number; end: number } }[];
+	let selections: { identity: ArtifactIdentity; range?: { start: number; end: number }; contentSha256?: string }[];
 	let write: CompiledHostContext["write"];
 	let review: CompiledHostContext["review"];
 	let design: CompiledHostContext["design"];
 	let source: CompiledHostContext["source"];
 	if (task.kind === "write") {
-		const compiled = compileWriteContext(candidate, task.storyBeatId, { host: "host" });
+		const compiled = await compileWriteContext(candidate, task.target, {
+			...options,
+			host: "host",
+			...(project.projectId ? { projectId: project.projectId } : {}),
+			...(options.revisionId ? {} : { rescan: () => project.checkoutCandidate() }),
+		});
 		systemPrompt = compiled.systemPrompt;
 		text = compiled.text;
-		selections = compiled.artifacts.map((identity) => ({ identity }));
+		selections = [
+			...compiled.artifacts.filter((item) => item.kind !== "story-text").map((identity) => ({ identity })),
+			...compiled.passages,
+		];
 		write = {
 			targetPath: compiled.targetPath,
 			...(compiled.previousStoryBeatId === undefined ? {} : { previousStoryBeatId: compiled.previousStoryBeatId }),
@@ -220,7 +239,8 @@ export async function compileHostContext(
 		// 主会话设计时读的就是这一份：带上与 Suiming Agent 的 design_context 同一份设计方法与设计容量（2026-10-19）。
 		// 带时点的人物视图（design-view）交给模拟人物的子 agent，只要阅读契约。
 		systemPrompt = withConstitution(`${DESIGN_READER_PROMPT}\n\n${DESIGN_METHOD}`);
-		text = `${designCapacity(candidate)}\n\n当前完整 Target Design：\n\n${renderDesign(candidate)}`;
+		const book = inspectStoryDesignCandidate(candidate).design;
+		text = `${designCapacity(candidate)}\n\n${contractCheck(book, chaptersOf(candidate, book), textArtifacts(candidate))}\n\n当前完整 Target Design：\n\n${renderDesign(candidate)}`;
 		selections = designContextSelections(candidate);
 	} else if (task.kind === "design-view") {
 		const compiled = compileDesignViewContext(candidate, task.view);

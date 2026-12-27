@@ -55,7 +55,14 @@ try {
 		await cp(source, destination, {
 			recursive: true,
 			dereference: true,
-			filter: (path) => !path.endsWith("/node_modules"),
+			filter: (path) => {
+				if (path.endsWith("/node_modules")) return false;
+				// npm 的 ONNX 包同时带多种系统的本机库。桌面只装本机平台，动态库需与绑定同目录。
+				// Darwin 绑定链接的是 libonnxruntime.1.dylib，完整版本号的副本无需再打包。
+				if (/\/onnxruntime-node\/bin\/.*\/libonnxruntime\.\d+\.\d+\.\d+\.dylib$/u.test(path)) return false;
+				const platform = path.match(/\/onnxruntime-node\/bin\/napi-v\d+\/([^/]+)(?:\/([^/]+))?/u);
+				return !platform || (platform[1] === process.platform && (!platform[2] || platform[2] === process.arch));
+			},
 		});
 	}
 	await cp(join(root, "apps/workbench/dist"), join(stage, "apps/workbench/dist"), {
@@ -93,7 +100,7 @@ try {
 		arch: process.arch,
 		electronVersion: electron.version,
 		...(process.env.ELECTRON_ZIP_DIR ? { electronZipDir: process.env.ELECTRON_ZIP_DIR } : {}),
-		asar: true,
+		asar: { unpackDir: "**/onnxruntime-node/bin" },
 		prune: false,
 		overwrite: true,
 	});

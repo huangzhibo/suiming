@@ -68,12 +68,12 @@ export function turnSummary(
 	};
 }
 
-const TEXT_PATH = /^text\/(beat-.+)\.md$/u;
+const TEXT_PATH = /^text\/((?:chapter|beat)-.+)\.md$/u;
 
 /**
  * 这一轮里没取写作依据就整篇写入的正文（2026-10-02 斗破留出评测：根 Agent 三节正文都凭 Frame 自己写，没调
  * write_context 也没委派 writer，没人发现）。写作方法与硬边界只跟着 Write Context 到；取过 write_context、
- * 委派过 writer 的 Beat 不算，writer 子任务自己的写入不算，`edit` 小改不算。从这一轮的动作事件算，纯算术。
+ * 委派过 writer 的章节不算，writer 子任务自己的写入不算，`edit` 小改不算。从这一轮的动作事件算，纯算术。
  */
 export function textWrittenWithoutContext(events: readonly SessionEvent[]): string[] {
 	const writerTaskIds = new Set<string>();
@@ -85,8 +85,9 @@ export function textWrittenWithoutContext(events: readonly SessionEvent[]): stri
 		const action = event.content as { label?: string; target?: string; isError?: boolean; status?: string };
 		if (action.status !== "completed" || action.isError === true || action.target === undefined) continue;
 		if (action.label === "write_context" || action.label === "delegate") informed.add(action.target);
-		const beat = action.label === "write" ? TEXT_PATH.exec(action.target)?.[1] : undefined;
-		if (beat !== undefined && !informed.has(beat) && !writerTaskIds.has(event.subagentRunId ?? "")) written.add(beat);
+		const textId = action.label === "write" ? TEXT_PATH.exec(action.target)?.[1] : undefined;
+		if (textId !== undefined && !informed.has(textId) && !writerTaskIds.has(event.subagentRunId ?? ""))
+			written.add(textId);
 	}
-	return [...written].map((beat) => `text/${beat}.md`);
+	return [...written].map((id) => `text/${id}.md`);
 }

@@ -1,14 +1,16 @@
 import {
 	type BoundDesign,
 	intentCoversBeat,
+	intentTextIds,
 	projectCharacterFamily,
 	type StoryBeat,
+	stateKey,
 	storyDependentClosure,
 } from "@suiming/story";
 import { ArtifactError } from "./errors.js";
 import { sourceArtifactIdentity, targetArtifactIdentity } from "./identity.js";
 import { sourceExtractionDesign } from "./source-validator.js";
-import { inspectStoryDesignCandidate } from "./story-design-validator.js";
+import { chaptersOf, inspectStoryDesignCandidate } from "./story-design-validator.js";
 import { storyPackageCodec } from "./story-package-codec.js";
 import type { ArtifactCandidate } from "./types.js";
 
@@ -41,6 +43,10 @@ export interface StoryImpact {
 	 * 不往后传；主体是 Beat 时，紧接着的下一节总在其中。
 	 */
 	dependentStoryBeatIds: string[];
+	/** 明确依赖同一状态键的候选。是否真的改变按历史的进入值判断。 */
+	stateConsumerIds: string[];
+	/** 需要回看的正文，含没有对应情节的章节。 */
+	textIds: string[];
 	characterIds: string[];
 	placeIds: string[];
 	resourceIds: string[];
@@ -137,7 +143,17 @@ export function storyImpact(candidate: ArtifactCandidate, subject: StoryImpactSu
 		sourceId === undefined
 			? inspectStoryDesignCandidate(candidate).design
 			: sourceExtractionDesign(candidate, sourceId);
+	const order = sourceId === undefined ? chaptersOf(candidate, design) : [];
 	const { roots, familyIds } = rootBeats(design, subject);
+	const direct = new Set<string>();
+	if (subject.kind === "intent" && sourceId === undefined) {
+		const intent = design.intents.find((item) => item.id === subject.id);
+		if (intent) for (const id of intentTextIds(intent, design.story, order)) direct.add(id);
+		const affected = new Set(order.filter((ch) => direct.has(ch.id)).flatMap((ch) => ch.beatIds));
+		if (intent?.target.kind === "texts" || intent?.target.kind === "after") {
+			for (const beat of design.story.beats) if (affected.has(beat.id)) roots.push(beat);
+		}
+	}
 	const rootIds = new Set(roots.map((beat) => beat.id));
 	const dependents = storyDependentClosure(design.story, [...rootIds]).filter((beat) => !rootIds.has(beat.id));
 	// 改的是一节时，紧接着的下一节要接上它的结尾：顺序上的接缝，不论有没有声明 refs.beat，只算一跳。
@@ -146,7 +162,29 @@ export function storyImpact(candidate: ArtifactCandidate, subject: StoryImpactSu
 			? design.story.beats.find((beat) => beat.ordinal === (roots[0]?.ordinal ?? -2) + 1)
 			: undefined;
 	if (next !== undefined && !rootIds.has(next.id) && !dependents.includes(next)) dependents.push(next);
-	const involved = [...roots, ...dependents];
+	const touched = new Map<string, number>();
+	for (const change of design.stateProjection.changes) {
+		if (!rootIds.has(change.storyBeatId)) continue;
+		const event = design.story.beats.find((beat) => beat.id === change.storyBeatId);
+		if (event)
+			for (const assignment of change.assignments) {
+				const key = stateKey(assignment);
+				if (!touched.has(key)) touched.set(key, event.ordinal);
+			}
+	}
+	const consumers = design.story.beats.filter(
+		(beat) =>
+			!rootIds.has(beat.id) &&
+			beat.usesState.some((input) => {
+				const from = touched.get(stateKey(input));
+				return from !== undefined && (input.scope === "reader" || beat.ordinal > from);
+			}),
+	);
+	const involved = [...roots, ...dependents, ...consumers];
+	const affected = new Set(involved.map((beat) => beat.id));
+	const textIds = order
+		.filter((ch) => direct.has(ch.id) || ch.beatIds.some((id) => affected.has(id)))
+		.map((ch) => ch.id);
 	const byOrdinal = (left: StoryBeat, right: StoryBeat) => left.ordinal - right.ordinal;
 	const subjectRef = `${subject.kind}:${subject.id}`;
 	const ordinals = new Map(design.story.beats.map((beat) => [beat.id, beat.ordinal]));
@@ -167,7 +205,11 @@ export function storyImpact(candidate: ArtifactCandidate, subject: StoryImpactSu
 	}
 	for (const contract of design.contracts) if (contract.subjects.includes(subjectRef)) contractIds.add(contract.id);
 	for (const intent of design.intents) {
-		if (intent.subjects.includes(subjectRef) || roots.some((beat) => intentCoversBeat(intent, beat, ordinals))) {
+		if (
+			intent.subjects.includes(subjectRef) ||
+			roots.some((beat) => intentCoversBeat(intent, beat, ordinals)) ||
+			(sourceId === undefined && intentTextIds(intent, design.story, order).some((id) => textIds.includes(id)))
+		) {
 			intentIds.add(intent.id);
 		}
 	}
@@ -183,6 +225,8 @@ export function storyImpact(candidate: ArtifactCandidate, subject: StoryImpactSu
 		subject,
 		storyBeatIds: [...roots].sort(byOrdinal).map((beat) => beat.id),
 		dependentStoryBeatIds: [...dependents].sort(byOrdinal).map((beat) => beat.id),
+		textIds,
+		stateConsumerIds: consumers.map((beat) => beat.id),
 		characterIds: sortedIds(characterIds),
 		placeIds: sortedIds(placeIds),
 		resourceIds: sortedIds(resourceIds),
@@ -204,6 +248,8 @@ export function storyImpact(candidate: ArtifactCandidate, subject: StoryImpactSu
 	const paths = [
 		...impact.storyBeatIds.map((id) => path("story-beat", id)),
 		...impact.dependentStoryBeatIds.map((id) => path("story-beat", id)),
+		...impact.stateConsumerIds.map((id) => path("story-beat", id)),
+		...impact.textIds.map((id) => path("story-text", id)),
 		...impact.characterIds.map((id) => path("character", id)),
 		...impact.placeIds.map((id) => path("place", id)),
 		...impact.resourceIds.map((id) => path("resource", id)),

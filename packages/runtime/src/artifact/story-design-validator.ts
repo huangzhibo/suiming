@@ -6,6 +6,7 @@ import {
 	type DesignDocuments,
 	type Diagnostic,
 	exactTextChecks,
+	intentTextIds,
 	parseReviewFile,
 	parseTextIndex,
 	parseYaml,
@@ -129,6 +130,7 @@ export function inspectStoryDesignCandidate(candidate: ArtifactCandidate): Inspe
 		styleIds,
 	};
 	const design = bindDesignDocuments(documents);
+	for (const intent of design.intents) intentTextIds(intent, design.story, chaptersOf(candidate, design));
 	const check = checkDesign(design);
 	if (reviews.length) {
 		const ids = new Set(chaptersOf(candidate, design).map((item) => item.id));

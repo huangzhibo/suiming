@@ -1,6 +1,7 @@
-import { buildContractLifecycles, buildStateTimeline, type StateAssignment } from "@suiming/story";
+import { buildContractLifecycles, type StateAssignment, stateKey } from "@suiming/story";
+import { readingBasis } from "../artifact/beat-design.js";
 import { ArtifactError } from "../artifact/errors.js";
-import { inspectStoryDesignCandidate } from "../artifact/story-design-validator.js";
+import { chaptersOf, inspectStoryDesignCandidate } from "../artifact/story-design-validator.js";
 import { storyPackageCodec } from "../artifact/story-package-codec.js";
 import type { ArtifactCandidate, ArtifactIdentity } from "../artifact/types.js";
 import type { CompiledDesignView } from "./design-view-context.js";
@@ -58,9 +59,10 @@ export function compileStoryStateContext(candidate: ArtifactCandidate, task: Sto
 	);
 	if (failures.length)
 		throw new ArtifactError("invalid_design_context", "该位置之前的硬状态未通过 Checker，无法可靠重放。");
-	const timeline = buildStateTimeline(design.stateProjection);
-	const before = timeline.stateBefore(target.id);
-	const after = timeline.stateAfter(target.id);
+	const order = chaptersOf(candidate, design);
+	const { timeline, atBeat } = readingBasis(design, order);
+	const before = atBeat(target.id, "before");
+	const after = atBeat(target.id, "after");
 	const current = task.phase === "before" ? before : after;
 	const subject = task.subject;
 	const ref = subject ? `${subject.kind}:${subject.id}` : undefined;
@@ -101,6 +103,15 @@ export function compileStoryStateContext(candidate: ArtifactCandidate, task: Sto
 		for (const key of new Set([...left.keys(), ...right.keys()]))
 			if (left.get(key)?.value !== right.get(key)?.value) sourceByKey.set(key, beat.path);
 	}
+	const disclosurePaths = new Set<string>();
+	for (const change of design.stateProjection.changes)
+		for (const item of change.assignments) {
+			if (item.scope !== "reader" || current.get(stateKey(item)) !== item) continue;
+			const source = beats.find((beat) => beat.id === change.storyBeatId);
+			if (!source) continue;
+			sourceByKey.set(stateKey(item), source.path);
+			disclosurePaths.add(source.path);
+		}
 	/**
 	 * 有人拿着的物品，位置是原子规则隐含清空的「无」：单列一行只是噪声，故事轴上每件被持有的物品都多一行。
 	 * 从某个地方被拿走（位置 X → 无）仍然列出，那是有信息的清空。
@@ -153,27 +164,29 @@ export function compileStoryStateContext(candidate: ArtifactCandidate, task: Sto
 		} else {
 			const resolved = visible.find((anchor) => anchor.operation === "resolve");
 			const opened = visible.find((anchor) => anchor.operation === "open");
-			const status = resolved ? "已回应" : !opened ? "尚未建立" : "等待回应";
+			const status = resolved ? "设计已安排回应" : !opened ? "尚未建立" : "等待回应";
 			const latest = visible.at(-1);
 			contracts.push(`- ${contract.id}：${status}（依据：${sourceLink(latest?.path ?? contract.path)}）`);
 		}
 	}
 	const identities = candidate.artifacts
 		.filter(
-			({ identity }) =>
+			({ identity, path }) =>
 				identity.namespace.kind === "target" &&
-				(identity.kind === "story-index" ||
+				(path === "text/index.yaml" ||
+					disclosurePaths.has(path) ||
+					identity.kind === "story-index" ||
 					["character", "place", "resource", "story-contract"].includes(identity.kind) ||
 					(identity.kind === "story-beat" && prefix.some((beat) => beat.id === identity.localId))),
 		)
 		.map(({ identity }) => identity);
-	// 进入前仍要绑定目标 Beat，以准确解释查询位置；正文与未来 Beat 不进入状态证据。
+	// 进入前也绑定目标位置。插叙时，早于本章披露的依据可能在更晚发生的事件。
 	if (!identities.some((identity) => identity.kind === "story-beat" && identity.localId === target.id))
 		identities.push({ namespace: { kind: "target" }, kind: "story-beat", localId: target.id });
 	return {
 		text: [
 			`## ${target.title ?? target.id} · ${phaseLabels[task.phase]}`,
-			`观察范围：${subject ? subject.id : "全部人物、资源与读者期待"}。按故事顺序读取已声明的 Design；未记录不等于没有发生，也不等于人物不知道。`,
+			`观察范围：${subject ? subject.id : "全部人物、资源与读者期待"}。世界和人物按故事顺序，读者按章节顺序。披露为设计安排，读者实际见过什么须回读原文。未记录不等于没有发生，也不等于人物不知道。`,
 			"### 硬状态",
 			lines.join("\n") || (task.phase === "changes" ? "没有已声明的硬状态变化。" : "没有相关硬状态记录。"),
 			"### 读者期待",

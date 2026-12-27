@@ -7,11 +7,10 @@ import type { SessionEventListener } from "../agent/events.js";
 import { withConstitution } from "../agent/prompts.js";
 import { ToolRejection } from "../agent/tool.js";
 import { submitTool } from "../agent/tools.js";
-import { compileWriteContext, precedingStoryText, styleEvidenceFor } from "../agent/write-context.js";
+import { intentAndStyle, precedingStoryText, styleEvidenceFor } from "../agent/write-context.js";
 import { bodyCharCount } from "../artifact/code-points.js";
 import { designFrame } from "../artifact/design-frame.js";
 import { ArtifactError } from "../artifact/errors.js";
-import type { ArtifactCandidate } from "../artifact/types.js";
 import { context, conversationIds, ROOT, StoryDoc, storedBinding } from "../durable/records.js";
 import { executionFailure } from "../durable/story-session.js";
 import type { SessionRecord } from "../execution/types.js";
@@ -156,15 +155,6 @@ function validateCandidates(candidates: readonly RankCandidate[]): void {
 			throw new AgentError("invalid_goal", `rank candidate ${label} is empty`);
 		}
 	}
-}
-
-function intentAndStyle(base: ArtifactCandidate, storyBeatId: string): string {
-	// Write Context 已经按本 Beat 选好 Intent 与 style evidence；评委只拿这一段，不拿已有正文。
-	const text = compileWriteContext(base, storyBeatId).text;
-	const start = text.indexOf("## intent_and_style");
-	if (start === -1) return "";
-	const next = text.indexOf("\n## ", start + 1);
-	return (next === -1 ? text.slice(start) : text.slice(start, next)).trim();
 }
 
 function roundResultOf(value: unknown): RankRoundResult {

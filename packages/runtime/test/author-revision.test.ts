@@ -98,7 +98,13 @@ test("《渡钱》三卷试写、隔离初读、作者插改、重开换模型�
 		const status = await readProjectStatus(project, manuscript);
 		assert.equal(status.committed.unwrittenBeats, 0);
 		assert.equal(status.candidate.storyTexts, 3);
-		assert.equal(compileWriteContext(manuscript, "beat-toll").targetPath, toll);
+		const question = { query: "十三个客人", mode: "literal" as const, through: { textId: "chapter-toll" } };
+		const altered = await project.search(question, recognition(original));
+		assert.equal(altered.basis.kind, "preview");
+		assert.equal(altered.hits[0]?.path, toll);
+		assert.deepEqual((await project.search(question, original)).hits, []);
+		assert.deepEqual((await project.search(question)).hits, []);
+		assert.equal((await compileWriteContext(manuscript, "beat-toll")).targetPath, toll);
 		const models = fauxGateway(
 			"duqian",
 			[
@@ -111,6 +117,29 @@ test("《渡钱》三卷试写、隔离初读、作者插改、重开换模型�
 						[crossing, crossing, toll, home],
 					);
 					previewId = result.previewId;
+					return call("search", {
+						query: "十三个客人",
+						mode: "literal",
+						rerank: true,
+						previewId,
+						through: { textId: "chapter-toll" },
+					});
+				},
+				(ctx) => {
+					assert.match(lastToolText(ctx), /十三个客人/u);
+					assert.match(lastToolText(ctx), /已跳过精排/u);
+					assert.doesNotMatch(lastToolText(ctx), /水鬼|烫疤/u);
+					return call("write_context", {
+						textId: "chapter-toll",
+						selection: { start: 0, end: 5 },
+						query: "船钱",
+						rerank: true,
+					});
+				},
+				(ctx) => {
+					assert.match(lastToolText(ctx), /选段 \[0,5\)/u);
+					assert.match(lastToolText(ctx), /精排/u);
+					assert.doesNotMatch(lastToolText(ctx), /十三个客人/u);
 					return call("first_read", { through: "chapter-toll", previewId });
 				},
 				(ctx) => {

@@ -266,7 +266,12 @@ export class LocalWorkspace implements LocalCommandClient {
 	}
 	async #execute(command: LocalCommandName, input: unknown): Promise<unknown> {
 		const project = this.project;
-		if (command === "workspace.file.read" || command === "workspace.file.save" || command === "project.commit") {
+		if (
+			command === "workspace.file.read" ||
+			command === "workspace.file.save" ||
+			command === "project.commit" ||
+			command === "read.search"
+		) {
 			const { expectedProjectId } = input as LocalCommandInput<"workspace.file.read">;
 			if (expectedProjectId !== undefined && expectedProjectId !== project.projectId)
 				throw new ArtifactError("workspace_project_mismatch", "作品已切换，原作品的文件操作没有执行");
@@ -386,6 +391,12 @@ export class LocalWorkspace implements LocalCommandClient {
 			case "project.check":
 				// 检查本身抛错时和其它命令一样抛出去：渲染层的 act() 会显示原因，不必在带内多一个字段。
 				return checkSummary(await project.check());
+			case "read.search": {
+				const { revisionId, change, expectedProjectId: _, ...request } = input as LocalCommandInput<"read.search">;
+
+				if (revisionId && change) throw new ArtifactError("invalid_story_search", "试写与已采用版本只能选一份检索");
+				return project.search(request, revisionId ?? change);
+			}
 			case "read.prefix":
 				return project.readPrefix(input as LocalCommandInput<"read.prefix">);
 			case "change.preview":
@@ -447,7 +458,10 @@ export class LocalWorkspace implements LocalCommandClient {
 					};
 				}
 				if (task.kind === "write") {
-					const context = compileWriteContext(candidate, task.storyBeatId);
+					const context = await compileWriteContext(candidate, task.target, {
+						...args,
+						projectId: project.projectId,
+					});
 					return {
 						text: context.text,
 						revisionId,

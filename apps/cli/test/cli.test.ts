@@ -1062,6 +1062,31 @@ test("host 的读命令读 checkout：未提交的 Design 与审稿在 context c
 			);
 		assert.deepEqual(await hits(["白幡"]), ["outline/story/vol-0001/beat-0002.md"]);
 		assert.deepEqual(await hits(["白幡", "--revision", head]), []);
+		const literal = await jsonCommand(checkoutPath, ["search", "白幡", "--mode", "literal", "--rerank"]);
+		assert.equal((literal.value.data as { rerank: string }).rerank, "skipped");
+		assert.equal(
+			(await jsonCommand(checkoutPath, ["context", "compile", "design", "--rerank"])).exitCode,
+			SUIM_CLI_EXIT.usage,
+		);
+		const reranked = await jsonCommand(checkoutPath, [
+			"context",
+			"compile",
+			"write:beat-0002",
+			"--rerank",
+			"--query",
+			"白幡",
+		]);
+		assert.match(textOf(reranked), /精排/u);
+		assert.equal(Value.Check(SuimCliSuccessSchema, literal.value), true);
+		const match = literal.value.data as { basis: { kind: string }; hits: { excerpt: string; channels: string[] }[] };
+		assert.equal(match.basis.kind, "checkout");
+		assert.match(match.hits[0]?.excerpt ?? "", /一面白幡/u);
+		assert.ok(match.hits[0]?.channels.includes("literal"));
+		assert.equal((await jsonCommand(checkoutPath, ["search", "白幡", "--end", "4"])).exitCode, SUIM_CLI_EXIT.usage);
+		assert.equal(
+			(await jsonCommand(checkoutPath, ["search", "白幡", "--mode", "wrong"])).exitCode,
+			SUIM_CLI_EXIT.usage,
+		);
 		// --source 查的是抽取，与 Agent 的 search 一样不落到原文上（原文按字找用 rg 或 search_source）
 		assert.deepEqual(await hits(["准备诈降", "--source", "原作"]), []);
 

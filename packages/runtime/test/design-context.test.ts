@@ -43,6 +43,23 @@ test("设计依据带设计方法、设计容量与全书末尾的 Design；还�
 	);
 });
 
+test("收束时没有点名也列出期待，区分计划回应、有关联的正文和读者判断", () => {
+	const start = withTexts({
+		"text/index.yaml":
+			"chapters:\n  - id: chapter-one\n    beat_ids: [beat-0001]\n  - id: chapter-two\n    beat_ids: [beat-0002]",
+		"text/chapter-one.md": "他说要送粮。",
+		"intent/代价.md": "---\ntarget: {text_ids: [chapter-two]}\n---\n此处要有代价。",
+	});
+	const plan = compileDesignContext(start, "beat-0002");
+	assert.match(plan, /诈降.*建立.*beat-0001.*chapter-one.*计划回应.*beat-0002.*尚无正文/u);
+	assert.match(plan, /此处要有代价/u);
+	assert.doesNotMatch(compileDesignContext(start, "beat-0001"), /此处要有代价/u);
+	assert.match(compileDesignContext(start), /诈降.*尚无正文/u);
+	const mapped = compileDesignContext(withTexts({ "text/beat-0001.md": "开头。", "text/beat-0002.md": "天晴了。" }));
+	assert.match(mapped, /诈降.*回应.*beat-0002.*有原文.*待核/u);
+	assert.doesNotMatch(mapped, /诈降.*已兑现/u);
+});
+
 test("设计容量按已有正文算正文与 Design 的字数比，并给出按篇幅估 Design 的算法", () => {
 	// beat-0001 的正文是 Design 的四倍：比值的中位数就是 4.0
 	const first = inspectStoryDesignCandidate(withTexts({})).design.story.beats[0];

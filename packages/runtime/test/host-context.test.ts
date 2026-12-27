@@ -60,6 +60,25 @@ test("design impact 改一节时召回紧接着的下一节，不论它有没有
 	}
 });
 
+test("无大纲的 Intent 也能找到具体正文，按章节取材返回核对用的码点范围", async () => {
+	await withProject(async (project, root) => {
+		await mkdir(join(root, "text"), { recursive: true });
+		await writeFile(join(root, "text/index.yaml"), "chapters:\n  - id: chapter-one\n  - id: chapter-two\n");
+		await writeFile(join(root, "text/chapter-two.md"), "🍃他没回头。");
+		await writeFile(join(root, "intent/语气.md"), "---\ntarget: {after_text_id: chapter-one}\n---\n全用短句。");
+		const impact = storyImpact(await project.checkoutCandidate(), { kind: "intent", id: "语气" });
+		assert.deepEqual(impact.textIds, ["chapter-two"]);
+		assert.ok(impact.paths.includes("text/chapter-two.md"));
+		const compiled = await compileHostContext(project, "write:chapter-two", { selection: { start: 1, end: 5 } });
+		assert.match(compiled.text, /全用短句/u);
+		assert.ok(
+			compiled.artifacts.some(
+				(item) => item.range?.start === 1 && item.range?.end === 5 && item.contentSha256?.length === 64,
+			),
+		);
+	});
+});
+
 test("design impact 按主体召回候选：Beat 的下游依赖、人物涉及的全部 Beat、Contract 的 open / advance / resolve、Intent 的范围", async () => {
 	await withProject(async (project) => {
 		const candidate = await project.checkoutCandidate();

@@ -1,50 +1,51 @@
+import { estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import {
 	type BoundDesign,
-	buildStateTimeline,
+	describeIntentTarget,
 	intentCoversBeat,
 	type ReadingChapter,
 	type StateAssignment,
 	type StoryBeat,
+	sha256Hex,
+	stateKey,
 	verifyStoryText,
 } from "@suiming/story";
-import { beatDesign } from "../artifact/beat-design.js";
+import { beatDesign, readingBasis } from "../artifact/beat-design.js";
 import { bodyCharCount } from "../artifact/code-points.js";
-import { isTargetArtifactIdentity, targetArtifactIdentity } from "../artifact/identity.js";
+import { artifactIdentityKey, isTargetArtifactIdentity, targetArtifactIdentity } from "../artifact/identity.js";
 import { chaptersOf, inspectStoryDesignCandidate } from "../artifact/story-design-validator.js";
+import {
+	type SearchOptions,
+	type StorySearchHit,
+	type StorySearchTextRange,
+	searchStoryCandidate,
+} from "../artifact/story-search.js";
 import type { ArtifactCandidate, ArtifactIdentity, CandidateArtifact } from "../artifact/types.js";
 import { AgentError } from "./errors.js";
 import { type WriterHost, writerSystemPrompt } from "./writing-methods.js";
 
 const decoder = new TextDecoder("utf-8", { fatal: true });
-
-/** 非 previous 的前文最多从 previous 向前再扩展几步。 */
-const PRIOR_TEXT_EXPANSION = 2;
-/** 后文接缝只给开头这么多码点。 */
-const OUTGOING_BOUNDARY_CODE_POINTS = 600;
-
-export interface WriteContextTextSelection {
-	textId: string;
-	/** previous 连续向前扩展得到的为 continuous；refs.beat / 人物最近正文为 discontinuous。 */
-	continuity: "continuous" | "discontinuous";
-	reason: "refs.beat" | "refs.character" | "previous-expansion";
+export type WriteTarget = string | { textId: string };
+export interface WriteContextOptions
+	extends Pick<SearchOptions, "projectId" | "signal" | "embedding" | "reranker" | "rescan"> {
+	host?: WriterHost;
+	query?: string;
+	mode?: "hybrid" | "lexical";
+	rerank?: boolean;
+	selection?: StorySearchTextRange;
+	contextWindow?: number;
 }
-
 export interface CompiledWriteContext {
-	storyBeatId: string;
+	textId: string;
+	storyBeatIds: readonly string[];
 	targetPath: string;
-	/**
-	 * Writer 的角色定义，与 Context 成对交付：谁消费是传输差异，不是内容差异。
-	 * 与 `CompiledReviewContext.systemPrompt` 同一形状。
-	 */
 	systemPrompt: string;
-	/** 渲染好的 Write Context，分区顺序固定。 */
 	text: string;
-	/** 进入 Context 的全部 artifact；`context compile` 把它作为 artifacts 清单交给 host。 */
 	artifacts: ArtifactIdentity[];
+	passages: { identity: ArtifactIdentity; range: StorySearchTextRange; contentSha256: string }[];
 	previousStoryBeatId?: string;
 	nextStoryBeatId?: string;
-	priorTexts: WriteContextTextSelection[];
-	/** 目标 Beat 已有正文时为 true（修订模式）。 */
+	priorTexts: StorySearchHit[];
 	hasCurrentText: boolean;
 }
 
@@ -87,12 +88,22 @@ export function selectedStyleEvidence(
 	candidate: ArtifactCandidate,
 	book: BoundDesign,
 	storyBeatIds: readonly string[],
+	textIds?: readonly string[],
 ): CandidateArtifact[] {
 	const ordinals = new Map(book.story.beats.map((beat) => [beat.id, beat.ordinal]));
 	const beats = book.story.beats.filter((beat) => storyBeatIds.includes(beat.id));
 	const ids = new Set<string>();
+	const order = chaptersOf(candidate, book);
+	const chapters =
+		textIds ?? order.filter((ch) => ch.beatIds.some((id) => storyBeatIds.includes(id))).map((ch) => ch.id);
+	const basis = readingBasis(book, order);
+	const applicable = new Set(chapters.flatMap((id) => basis.intents.get(id) ?? []));
 	for (const intent of book.intents)
-		if (intent.target.kind === "book" || beats.some((beat) => intentCoversBeat(intent, beat, ordinals)))
+		if (
+			applicable.has(intent) ||
+			intent.target.kind === "book" ||
+			beats.some((beat) => intentCoversBeat(intent, beat, ordinals))
+		)
 			for (const id of intent.styleRefs) ids.add(id);
 	return [...ids].flatMap((id) =>
 		candidate.artifacts.filter(
@@ -102,11 +113,6 @@ export function selectedStyleEvidence(
 				item.identity.localId === id,
 		),
 	);
-}
-
-function refIds(beat: StoryBeat, kind: string): string[] {
-	const prefix = `${kind}:`;
-	return beat.refs.filter((ref) => ref.startsWith(prefix)).map((ref) => ref.slice(prefix.length));
 }
 
 /**
@@ -121,65 +127,216 @@ function lengthNote(text: string, beat?: StoryBeat): string {
 	return `正文 ${bodyCharCount(text)} 字，这一节的 Design ${bodyCharCount(beat.text)} 字`;
 }
 
-function head(text: string, codePoints: number): string {
-	const points = Array.from(text);
-	return points.length <= codePoints ? text : `${points.slice(0, codePoints).join("")}…`;
-}
-
-/** writer 一次负责一节。交错编排时不替作者选章，也不把一节直接写成整章。 */
-function writerChapterIndex(order: readonly ReadingChapter[], id: string) {
-	const matching = order.filter((item) => item.beatIds.includes(id));
+/** Beat 是便利定位。跨章同一变化只在调用者给出实际章节后才确定写入路径。 */
+function writerChapterIndex(order: readonly ReadingChapter[], target: WriteTarget) {
+	if (typeof target !== "string" || target.startsWith("chapter-")) {
+		const id = typeof target === "string" ? target : target.textId;
+		const index = order.findIndex((item) => item.id === id);
+		if (index === -1) throw new AgentError("story_text_not_found", `阅读目录中没有 ${id}`);
+		return index;
+	}
+	const matching = order.filter((item) => item.beatIds.includes(target));
 	const chapter = matching[0];
-	if (!chapter || matching.length !== 1 || chapter.beatIds.length !== 1) {
+	if (!chapter) throw new AgentError("story_beat_not_found", `当前章节没有关联 ${target}，可直接给 textId`);
+	if (matching.length > 1)
 		throw new AgentError(
 			"invalid_writer_scope",
-			`${id} 没有独立对应的一章。请按 text/index.yaml 中的实际章节直接试写或改稿，保留同章其他内容。`,
+			`${target} 关联多章，请指定 textId（${matching.map((c) => c.id).join("、")}）`,
 		);
-	}
 	return order.indexOf(chapter);
 }
 
-/** 先找本节引用的情节、人物最近出现的原文，再补邻近前文。一律按读者看到的章序，去掉当前章与紧邻前章。 */
-function selectPriorTexts(
-	book: BoundDesign,
-	target: StoryBeat,
-	texts: ReadonlyMap<string, string>,
-	order: readonly ReadingChapter[],
-	current: number,
-): WriteContextTextSelection[] {
-	const byId = new Map(book.story.beats.map((beat) => [beat.id, beat]));
-	const previous = order[current - 1];
-	const earlier = order.slice(0, Math.max(0, current - 1)).filter((item) => texts.has(item.id));
-	const selected = new Map<string, WriteContextTextSelection>();
-	const pick = (item: ReadingChapter, reason: WriteContextTextSelection["reason"]) => {
-		if (selected.has(item.id)) return;
-		selected.set(item.id, {
-			textId: item.id,
-			continuity: reason === "previous-expansion" ? "continuous" : "discontinuous",
-			reason,
-		});
-	};
-	const refs = new Set(refIds(target, "beat"));
-	for (const item of earlier) if (item.beatIds.some((id) => refs.has(id))) pick(item, "refs.beat");
-	const hasCharacter = (item: ReadingChapter, character: string) =>
-		item.beatIds.some((id) => {
-			const beat = byId.get(id);
-			return beat !== undefined && refIds(beat, "character").includes(character);
-		});
-	for (const character of refIds(target, "character")) {
-		if (previous && texts.has(previous.id) && hasCharacter(previous, character)) continue;
-		if (earlier.some((item) => selected.has(item.id) && hasCharacter(item, character))) continue;
-		const latest = earlier.findLast((item) => hasCharacter(item, character));
-		if (latest) pick(latest, "refs.character");
-	}
-	for (let step = 1; step <= PRIOR_TEXT_EXPANSION; step++) {
-		const item = order[current - 1 - step];
-		if (!item || !texts.has(item.id)) break;
-		pick(item, "previous-expansion");
-	}
-	return earlier.flatMap((item) => selected.get(item.id) ?? []);
+function uniqueByPath<T extends { path: string }>(items: T[]): T[] {
+	return [...new Map(items.map((item) => [item.path, item])).values()];
 }
 
+function stateSection(
+	book: BoundDesign,
+	basis: ReturnType<typeof readingBasis>,
+	chapter: ReadingChapter,
+	beats: StoryBeat[],
+) {
+	const lines = [
+		"## hard_state",
+		"以下是设计投影。世界和人物按事件，读者按阅读顺序。跨章披露在末章计入，是否已写出须核对原文。仅列相关状态，未列出的值不能据此推断。",
+	];
+	const inputs = basis.inputs(chapter.id);
+	for (const beat of beats) {
+		const before = basis.state(beat.id, chapter.id, "before");
+		const after = basis.state(beat.id, chapter.id, "after");
+		const subjects = new Set([...beat.refs, ...beat.stateRefs]);
+		const required = new Set(beat.usesState.map(stateKey));
+		const relevant = new Map(
+			[...before].filter(
+				([key, a]) =>
+					required.has(key) ||
+					subjects.has(a.subject) ||
+					subjects.has(a.scope) ||
+					(typeof a.value === "string" && subjects.has(a.value)),
+			),
+		);
+		const secrets = new Set(
+			[...relevant.values()].filter((item) => item.subject.startsWith("secret:")).map((a) => a.subject),
+		);
+		for (const [key, item] of before) if (secrets.has(item.subject)) relevant.set(key, item);
+		const changes = new Map<string, StateAssignment>();
+		// 原子状态规则可能同时清空旧持有者或位置。直接比较重放结果，不能只看显式 changes。
+		const declared = book.stateProjection.changes.find((item) => item.storyBeatId === beat.id)?.assignments;
+		for (const [key, assignment] of after) {
+			if (assignment.scope === "reader" && !declared?.includes(assignment)) continue;
+			if (before.get(key)?.value !== assignment.value) changes.set(key, assignment);
+		}
+		lines.push(`### ${beat.id} 进入之前`, renderState(relevant));
+		for (const input of inputs)
+			if (input.beatId === beat.id && input.value === null)
+				lines.push(`必要前提尚未知：${input.scope} ${input.subject}.${input.property}，须核对。`);
+		lines.push("### 本节变化", changes.size ? renderState(changes) : "（无变化）");
+	}
+	if (!beats.length) lines.push("本章没有绑定事件，故事时点未知。");
+	return lines.join("\n");
+}
+
+function intentSection(
+	candidate: ArtifactCandidate,
+	book: BoundDesign,
+	chapter: ReadingChapter,
+	artifacts: ArtifactIdentity[],
+) {
+	const intents = readingBasis(book, chaptersOf(candidate, book)).intents.get(chapter.id) ?? [];
+	const lines = ["## intent_and_style"];
+	for (const intent of intents) {
+		artifacts.push(targetArtifactIdentity("intent", intent.id));
+		lines.push(
+			`### intent ${intent.id}（${intent.path}，${intent.appliesTo === "text" ? "正文 Intent" : "Design Intent"}，范围 ${describeIntentTarget(intent)}）`,
+			intent.body.trim(),
+		);
+		if (intent.exactFragments.length)
+			lines.push("必须逐字出现在范围正文中的片段：", ...intent.exactFragments.map((f) => `> ${f}`));
+	}
+	if (intents.every((intent) => !intent.exactFragments.length)) lines.push("本章范围没有必须逐字出现的 exact 片段。");
+	for (const artifact of selectedStyleEvidence(candidate, book, chapter.beatIds, [chapter.id])) {
+		artifacts.push(artifact.identity);
+		lines.push(
+			`### style ${artifact.identity.localId}（${artifact.path}，作者指定的文风依据，只学表达）`,
+			decoder.decode(artifact.bytes).trim(),
+		);
+	}
+	return lines.join("\n");
+}
+
+/** 盲评只读意图与样章，不构建写手上下文，也不接触留出正文。 */
+export function intentAndStyle(candidate: ArtifactCandidate, beatId: string) {
+	const book = inspectStoryDesignCandidate(candidate).design;
+	const order = chaptersOf(candidate, book);
+	return intentSection(candidate, book, order[writerChapterIndex(order, beatId)] as ReadingChapter, []);
+}
+
+/** 一个事件可能包括几条支线。用期待所涉的人物与物件先选相关段落，再回对应原文找现场。 */
+function relatedClue(beat: StoryBeat, subjects: readonly string[]) {
+	const names = subjects.map((ref) => ref.slice(ref.indexOf(":") + 1));
+	const paragraphs = beat.text
+		.split(/\n+/u)
+		.map((text) => ({ text, count: names.filter((name) => text.includes(name)).length }));
+	const best = Math.max(...paragraphs.map((p) => p.count));
+	return paragraphs
+		.filter((p) => p.count === best)
+		.map((p) => p.text)
+		.join("\n");
+}
+
+function decisions(
+	candidate: ArtifactCandidate,
+	book: BoundDesign,
+	chapter: ReadingChapter,
+	beats: StoryBeat[],
+	artifacts: ArtifactIdentity[],
+	texts: Map<string, string>,
+) {
+	const order = chaptersOf(candidate, book);
+	const reads = beats.map((beat) => beatDesign(book, beat));
+	const labels = beats.map((beat) => beat.id);
+	const design = [
+		"## target_story_design",
+		`写作位置 text/${chapter.id}.md${chapter.title ? `「${chapter.title}」` : ""}。只写本章承担的部分。`,
+	];
+	if (!beats.length) design.push("按原稿直接续写，无需补设占位情节。");
+	for (const beat of beats) {
+		artifacts.push(targetArtifactIdentity("story-beat", beat.id));
+		const volume = book.story.volumes.find((item) => item.id === beat.volumeId);
+		design.push(
+			`${beat.path}（顺序 ${beat.ordinal + 1} / ${book.story.beats.length}，${beat.volumeId}${volume?.title ? `「${volume.title}」` : ""}；Design ${bodyCharCount(beat.text)} 字）`,
+			`refs: ${beat.refs.join(", ") || "无"}`,
+			`contracts: open=[${beat.contracts.open.join(", ")}] advance=[${beat.contracts.advance.join(", ")}] resolve=[${beat.contracts.resolve.join(", ")}]`,
+			beat.text.trim(),
+		);
+		const other = order.filter((ch) => ch.id !== chapter.id && ch.beatIds.includes(beat.id));
+		if (other.length)
+			design.push(`这一变化还关联 ${other.map((ch) => ch.id).join("、")}，按原文分清各章承担的部分。`);
+	}
+	const references = new Map<string, { weight: number; clue: string }>();
+	for (const beat of uniqueByPath(reads.flatMap((read) => read.prerequisites)).filter((b) => !labels.includes(b.id))) {
+		artifacts.push(targetArtifactIdentity("story-beat", beat.id));
+		const written = order.filter((ch) => ch.beatIds.includes(beat.id) && texts.get(ch.id)?.trim());
+		for (const ch of written) references.set(ch.id, { weight: 0.05, clue: beat.text });
+		design.push(
+			`### 必要前提 ${beat.path}（${written.length ? `有关联原文 ${written.map((c) => c.id).join("、")}，实现情况待核` : "只有设计，尚无原文"}）`,
+			beat.text.trim(),
+		);
+	}
+	const world = ["## world_in_force"];
+	for (const entry of uniqueByPath([
+		...book.world.filter((item) => item.id === "core"),
+		...reads.flatMap((read) => read.world),
+	])) {
+		artifacts.push(targetArtifactIdentity("world", entry.id));
+		world.push(`### world ${entry.id}（${entry.path}${entry.id === "core" ? "，全书公理" : ""}）`, entry.body.trim());
+	}
+	const seen = new Set<string>();
+	const aliases: string[] = [];
+	for (const { kind, entry, stateOnly } of reads
+		.flatMap((read) => read.identities)
+		.sort((a, b) => Number(a.stateOnly) - Number(b.stateOnly))) {
+		if (seen.has(entry.path)) continue;
+		seen.add(entry.path);
+		artifacts.push(targetArtifactIdentity(kind, entry.id));
+		const notes = [entry.path];
+		if (entry.aliases.length) notes.push(`别名 ${entry.aliases.join("、")}`);
+		if (stateOnly) notes.push("仅为核对本节硬状态引入");
+		aliases.push(entry.name, ...entry.aliases);
+		world.push(`### ${kind} ${entry.name}（${notes.join("，")}）`, entry.body.trim() || "（无基底）");
+	}
+	const lookahead = ["## authorial_lookahead"];
+	for (const read of reads)
+		for (const { phase, contract } of read.contracts) {
+			artifacts.push(targetArtifactIdentity("story-contract", contract.id));
+			lookahead.push(`### ${phase} ${contract.id}（${contract.path}）`);
+			if (!seen.has(contract.path)) lookahead.push(contract.body.trim());
+			seen.add(contract.path);
+			// 写到回应处，既要能回到期待初建时的原话，也要看到最近一次推进。
+			const previous = book.story.beats.filter(
+				(beat) =>
+					beat.ordinal < (beats[0]?.ordinal ?? 0) &&
+					(beat.contracts.open.includes(contract.id) || beat.contracts.advance.includes(contract.id)),
+			);
+			for (const beat of previous) {
+				const latest = beat === previous.at(-1);
+				const opening = beat.contracts.open.includes(contract.id);
+				const weight = phase === "resolve" && (latest || opening) ? 0.2 : latest ? 0.12 : 0.035;
+				for (const ch of order)
+					if (ch.beatIds.includes(beat.id) && weight > (references.get(ch.id)?.weight ?? 0))
+						references.set(ch.id, { weight, clue: opening ? beat.text : relatedClue(beat, contract.subjects) });
+			}
+		}
+	if (lookahead.length === 1) lookahead.push("（本章没有关联期待）");
+	const sections = [
+		design.join("\n"),
+		world.join("\n"),
+		stateSection(book, readingBasis(book, order), chapter, beats),
+		lookahead.join("\n"),
+		intentSection(candidate, book, chapter, artifacts),
+	];
+	return { sections, references, aliases };
+}
 /**
  * 这一节的样章：覆盖它的 Intent 用 style_refs 选中的 reference/style/<id>.md。作者认定「这部书该这么写」的依据，
  * 前文质量参差或没有前文时，文风以它为准。读者口径的评委与写正文时的段长对照共用。
@@ -198,7 +355,7 @@ export function styleEvidenceFor(
 
 /**
  * 紧挨着某个 Beat 的连续前文：按故事顺序往前取正文，遇到没有正文的节就停，超过 codePoints 时最早那节只留结尾。
- * 读者口径的评委用它判断「像不像这部书接着往下写」；Writer 的前文另按 refs 与人物选取，见 selectPriorTexts。
+ * 读者口径的评委用它判断「像不像这部书接着往下写」；Writer 可另行回读更远的原文。
  */
 export function precedingStoryText(candidate: ArtifactCandidate, storyBeatId: string, codePoints: number): string {
 	const book = inspectStoryDesignCandidate(candidate).design;
@@ -226,194 +383,225 @@ export function precedingStoryText(candidate: ArtifactCandidate, storyBeatId: st
 	return parts.join("\n\n");
 }
 
-/**
- * Write Context（ADR-0009 决定 13）：当前 Beat 的自然语言 Design、它要读的那部分 Design（`beatDesign`：world/core、
- * 本节的人物地点物品——含只在硬状态变化里出现的——、触及的 Contract、适用的 Intent）、硬状态、style evidence、
- * 按规则选出的真实前文与后文接缝。Design 部分与正文时效的闭包是同一份选择。不装入其它 Beat 的细纲；其它未来
- * 信息由 Agent 的 brief 提供。
- */
-export function compileWriteContext(
-	candidate: ArtifactCandidate,
-	storyBeatId: string,
-	options: { host?: WriterHost } = {},
-): CompiledWriteContext {
-	const book = inspectStoryDesignCandidate(candidate).design;
-	const beats = book.story.beats;
-	const target = beats.find((beat) => beat.id === storyBeatId);
-	if (target === undefined) {
-		throw new AgentError("story_beat_not_found", `StoryBeat not found in the current Design: ${storyBeatId}`);
+/** 取两端连续原文。优先停在自然段，其次句尾，极长无标点段落按码点截断。 */
+function boundary(points: string[], from: number, limit: number, direction: -1 | 1) {
+	const edge = direction === 1 ? points.length : 0;
+	if (Math.abs(edge - from) <= limit) return edge;
+	const far = from + direction * limit;
+	for (const breaks of ["\n", "。！？…"]) {
+		for (let pos = far; Math.abs(pos - from) > limit * 0.65; pos -= direction)
+			if (breaks.includes(points[pos - 1] ?? "")) return pos;
 	}
-	const read = beatDesign(book, target);
-	const volume = book.story.volumes.find((item) => item.id === target.volumeId);
-	const texts = textArtifacts(candidate);
-	const order = chaptersOf(candidate, book);
-	const current = writerChapterIndex(order, target.id);
-	const textId = order[current]?.id as string;
-	const previous = order[current - 1];
-	const next = order[current + 1];
-	const singleBeat = (item?: ReadingChapter) =>
-		item?.beatIds.length === 1 ? beats.find((beat) => beat.id === item.beatIds[0]) : undefined;
-	const artifacts: ArtifactIdentity[] = [targetArtifactIdentity("story-beat", target.id)];
-	const sections: string[] = [];
+	return far;
+}
 
-	// 1. target_story_design
-	sections.push(
-		[
-			"## target_story_design",
-			`${target.path}（顺序 ${target.ordinal + 1} / ${beats.length}，${target.volumeId}${volume?.title ? `「${volume.title}」` : ""}；Design ${bodyCharCount(target.text)} 字）`,
-			`refs: ${target.refs.join(", ") || "无"}`,
-			`contracts: open=[${target.contracts.open.join(", ")}] advance=[${target.contracts.advance.join(", ")}] resolve=[${target.contracts.resolve.join(", ")}]`,
-			"",
-			target.text.trim(),
-		].join("\n"),
-	);
-
-	// 2. world_in_force：world/core、本节的人物地点物品（含只在硬状态变化里出现的）、refs 里的 World 文档
-	const world: string[] = ["## world_in_force"];
-	for (const entry of read.world) {
-		artifacts.push(targetArtifactIdentity("world", entry.id));
-		world.push(
-			`### world ${entry.id}（${entry.path}${entry.id === "core" ? "，全书公理" : ""}）`,
-			entry.body.trim(),
-			"",
-		);
-	}
-	for (const { kind, entry, stateOnly } of read.identities) {
-		artifacts.push(targetArtifactIdentity(kind, entry.id));
-		const initial = Object.entries(entry.initial)
-			.map(([key, value]) => `${key}=${String(value)}`)
-			.join(", ");
-		const notes = [
-			entry.path,
-			...(entry.aliases.length === 0 ? [] : [`别名 ${entry.aliases.join("、")}`]),
-			...(initial ? [`初始 ${initial}`] : []),
-			...(stateOnly ? ["只出现在本节的硬状态变化里"] : []),
-		];
-		world.push(`### ${kind} ${entry.name}（${notes.join("，")}）`, entry.body.trim() || "（无基底）", "");
-	}
-	if (world.length === 1) world.push("（本 Beat 未引用世界基底）");
-	sections.push(world.join("\n").trimEnd());
-
-	// 3. hard_state
-	const timeline = buildStateTimeline(book.stateProjection);
-	sections.push(
-		[
-			"## hard_state",
-			"### 进入之前",
-			renderState(timeline.stateBefore(target.id)),
-			"### 结束之后",
-			renderState(timeline.stateAfter(target.id)),
-		].join("\n"),
-	);
-
-	// 4. authorial_lookahead：本 Beat 实际触及的 Contract
-	const lookahead: string[] = ["## authorial_lookahead"];
-	for (const { phase, contract } of read.contracts) {
-		artifacts.push(targetArtifactIdentity("story-contract", contract.id));
-		lookahead.push(`### ${phase} ${contract.id}（${contract.path}）`, contract.body.trim(), "");
-	}
-	if (lookahead.length === 1) lookahead.push("（本 Beat 不建立、推进或兑现 Contract）");
-	sections.push(lookahead.join("\n").trimEnd());
-
-	// 5. intent_and_style
-	const intents = read.intents;
-	const intentLines: string[] = ["## intent_and_style"];
-	for (const intent of intents) {
-		artifacts.push(targetArtifactIdentity("intent", intent.id));
-		const targetLabel =
-			intent.target.kind === "book" ? "全书" : `${intent.target.fromStoryBeatId} → ${intent.target.toStoryBeatId}`;
-		intentLines.push(
-			`### intent ${intent.id}（${intent.path}，${intent.appliesTo === "text" ? "正文 Intent" : "Design Intent"}，范围 ${targetLabel}）`,
-			intent.body.trim(),
-		);
-		if (intent.exactFragments.length > 0) {
-			intentLines.push(
-				"必须逐字出现在范围正文中的片段：",
-				...intent.exactFragments.map((fragment) => `> ${fragment}`),
+function adjacent(
+	order: readonly ReadingChapter[],
+	at: number,
+	texts: Map<string, string>,
+	beats: StoryBeat[],
+	selection: StorySearchTextRange | undefined,
+	artifacts: ArtifactIdentity[],
+	passages: CompiledWriteContext["passages"],
+) {
+	const chapter = order[at] as ReadingChapter;
+	const current = texts.get(chapter.id);
+	const body = Array.from(current ?? "");
+	const around = selection ?? { start: 0, end: body.length };
+	if (
+		selection &&
+		(!current ||
+			![around.start, around.end].every(Number.isSafeInteger) ||
+			around.start < 0 ||
+			around.start > around.end ||
+			around.end > body.length)
+	)
+		throw new AgentError("invalid_writer_scope", "选段应在已有章内，起止位置用 Unicode 码点表示");
+	const get = (id: string, points: string[], start: number, end: number) => {
+		const identity = targetArtifactIdentity("story-text", id);
+		artifacts.push(identity);
+		if (end > start)
+			passages.push({ identity, range: { start, end }, contentSha256: sha256Hex(texts.get(id) ?? "") });
+		return points.slice(start, end).join("");
+	};
+	const incoming: string[] = [];
+	const previousText: string[] = [];
+	const outgoing: string[] = [];
+	let through: { textId: string; end: number } | undefined;
+	const left = boundary(body, around.start, 1600, -1);
+	const right = boundary(body, around.end, 600, 1);
+	if (selection && left > 0) through = { textId: chapter.id, end: left };
+	const previous = order[at - 1];
+	if (left === 0) {
+		let remaining = 1600 - around.start;
+		for (let i = at - 1; i >= 0 && remaining > 0; i--) {
+			const item = order[i] as ReadingChapter;
+			const text = texts.get(item.id);
+			if (!text?.trim()) {
+				incoming.unshift(`（previous ${item.id} 尚无正文，接缝在此中断）`);
+				break;
+			}
+			const points = Array.from(text);
+			const start = boundary(points, points.length, remaining, -1);
+			const beat = item.beatIds.length === 1 ? beats.find((b) => b.id === item.beatIds[0]) : undefined;
+			const tail = get(item.id, points, start, points.length);
+			previousText.unshift(tail);
+			incoming.unshift(
+				`### previous text/${item.id}.md（直接续写表面；${lengthNote(text, beat)}）`,
+				(start ? `仅末段 [${start},${points.length})\n` : "") + tail,
 			);
+			remaining -= points.length - start;
+			if (start) {
+				through = { textId: item.id, end: start };
+				break;
+			}
 		}
-		intentLines.push("");
+		if (!previous && around.start === 0) incoming.push("（这是第一章，没有 previous）");
 	}
-	// R0 观察：Writer 会猜测是否另有看不见的 exact 片段清单；这里把"没有"也说清楚。
-	if (intents.every((intent) => intent.exactFragments.length === 0)) {
-		intentLines.push("本 Beat 范围没有必须逐字出现的 exact 片段；check 只核对上面列出的内容。", "");
-	}
-	for (const artifact of selectedStyleEvidence(candidate, book, [storyBeatId])) {
-		artifacts.push(artifact.identity);
-		intentLines.push(
-			`### style ${artifact.identity.localId}（${artifact.path}，质量证据，不是可粘贴素材）`,
-			decoder.decode(artifact.bytes).trim(),
-			"",
+	if (around.start > left)
+		incoming.push(`### 选段之前 [${left},${around.start})`, get(chapter.id, body, left, around.start));
+	if (current !== undefined) {
+		incoming.push(
+			`### current text/${chapter.id}.md（${selection ? `选段 [${around.start},${around.end})，保留其余原文` : "待修正文"}）`,
+			get(chapter.id, body, around.start, around.end),
 		);
+	} else incoming.push(`### current text/${chapter.id}.md`, "（尚无正文）");
+	if (right > around.end)
+		outgoing.push(`### 选段之后 [${around.end},${right})`, get(chapter.id, body, around.end, right));
+	const next = order[at + 1];
+	if (next && right === body.length && right - around.end < 600) {
+		const points = Array.from(texts.get(next.id) ?? "");
+		const end = boundary(points, 0, 600 - (right - around.end), 1);
+		if (end) outgoing.push(`### text/${next.id}.md 开头（只用于自然接入）[0,${end})`, get(next.id, points, 0, end));
+		else outgoing.push(`（${next.id} 尚无正文）`);
 	}
-	if (intentLines.length === 1) intentLines.push("（没有适用于本 Beat 的 Intent）");
-	sections.push(intentLines.join("\n").trimEnd());
-
-	// 6. prior_story_text
-	const priorTexts = selectPriorTexts(book, target, texts, order, current);
-	const prior: string[] = ["## prior_story_text"];
-	for (const selection of priorTexts) {
-		artifacts.push(targetArtifactIdentity("story-text", selection.textId));
-		const text = texts.get(selection.textId) ?? "";
-		const beat = singleBeat(order.find((item) => item.id === selection.textId));
-		prior.push(
-			`### text/${selection.textId}.md（${selection.continuity === "continuous" ? "与 previous 连续" : "非连续，只提供历史表达证据，不代表当前状态"}；来源 ${selection.reason}；${lengthNote(text, beat)}）`,
-			text.trim(),
-			"",
-		);
+	if (!through) {
+		const included = new Set(passages.map((item) => item.identity.localId));
+		const earlier = order.slice(0, at).findLast((item) => !included.has(item.id) && texts.has(item.id));
+		if (earlier) through = { textId: earlier.id, end: Array.from(texts.get(earlier.id) ?? "").length };
 	}
-	if (prior.length === 1) prior.push("（没有更早的相关正文）");
-	sections.push(prior.join("\n").trimEnd());
-
-	// 7. outgoing_story_text_boundary
-	const outgoing: string[] = ["## outgoing_story_text_boundary"];
-	const nextText = next === undefined ? undefined : texts.get(next.id);
-	if (next !== undefined && nextText !== undefined) {
-		artifacts.push(targetArtifactIdentity("story-text", next.id));
-		outgoing.push(
-			`### text/${next.id}.md 开头（只用于自然接入）`,
-			head(nextText.trim(), OUTGOING_BOUNDARY_CODE_POINTS),
-		);
-	} else {
-		outgoing.push("（后文尚无正文）");
-	}
-	sections.push(outgoing.join("\n"));
-
-	// 8. immediate_story_text_input
-	const immediate: string[] = ["## immediate_story_text_input"];
-	const previousText = previous === undefined ? undefined : texts.get(previous.id);
-	if (previous !== undefined && previousText !== undefined) {
-		artifacts.push(targetArtifactIdentity("story-text", previous.id));
-		immediate.push(
-			`### previous text/${previous.id}.md（直接续写表面；${lengthNote(previousText, singleBeat(previous))}）`,
-			previousText.trim(),
-			"",
-		);
-	} else {
-		immediate.push(
-			previous === undefined ? "（这是第一章，没有 previous）" : `（previous ${previous.id} 尚无正文；不阻止写作）`,
-			"",
-		);
-	}
-	const currentText = texts.get(textId);
-	if (currentText !== undefined) {
-		artifacts.push(targetArtifactIdentity("story-text", textId));
-		immediate.push(`### current text/${textId}.md（待修正文）`, currentText.trim());
-	} else {
-		immediate.push(`### current text/${textId}.md`, "（尚无正文）");
-	}
-	sections.push(immediate.join("\n").trimEnd());
-
+	const seed = Array.from([...previousText, body.slice(left, around.end).join("")].join("\n").trim())
+		.slice(-120)
+		.join("");
 	return {
-		storyBeatId: target.id,
-		targetPath: `text/${textId}.md`,
-		systemPrompt: writerSystemPrompt(options.host ?? "engine"),
-		text: sections.join("\n\n"),
-		artifacts,
-		...(singleBeat(previous) ? { previousStoryBeatId: previous?.beatIds[0] as string } : {}),
-		...(singleBeat(next) ? { nextStoryBeatId: next?.beatIds[0] as string } : {}),
+		through,
+		seed,
+		sections: [
+			`## outgoing_story_text_boundary\n${outgoing.join("\n") || "（后文尚无正文）"}`,
+			`## immediate_story_text_input\n${incoming.join("\n")}`,
+		],
+	};
+}
+
+function estimate(text: string) {
+	return Math.ceil((estimateTextTokens(text) * Buffer.byteLength(text)) / Math.max(1, text.length));
+}
+
+/** 明确决定和接缝先占窗口，检索只分配余量。正文仅作本次参考，不注册新的复核依赖。 */
+export async function compileWriteContext(
+	candidate: ArtifactCandidate,
+	target: WriteTarget,
+	options: WriteContextOptions = {},
+): Promise<CompiledWriteContext> {
+	options.signal?.throwIfAborted();
+	const book = inspectStoryDesignCandidate(candidate).design;
+	const order = chaptersOf(candidate, book);
+	const at = writerChapterIndex(order, target);
+	const chapter = order[at] as ReadingChapter;
+	const beats = chapter.beatIds
+		.map((id) => book.story.beats.find((beat) => beat.id === id))
+		.filter((beat) => beat !== undefined);
+	const texts = textArtifacts(candidate);
+	const artifacts: ArtifactIdentity[] = [];
+	const passages: CompiledWriteContext["passages"] = [];
+	const { sections, references, aliases } = decisions(candidate, book, chapter, beats, artifacts, texts);
+	const seams = adjacent(order, at, texts, book.story.beats, options.selection, artifacts, passages);
+	const systemPrompt = writerSystemPrompt(options.host ?? "engine");
+	const opening = [systemPrompt, ...sections, ...seams.sections].join("\n\n");
+	// 留给工具、生成和会话的空间沿用委派预算，实际请求仍由 Pi 核算。
+	const remaining = options.contextWindow
+		? Math.floor(options.contextWindow * 0.6) - estimate(opening)
+		: Number.POSITIVE_INFINITY;
+	if (remaining < 0)
+		throw new AgentError(
+			"write_context_too_large",
+			"当前范围的明确决定与原文已超过写作窗口，请缩小选段或分段核对后再写。没有省略保护项。",
+		);
+	let available = Math.min(2400, remaining);
+	const prior = ["## prior_story_text"];
+	const priorTexts: StorySearchHit[] = [];
+	const seed =
+		[...beats.map((b) => b.title ?? ""), ...aliases, ...beats.map((b) => b.text)].join(" ").trim() || seams.seed;
+	const query = options.query?.trim() || Array.from(seed).slice(0, 240).join("");
+	if (seams.through && available > 0 && query) {
+		const result = await searchStoryCandidate(
+			candidate,
+			{ kind: "checkout", projectRevisionId: candidate.baseRevisionId },
+			{
+				query,
+				through: seams.through,
+				mode: options.mode ?? "lexical",
+				...(options.rerank ? { rerank: true } : {}),
+				limit: 12,
+			},
+			{
+				references,
+				...(options.reranker ? { reranker: options.reranker } : {}),
+				...(options.embedding ? { embedding: options.embedding } : {}),
+				...(options.projectId ? { projectId: options.projectId } : {}),
+				...(options.signal ? { signal: options.signal } : {}),
+			},
+		);
+		if (result.semantic === "unavailable") prior.push("本地语义检索不可用，仅按词和关联召回。");
+		if (result.rerank === "used") prior.push("已用本地精排，仍需核对原文。");
+		if (result.rerank === "unavailable") prior.push("本地精排不可用，保留原排序。");
+		if (result.rerank === "skipped") prior.push("可比较的片段不足，已跳过精排。");
+		for (const hit of result.hits) {
+			const { identity, path, excerptRange: range, excerpt } = hit;
+			const line = `### ${path} [${range.start},${range.end})（${hit.channels.join("+")}，历史原文，仅供核对）\n${excerpt}`;
+			const size = estimate(line);
+			if (size > available) continue;
+			available -= size;
+			const contentSha256 = sha256Hex(texts.get(identity.localId) ?? "");
+			prior.push(line);
+			priorTexts.push({ ...hit, contentSha256 });
+			passages.push({ identity, range, contentSha256 });
+			artifacts.push(identity);
+		}
+		if (priorTexts.length < result.hits.length) prior.push("其余候选未展开，可按问题补读。");
+	} else if (options.rerank) prior.push("没有可供精排的片段。");
+	if (!priorTexts.length)
+		prior.push(seams.through ? "未补入远处原文，不能据此判定没有关联。" : "（没有更早的相关正文）");
+	if (options.rescan && seams.through && (options.mode === "hybrid" || options.rerank)) {
+		const latest = await options.rescan();
+		options.signal?.throwIfAborted();
+		const targetFiles = (snapshot: ArtifactCandidate) =>
+			snapshot.artifacts.filter(
+				(item) => isTargetArtifactIdentity(item.identity) && item.identity.kind !== "review",
+			);
+		const after = new Map(targetFiles(latest).map((item) => [item.path, item.bytes]));
+		const before = targetFiles(candidate);
+		if (
+			latest.baseRevisionId !== candidate.baseRevisionId ||
+			before.length !== after.size ||
+			before.some((file) => !Buffer.from(file.bytes).equals(after.get(file.path) ?? new Uint8Array()))
+		)
+			throw new AgentError("search_input_changed", "读取写作依据期间稿本发生变化，请重新取材");
+	}
+	const previous = order[at - 1]?.beatIds;
+	const next = order[at + 1]?.beatIds;
+	return {
+		textId: chapter.id,
+		storyBeatIds: chapter.beatIds,
+		targetPath: `text/${chapter.id}.md`,
+		systemPrompt,
+		text: [...sections, prior.join("\n"), ...seams.sections].join("\n\n"),
+		artifacts: [...new Map(artifacts.map((item) => [artifactIdentityKey(item), item])).values()],
+		passages,
 		priorTexts,
-		hasCurrentText: currentText !== undefined,
+		hasCurrentText: texts.has(chapter.id),
+		...(previous?.length === 1 ? { previousStoryBeatId: previous[0] as string } : {}),
+		...(next?.length === 1 ? { nextStoryBeatId: next[0] as string } : {}),
 	};
 }
 

@@ -81,6 +81,56 @@ const texts = () => [
 	markdown("text/beat-0002.md", "约定那夜，二十艘火船一齐点火，冲进了曹营。"),
 ];
 
+test("赠剑改人，依赖事件、只依赖当时持有者和借景分别处理，复核不能复用旧状态", async () => {
+	const history = new FakeHistory();
+	const path = (id: string) => `outline/story/vol-0001/beat-${id}.md`;
+	const files = (holder: string, returned: boolean) => [
+		markdown(
+			"outline/story/index.yaml",
+			"schema_version: 2\nvolumes:\n  - id: vol-0001\n    title: 剑\n    beat_ids: [beat-gift, beat-back, beat-duel, beat-debt, beat-rain]\n",
+		),
+		markdown("world/characters/甲.md", "剑客"),
+		markdown("world/characters/乙.md", "剑客"),
+		markdown("world/resources/剑.md", "旧剑"),
+		markdown(path("gift"), `---\nchanges: {world: {剑.holder: ${holder}}}\n---\n赠剑给${holder}`),
+		markdown(path("back"), returned ? "---\nchanges: {world: {剑.holder: 甲}}\n---\n剑归甲。" : "雨。"),
+		markdown(path("duel"), "---\nuses_state: [剑.holder]\n---\n甲拔剑。"),
+		markdown(path("debt"), "---\nrefs: {beat: [beat-gift]}\n---\n感念赠剑之恩。"),
+		markdown(path("rain"), "下雨了。"),
+		...["duel", "debt", "rain"].map((id) => markdown(`text/beat-${id}.md`, `${id}。`)),
+	];
+	const commit = (...args: Parameters<typeof files>) => history.commit(files(...args));
+	const first = commit("甲", false);
+	const reviewed = history.candidate(first);
+	const scope = { kind: "texts" as const, textIds: ["beat-duel"] };
+	const digest = (c: ArtifactCandidate) =>
+		subjectDigests(c, reviewSubjectPaths(c, "text", scope)).get("text/beat-duel.md");
+	const states = async (r: string) =>
+		(await textCurrencies(history, r, history.candidate(r))).slice(-3).map((t) => t.state);
+	const second = commit("乙", false);
+	assert.deepEqual(await states(second), ["design-changed", "design-changed", "current"]);
+	assert.notEqual(digest(history.candidate(second)), digest(reviewed));
+	const third = commit("乙", true);
+	assert.deepEqual(await states(third), ["current", "design-changed", "current"]);
+	assert.equal(digest(history.candidate(third)), digest(reviewed));
+});
+
+test("章节重排会改变开放范围的适用性，只在阅读范围内触发复核", async () => {
+	const h = new FakeHistory();
+	const rev = (ids: string[]) =>
+		h.commit([
+			markdown("text/index.yaml", `chapters:\n${ids.map((id) => `  - id: chapter-${id}`).join("\n")}`),
+			markdown("intent/语气.md", "---\ntarget: {after_text_id: chapter-b}\n---\n改用第一人称。"),
+			...ids.map((id) => markdown(`text/chapter-${id}.md`, id)),
+		]);
+	rev(["a", "b", "c"]);
+	const r = rev(["b", "a", "c"]);
+	assert.deepEqual(
+		(await textCurrencies(h, r, h.candidate(r))).map((t) => t.state),
+		["current", "design-changed", "current"],
+	);
+});
+
 test("正文时效从历史派生：写成时的 Design 闭包没变就是 current，闭包里任一文件变了就是 design-changed，重写正文后重新起算", async () => {
 	const history = new FakeHistory();
 	const design = sampleWorkFiles();

@@ -566,17 +566,27 @@ export class LocalProjectService {
 	}
 
 	/** 缺省搜 checkout（含未提交的修改，与 Agent 的 `search` 同一份候选）；给 revisionId 搜那个已提交版本。 */
-	async search(request: StorySearchRequest, requested?: string): Promise<StorySearchResult> {
+	async search(
+		request: StorySearchRequest,
+		requested?: string | StoryChange,
+		signal?: AbortSignal,
+	): Promise<StorySearchResult> {
 		this.#requireOpen();
-		const candidate =
-			requested === undefined
-				? await this.checkoutCandidate()
-				: await this.#canon.snapshotForProject(this.projectId, requested);
-		return searchStoryCandidate(
-			candidate,
-			{ kind: "project_revision", projectRevisionId: candidate.baseRevisionId },
-			request,
-		);
+		const read = async () => {
+			if (requested === undefined) return this.checkoutCandidate();
+			if (typeof requested === "string") return this.#canon.snapshotForProject(this.projectId, requested);
+			const { candidate, head } = await this.#planChange(requested);
+			validateStoryProjectCandidate(candidate, head);
+			return candidate;
+		};
+		const candidate = await read();
+		const kind =
+			requested === undefined ? "checkout" : typeof requested === "string" ? "project_revision" : "preview";
+		return searchStoryCandidate(candidate, { kind, projectRevisionId: candidate.baseRevisionId }, request, {
+			projectId: this.projectId,
+			...(signal ? { signal } : {}),
+			...(kind !== "project_revision" ? { rescan: read } : {}),
+		});
 	}
 
 	async exportRevision(revisionId?: string): Promise<OpenPackageFile[]> {

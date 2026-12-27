@@ -21,6 +21,8 @@
 		"test": "node --import tsx --test packages/story/test/*.test.ts packages/runtime/test/*.test.ts packages/sdk/test/*.test.ts apps/cli/test/*.test.ts apps/workbench/test/*.test.ts scripts/*.test.mjs",
 		"generate:constitution": "node scripts/generate-constitution.mjs",
 		"check:constitution": "node scripts/generate-constitution.mjs --check",
+		"install:embedding": "node --use-env-proxy scripts/install-story-model.mjs",
+		"install:reranker": "node --use-env-proxy scripts/install-story-model.mjs --reranker",
 		"generate:story-language": "node scripts/generate-story-language.mjs",
 		"check:story-language": "node scripts/generate-story-language.mjs --check",
 		"generate:host-files": "node scripts/generate-host-files.mjs",
@@ -52,6 +54,7 @@
 	},
 	"allowScripts": {
 		"esbuild@0.28.2": true,
+		"onnxruntime-node@1.31.1": false,
 		"fsevents@2.3.3": true,
 		"protobufjs@7.6.6": false
 	}

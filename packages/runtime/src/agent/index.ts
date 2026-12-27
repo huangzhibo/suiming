@@ -60,5 +60,6 @@ export {
 	checkStoryText,
 	compileWriteContext,
 	type StoryTextCheck,
-	type WriteContextTextSelection,
+	type WriteContextOptions,
+	type WriteTarget,
 } from "./write-context.js";

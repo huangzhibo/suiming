@@ -774,23 +774,51 @@ export async function runSuimCli(argv: readonly string[], io: SuimCliIo): Promis
 		.option("--source <sourceId>")
 		.option("--limit <count>", "最多返回几条命中", (value) => Number(value))
 		.option("--revision <id>", "查这个已提交版本，不查作品目录")
+		.option("--preview <file>", "查这份改稿 JSON 产生的试写")
+		.option("--mode <mode>", "literal 查原文，lexical 查词与标识（默认），hybrid 加本地语义")
+		.option("--rerank", "对召回的候选做本地精排，逐字查找跳过")
+		.option("--through <id>", "只查至此章的正文")
+		.option("--end <n>", "截止章内保留开头几个 Unicode 码点", Number)
 		.action(
-			async (query: string, options: { kind?: string[]; source?: string; limit?: number; revision?: string }) => {
+			async (
+				query: string,
+				options: {
+					kind?: string[];
+					source?: string;
+					limit?: number;
+					revision?: string;
+					preview?: string;
+					mode?: string;
+					rerank?: boolean;
+					through?: string;
+					end?: number;
+				},
+			) => {
 				await execute("read.search", () =>
-					withProject(projectPath(program), (service) =>
-						service.search(
+					withProject(projectPath(program), async (service) => {
+						const { mode, through, end, preview, revision } = options;
+						if (mode !== undefined && mode !== "literal" && mode !== "lexical" && mode !== "hybrid")
+							throw new ArtifactError("invalid_cli_usage", "--mode 可选 literal、lexical 或 hybrid");
+						if (end !== undefined && !through)
+							throw new ArtifactError("invalid_cli_usage", "--end 需要同时指定 --through");
+						if (preview && revision)
+							throw new ArtifactError("invalid_cli_usage", "--preview 与 --revision 只能选一个");
+						const scope = preview
+							? await readStoryChange(io.cwd(), preview, {}, await service.refreshHead())
+							: revision;
+						return service.search(
 							{
 								query,
-								namespace:
-									options.source === undefined
-										? { kind: "target" }
-										: { kind: "source", sourceId: options.source },
-								...(options.kind === undefined ? {} : { kinds: options.kind }),
+								...(mode ? { mode } : {}),
+								...(options.rerank ? { rerank: true } : {}),
+								...(options.source ? { sourceId: options.source } : {}),
+								...(options.kind ? { kinds: options.kind } : {}),
 								...(options.limit === undefined ? {} : { limit: options.limit }),
+								...(through ? { through: { textId: through, ...(end === undefined ? {} : { end }) } } : {}),
 							},
-							options.revision,
-						),
-					),
+							scope,
+						);
+					}),
 				);
 			},
 		);
@@ -799,41 +827,70 @@ export async function runSuimCli(argv: readonly string[], io: SuimCliIo): Promis
 	context
 		.command("compile")
 		.description(
-			"为一次任务编译按需裁剪的 Context（write:<beat-id>、design、design:state:<beat-id>:before|changes|after[:character|resource|contract:<id>]、design:character:<id>[:at:<beat-id>]、design:family:<id>、design:volume:<id>、source:read:<source-id>[:<start>:<end>]、review:design、review:text[:<chapter-id>,...|:<beat-id>,...]、review:source:<source-id>）；读作品目录（含未提交的修改，与 Agent 拿到的同一份），输入按路径引用作品文件",
+			"为一次任务编译按需裁剪的 Context（write:<beat-id|chapter-id>、write-text:<text-id>、design、design:state:<beat-id>:before|changes|after[:character|resource|contract:<id>]、design:character:<id>[:at:<beat-id>]、design:family:<id>、design:volume:<id>、source:read:<source-id>[:<start>:<end>]、review:design、review:text[:<chapter-id>,...|:<beat-id>,...]、review:source:<source-id>）；读作品目录（含未提交的修改，与 Agent 拿到的同一份），输入按路径引用作品文件",
 		)
 		.argument("<task>")
 		.option("--output <path>", "同时把输入文本写到这个文件")
 		.option("--revision <id>", "按这个已提交版本编译，不读作品目录")
-		.action(async (task: string, options: { output?: string; revision?: string }) => {
-			await execute("context.compile", () =>
-				withProject(projectPath(program), async (service) => {
-					const compiled = await compileHostContext(
-						service,
-						task,
-						options.revision === undefined ? {} : { revisionId: options.revision },
-					);
-					let outputPath: string | undefined;
-					if (options.output !== undefined) {
-						outputPath = resolve(io.cwd(), options.output);
-						await mkdir(dirname(outputPath), { recursive: true });
-						await writeFile(outputPath, compiled.text);
-					}
-					return {
-						projectId: service.projectId,
-						revisionId: compiled.revisionId,
-						task: compiled.task,
-						systemPrompt: compiled.systemPrompt,
-						text: compiled.text,
-						artifacts: compiled.artifacts,
-						...(outputPath === undefined ? {} : { outputPath }),
-						...(compiled.write === undefined ? {} : { write: compiled.write }),
-						...(compiled.review === undefined ? {} : { review: compiled.review }),
-						...(compiled.design === undefined ? {} : { design: compiled.design }),
-						...(compiled.source === undefined ? {} : { source: compiled.source }),
-					};
-				}),
-			);
-		});
+		.option("--query <question>", "写作时回查的旧事或问题")
+		.option("--mode <mode>", "写作回查用 lexical 或 hybrid")
+		.option("--rerank", "对回查的原文候选做本地精排")
+		.option("--selection <start:end>", "章内码点区间，起止相等为插入点")
+		.action(
+			async (
+				task: string,
+				options: {
+					output?: string;
+					revision?: string;
+					query?: string;
+					mode?: string;
+					rerank?: boolean;
+					selection?: string;
+				},
+			) => {
+				await execute("context.compile", () =>
+					withProject(projectPath(program), async (service) => {
+						const { mode, query, selection, rerank } = options;
+						if ((mode || query || selection || rerank) && !/^write(?:-text)?:/u.test(task))
+							throw new ArtifactError(
+								"invalid_cli_usage",
+								"--mode、--query、--rerank 和 --selection 只用于写作依据",
+							);
+						if (mode !== undefined && mode !== "hybrid" && mode !== "lexical")
+							throw new ArtifactError("invalid_cli_usage", "写作回查可用 hybrid 或 lexical");
+						if (selection !== undefined && !/^\d+:\d+$/u.test(selection))
+							throw new ArtifactError("invalid_cli_usage", "请用 --selection 起点:终点 指定选段");
+						const [start, end] = (selection ?? "").split(":").map(Number);
+						const compiled = await compileHostContext(service, task, {
+							...(options.revision ? { revisionId: options.revision } : {}),
+							...(mode ? { mode } : {}),
+							...(query ? { query } : {}),
+							...(rerank ? { rerank } : {}),
+							...(selection ? { selection: { start: start as number, end: end as number } } : {}),
+						});
+						let outputPath: string | undefined;
+						if (options.output !== undefined) {
+							outputPath = resolve(io.cwd(), options.output);
+							await mkdir(dirname(outputPath), { recursive: true });
+							await writeFile(outputPath, compiled.text);
+						}
+						return {
+							projectId: service.projectId,
+							revisionId: compiled.revisionId,
+							task: compiled.task,
+							systemPrompt: compiled.systemPrompt,
+							text: compiled.text,
+							artifacts: compiled.artifacts,
+							...(outputPath === undefined ? {} : { outputPath }),
+							...(compiled.write === undefined ? {} : { write: compiled.write }),
+							...(compiled.review === undefined ? {} : { review: compiled.review }),
+							...(compiled.design === undefined ? {} : { design: compiled.design }),
+							...(compiled.source === undefined ? {} : { source: compiled.source }),
+						};
+					}),
+				);
+			},
+		);
 
 	const text = program.command("text").description("对当前 checkout 里的 StoryText 做确定性检查");
 	text

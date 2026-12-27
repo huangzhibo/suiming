@@ -215,8 +215,9 @@ export function DocumentGroup({ groupId, first, last }: { groupId: string; first
 		const reveal = view.reveal;
 		if (!reveal || !("quote" in reveal) || view.edit !== "read" || editPath !== reveal.path || !reveal.quote) return;
 		const body = stripFrontmatter(buffer);
-		const start = body.indexOf(reveal.quote);
-		if (start < 0 || start !== body.lastIndexOf(reveal.quote)) return;
+		const start = reveal.sourceStart ?? body.indexOf(reveal.quote);
+		if (start < 0 || !body.startsWith(reveal.quote, start)) return;
+		if (reveal.sourceStart === undefined && start !== body.lastIndexOf(reveal.quote)) return;
 		const span = paragraphSpans(body).find((p) => p.end >= start + reveal.offset);
 		if (!span) return;
 		const frame = requestAnimationFrame(() => {

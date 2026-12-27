@@ -55,6 +55,7 @@ export interface TaskHandle {
 	telemetryContext?: TelemetryContext;
 	/** 根 Agent 的 handle 上是 sessionId。 */
 	taskId: string;
+	projectId: string;
 	env: ConfinedExecutionEnv;
 	scan: CandidateScanner;
 	compact(instructions: string): Promise<void>;
@@ -76,6 +77,8 @@ export interface TaskSpec {
 	readable?: (logicalPath: string) => boolean;
 	systemPrompt: string;
 	prompt: string;
+	/** 隔离初读用 Pi 的 onYield 翻页。每次输入已含读者自己的前文笔记，之前的页不再交给模型。 */
+	nextReadingPage?(impression: string): string | undefined;
 	maxTurns?: number;
 	tools(handle: TaskHandle): StoryTool[];
 	/** 提交工具校验通过后写入 Pi 工具结果的值；返回 undefined 表示没有提交。 */
@@ -278,6 +281,7 @@ export class StorySession {
 		});
 		return {
 			taskId: id,
+			projectId: this.projectPort.projectId,
 			env,
 			scan: async () => {
 				const candidate = await this.scan();

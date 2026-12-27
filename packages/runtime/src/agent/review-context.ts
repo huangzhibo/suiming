@@ -1,4 +1,5 @@
 import type { ReviewScope as ReviewSubject } from "@suiming/story";
+import { readingBasis } from "../artifact/beat-design.js";
 import { designContextSelections, renderArtifacts, renderDesign } from "../artifact/design-frame.js";
 import { ArtifactError } from "../artifact/errors.js";
 import { isTargetArtifactIdentity } from "../artifact/identity.js";
@@ -260,13 +261,24 @@ export function compileReviewContext(input: ReviewContextInput): CompiledReviewC
 	);
 	textPaths.add("text/index.yaml");
 	const styles = (scanned: ArtifactCandidate) =>
-		selectedStyleEvidence(scanned, inspectStoryDesignCandidate(scanned).design, storyBeatIds);
+		selectedStyleEvidence(scanned, inspectStoryDesignCandidate(scanned).design, storyBeatIds, textIds);
 	const styleEvidence = styles(candidate);
+	const book = inspectStoryDesignCandidate(candidate).design;
+	const basis = readingBasis(book, chaptersOf(candidate, book));
+	const inputs = textIds.flatMap((id) =>
+		basis
+			.inputs(id)
+			.map(
+				(item) =>
+					`- ${id} / ${item.beatId} 进入时 · ${item.scope} ${item.subject}.${item.property} = ${item.value === null ? "未知" : JSON.stringify(item.value)}`,
+			),
+	);
+	const prerequisites = inputs.length ? `\n\n# 声明的必要状态（按事件与阅读顺序分别重放）\n${inputs.join("\n")}` : "";
 	return {
 		layer: "text",
 		subject: scope.kind === "book" ? { kind: "book" } : { kind: "texts", textIds },
 		systemPrompt: reviewerSystemPrompt("text", input.host),
-		prompt: `审查范围：${scope.kind}\n正文：${textIds.join(", ")}\nStoryBeat：${storyBeatIds.join(", ")}\n\n# 当前 Design\n\n${renderDesign(candidate)}${styleEvidence.length === 0 ? "" : `\n\n# Intent 选中的风格证据（表达证据，不是作品事实）\n\n${renderArtifacts(styleEvidence)}`}${order === undefined ? "" : `\n\n# 阅读目录\n\n${renderArtifacts([order])}`}\n\n# 范围内正文（按阅读顺序）\n\n${renderTexts(candidate, textIds)}${renderNeighbors(neighbors)}`,
+		prompt: `审查范围：${scope.kind}\n正文：${textIds.join(", ")}\nStoryBeat：${storyBeatIds.join(", ")}${prerequisites}\n\n# 当前 Design\n\n${renderDesign(candidate)}${styleEvidence.length === 0 ? "" : `\n\n# Intent 选中的风格证据（表达证据，不是作品事实）\n\n${renderArtifacts(styleEvidence)}`}${order === undefined ? "" : `\n\n# 阅读目录\n\n${renderArtifacts([order])}`}\n\n# 范围内正文（按阅读顺序）\n\n${renderTexts(candidate, textIds)}${renderNeighbors(neighbors)}`,
 		artifacts: (scanned) => [
 			...designContextSelections(scanned),
 			...styles(scanned).map((artifact) => ({ identity: artifact.identity })),

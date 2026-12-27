@@ -1,0 +1,105 @@
+import { createHash } from "node:crypto";
+import { mkdir } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+import { sha256Hex } from "@suiming/story";
+
+import { embeddingDirectory, embeddingFiles } from "./story-retrieval-files.js";
+import { localModel } from "./story-retrieval-model.js";
+
+/** 只编码已授权的字符串。模型拿不到文件路径、项目服务或网络工具。 */
+export interface StoryEmbedder {
+	encode(texts: readonly string[], kind: "query" | "passage", signal?: AbortSignal): Promise<Float32Array[]>;
+}
+
+const loadModel = localModel(embeddingDirectory, embeddingFiles);
+const version = [...Object.values(embeddingFiles), "cls-single-1"].join("/");
+
+async function encodeOne(model: Awaited<ReturnType<typeof loadModel>>, text: string) {
+	const tokens = model.tokenizer.encode(text).ids;
+	if (tokens.length > 512) tokens.splice(511, tokens.length - 512);
+	const output = (await model.run(tokens)).last_hidden_state;
+	if (
+		!(output?.data instanceof Float32Array) ||
+		output.dims[0] !== 1 ||
+		output.dims[1] !== tokens.length ||
+		output.dims[2] !== 512
+	)
+		throw new Error("Unexpected BGE output");
+	return output.data.slice(0, 512);
+}
+
+// 只在可丢弃的本机缓存中保存向量。它没有路径或文本，检索永远从当次可见原文枚举键。
+async function vectorCache(projectId: string): Promise<DatabaseSync | undefined> {
+	const dir = join(homedir(), ".suiming", "cache", "passages");
+	let db: DatabaseSync | undefined;
+	try {
+		await mkdir(dir, { recursive: true, mode: 0o700 });
+		const { DatabaseSync } = await import("node:sqlite");
+		db = new DatabaseSync(join(dir, `${sha256Hex(projectId)}.sqlite`));
+		db.exec("CREATE TABLE IF NOT EXISTS vectors (id TEXT PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID");
+		return db;
+	} catch {
+		db?.close();
+		return undefined;
+	}
+}
+
+// 缓存行连同键校验，等长损坏或错配也只会触发重算。
+function checksum(key: string, vector: Uint8Array) {
+	return createHash("sha256").update(key).update(vector).digest();
+}
+function unpack(key: string, value: unknown) {
+	if (!(value instanceof Uint8Array) || value.length !== 32 + 512 * 4) return;
+	const data = value.subarray(32);
+	if (!checksum(key, data).equals(value.subarray(0, 32))) return;
+	return new Float32Array(Uint8Array.from(data).buffer);
+}
+
+export function localStoryEmbedder(projectId?: string): StoryEmbedder {
+	return {
+		async encode(texts, kind, signal) {
+			if (!texts.length) return [];
+			signal?.throwIfAborted();
+			const model = await loadModel();
+			const db = kind === "passage" && projectId ? await vectorCache(projectId) : undefined;
+			try {
+				const lookup = db?.prepare("SELECT value FROM vectors WHERE id=?");
+				const save = db?.prepare("INSERT OR REPLACE INTO vectors VALUES (?,?)");
+				const pending = new Map<string, Float32Array>();
+				const flush = () => {
+					if (!db || !save || !pending.size) return;
+					// 一次事务写一批，推理与等待期间不占写锁。
+					db.exec("BEGIN IMMEDIATE");
+					for (const [key, vector] of pending) {
+						const raw = new Uint8Array(vector.buffer, vector.byteOffset, vector.byteLength);
+						save.run(key, Buffer.concat([checksum(key, raw), raw]));
+					}
+					db.exec("COMMIT");
+					pending.clear();
+				};
+				const result: Float32Array[] = [];
+				for (const text of texts) {
+					signal?.throwIfAborted();
+					const key = sha256Hex(`${version}\n${text}`);
+					let vector = pending.get(key) ?? unpack(key, lookup?.get(key)?.value);
+					if (!vector) {
+						vector = await encodeOne(
+							model,
+							kind === "query" ? `为这个句子生成表示以用于检索相关文章：${text}` : text,
+						);
+						signal?.throwIfAborted();
+						if (save) pending.set(key, vector);
+						if (pending.size >= 32) flush();
+					}
+					result.push(vector);
+				}
+				flush();
+				return result;
+			} finally {
+				db?.close();
+			}
+		},
+	};
+}

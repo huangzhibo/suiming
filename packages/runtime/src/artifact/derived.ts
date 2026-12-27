@@ -6,9 +6,10 @@ import {
 	parseYaml,
 	type ReviewFile,
 	sha256Buffer,
+	sha256Hex,
 	TARGET_DESIGN_KINDS,
 } from "@suiming/story";
-import { beatDesign } from "./beat-design.js";
+import { beatDesign, readingBasis } from "./beat-design.js";
 import { codePointCount } from "./code-points.js";
 import { ArtifactError } from "./errors.js";
 import { isSourceArtifactIdentity, isTargetArtifactIdentity } from "./identity.js";
@@ -51,14 +52,7 @@ export async function writtenAtMap(reader: RevisionHistoryReader, head: string):
 	return written;
 }
 
-/**
- * 一个 Beat 的 Design 闭包，即「Design 变了会不会影响这份正文」的边界：Writer 写它时读到的那部分 Design
- * （`beatDesign`，Write Context 照同一份装入），再加 story index（只按这个 Beat 的那一段比，见 `indexEntry`）。
- * 同卷别的 Beat、没碰到的 Contract 与 Intent 不在里面：原先借用 Design Frame，Frame 载入整卷 Beat 与全部 Contract、
- * Intent，同卷任何一节一改，整卷正文都被标成 design-changed，长篇里信号就淹没了（2026-10-04 改）。
- * 别的 Beat 的 `changes` 会改变这节进入时的硬状态，这里按文件比、不算进来；人物已死仍被引用这类由 Checker 报。
- * Design 绑不上、或这个 Beat 已经不在 Design 里时退回整个 Design。
- */
+/** 必须复核的设计文件。时点依赖直接比较值，回读取材不在此列。 */
 export function designClosurePaths(candidate: ArtifactCandidate, storyBeatId: string): string[] {
 	const design = boundDesignOf(candidate);
 	if (design === undefined) return designPaths(candidate).sort();
@@ -67,6 +61,7 @@ export function designClosurePaths(candidate: ArtifactCandidate, storyBeatId: st
 	const read = beatDesign(design, beat);
 	const paths = new Set<string>([
 		beat.path,
+		...read.prerequisites.map((item) => item.path),
 		...read.identities.map((item) => item.entry.path),
 		...read.world.map((entry) => entry.path),
 		...read.contracts.map((item) => item.contract.path),
@@ -96,18 +91,20 @@ function boundDesignOf(candidate: ArtifactCandidate): BoundDesign | undefined {
 	return design ?? undefined;
 }
 
-/** 正文引用的情节决定硬依赖。没有情节映射的纯原稿只受全书写作要求约束。 */
+/** 章节与情节的映射也是创作决定。 */
 function mappedBeats(candidate: ArtifactCandidate, textId: string) {
 	return chaptersOf(candidate, boundDesignOf(candidate)).find((item) => item.id === textId)?.beatIds ?? [];
 }
+function basisOf(candidate: ArtifactCandidate) {
+	const book = boundDesignOf(candidate);
+	return book ? readingBasis(book, chaptersOf(candidate, book)) : undefined;
+}
 function textDesignPaths(candidate: ArtifactCandidate, textId: string) {
-	const ids = mappedBeats(candidate, textId);
-	if (ids.length) return [...new Set(ids.flatMap((id) => designClosurePaths(candidate, id)))];
-	return (
-		boundDesignOf(candidate)
-			?.intents.filter((intent) => intent.target.kind === "book")
-			.map((intent) => intent.path) ?? []
-	);
+	const paths = mappedBeats(candidate, textId).flatMap((id) => designClosurePaths(candidate, id));
+	const core = boundDesignOf(candidate)?.world.find((item) => item.id === "core");
+	if (core) paths.push(core.path);
+	for (const intent of basisOf(candidate)?.intents.get(textId) ?? []) paths.push(intent.path);
+	return [...new Set(paths)];
 }
 export interface TextCurrency {
 	textId: string;
@@ -211,8 +208,22 @@ export async function textCurrency(
 	if (writtenAt === undefined) return { textId, state: "uncommitted", changed: [] };
 	const then = await snapshotOf(reader, shared, writtenAt);
 	if (!boundDesignOf(then) || !boundDesignOf(candidate)) return { textId, state: "unknown", writtenAt, changed: [] };
-	const closure = new Set([...textDesignPaths(candidate, textId), ...textDesignPaths(then, textId)]);
-	let changed = await changedBetween(reader, shared, writtenAt, head, closure);
+	const oldPaths = new Set(textDesignPaths(then, textId));
+	const currentPaths = new Set(textDesignPaths(candidate, textId));
+	const closure = new Set([...currentPaths, ...oldPaths]);
+	const reasons = new Set(await changedBetween(reader, shared, writtenAt, head, closure));
+	for (const file of closure) if (oldPaths.has(file) !== currentPaths.has(file)) reasons.add(file);
+	// 一个章节可以对应多个情节，只点名进入值确实变化的使用处。
+	const inputs = (snapshot: ArtifactCandidate) =>
+		Map.groupBy(basisOf(snapshot)?.inputs(textId) ?? [], (item) => item.beatId);
+	const oldInputs = inputs(then);
+	const currentInputs = inputs(candidate);
+	for (const id of new Set([...oldInputs.keys(), ...currentInputs.keys()])) {
+		if (JSON.stringify(oldInputs.get(id)) === JSON.stringify(currentInputs.get(id))) continue;
+		const event = boundDesignOf(candidate)?.story.beats.find((b) => b.id === id);
+		if (event) reasons.add(event.path);
+	}
+	let changed = [...reasons];
 	const ids = mappedBeats(candidate, textId);
 	if (JSON.stringify(ids) !== JSON.stringify(mappedBeats(then, textId))) changed.push("text/index.yaml");
 	const indexPath = candidate.artifacts.find(
@@ -382,7 +393,12 @@ export function subjectDigests(candidate: ArtifactCandidate, paths: readonly str
 	const digests = new Map<string, string>();
 	for (const path of paths) {
 		const bytes = byPath.get(path);
-		if (bytes !== undefined) digests.set(path, `sha256:${sha256Buffer(bytes)}`);
+		if (!bytes) continue;
+		const id = /^text\/(.+)\.md$/u.exec(path)?.[1];
+		const inputs = id ? basisOf(candidate)?.inputs(id) : undefined;
+		const content = sha256Buffer(bytes);
+		// 正文主体还绑定它声明依赖的进入值，换过持有者的审稿不能复用。
+		digests.set(path, `sha256:${inputs?.length ? sha256Hex(JSON.stringify([content, inputs])) : content}`);
 	}
 	return digests;
 }

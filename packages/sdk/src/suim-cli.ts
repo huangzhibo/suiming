@@ -3,6 +3,7 @@ import {
 	checkDiagnosticSchema,
 	checkSummarySchema,
 	commitResultSchema,
+	identitySchema,
 	releaseSummarySchema,
 	reviewLayerSchema,
 	reviewSummarySchema,
@@ -12,7 +13,7 @@ import {
 	sessionSummarySchema,
 	taskSummarySchema,
 } from "./domain-schema.js";
-import { readingSampleSchema } from "./reading.js";
+import { readingSampleSchema, searchResultSchema } from "./reading.js";
 import { type SessionEvent, SessionEventSchema } from "./run-event.js";
 import { adoptedChangeSchema, changePreviewSchema } from "./story-change.js";
 
@@ -56,21 +57,6 @@ export const SUIM_CLI_COMMANDS = [
 export type SuimCliCommand = (typeof SUIM_CLI_COMMANDS)[number];
 
 const commandLiterals = Type.Union(SUIM_CLI_COMMANDS.map((command) => Type.Literal(command)));
-const namespaceSchema = Type.Union([
-	Type.Object({ kind: Type.Literal("target") }, { additionalProperties: false }),
-	Type.Object(
-		{ kind: Type.Literal("source"), sourceId: Type.String({ minLength: 1 }) },
-		{ additionalProperties: false },
-	),
-]);
-const identitySchema = Type.Object(
-	{
-		namespace: namespaceSchema,
-		kind: Type.String({ minLength: 1 }),
-		localId: Type.String({ minLength: 1 }),
-	},
-	{ additionalProperties: false },
-);
 const diffSideSchema = Type.Object(
 	{
 		path: Type.String({ minLength: 1 }),
@@ -231,39 +217,7 @@ export const SuimCliExportDataSchema = Type.Object(
 	{ additionalProperties: false },
 );
 
-export const SuimCliSearchDataSchema = Type.Object(
-	{
-		basis: Type.Object(
-			{
-				kind: Type.Literal("project_revision"),
-				projectRevisionId: Type.String({ minLength: 1 }),
-			},
-			{ additionalProperties: false },
-		),
-		query: Type.String({ minLength: 1 }),
-		hits: Type.Array(
-			Type.Object(
-				{
-					identity: identitySchema,
-					path: Type.String({ minLength: 1 }),
-					artifactVersionId: Type.Optional(Type.String({ minLength: 1 })),
-					contentSha256: Type.String({ pattern: "^[a-f0-9]{64}$" }),
-					match: Type.Union([Type.Literal("content"), Type.Literal("identity")]),
-					matchedTerms: Type.Array(Type.String({ minLength: 1 })),
-					range: Type.Optional(
-						Type.Object(
-							{ start: Type.Integer({ minimum: 0 }), end: Type.Integer({ minimum: 1 }) },
-							{ additionalProperties: false },
-						),
-					),
-					score: Type.Number(),
-				},
-				{ additionalProperties: false },
-			),
-		),
-	},
-	{ additionalProperties: false },
-);
+export const SuimCliSearchDataSchema = searchResultSchema;
 
 const codePointSpanSchema = Type.Tuple([Type.Integer({ minimum: 0 }), Type.Integer({ minimum: 0 })]);
 const sourceCoverageSchema = Type.Object(
@@ -365,6 +319,7 @@ const releaseStateSchema = Type.Union([
 
 const contextArtifactPathSchema = Type.Object(
 	{
+		contentSha256: Type.Optional(Type.String({ pattern: "^[a-f0-9]{64}$" })),
 		path: Type.String({ minLength: 1 }),
 		range: Type.Optional(
 			Type.Object(
@@ -499,6 +454,8 @@ export const SuimCliDesignImpactDataSchema = Type.Object(
 				),
 				storyBeatIds: Type.Array(Type.String({ minLength: 1 })),
 				dependentStoryBeatIds: Type.Array(Type.String({ minLength: 1 })),
+				stateConsumerIds: Type.Array(Type.String({ minLength: 1 })),
+				textIds: Type.Array(Type.String({ minLength: 1 })),
 				characterIds: Type.Array(Type.String({ minLength: 1 })),
 				placeIds: Type.Array(Type.String({ minLength: 1 })),
 				resourceIds: Type.Array(Type.String({ minLength: 1 })),

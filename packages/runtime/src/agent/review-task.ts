@@ -75,7 +75,7 @@ function layerTools(handle: TaskHandle, compiled: CompiledReviewContext): StoryT
 	// 设计与正文的 Reviewer 也查得到 Story Language（2026-10-19）：此前只有 Source 层有，「每类文件该写什么」的规范 Reviewer 读不到
 	return [
 		...fileTools(handle.env, "read"),
-		searchTool(handle.scan),
+		searchTool(handle.scan, handle.projectId),
 		checkTool(handle.scan),
 		frameTool(handle.scan),
 		storyGuideTool(),

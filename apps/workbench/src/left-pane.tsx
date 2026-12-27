@@ -1,11 +1,17 @@
+import type { StorySearchResult } from "@suiming/sdk";
+import { useMutation } from "@tanstack/react-query";
 import { ArrowDownWideNarrow, BookPlus, ChevronRight, ChevronsUpDown, Hash, LocateFixed, Search } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { invoke } from "./bridge.js";
 import {
 	type Book,
 	CANDIDATE_TITLE,
 	CANDIDATE_VERSION,
+	filePage,
 	issuePage,
 	KIND_LABEL,
 	pageKind,
@@ -13,6 +19,7 @@ import {
 	type ReviewReport,
 	reviewsFor,
 	shortId,
+	stripFrontmatter,
 	versionPage,
 } from "./model.js";
 import { verdictLabel } from "./review-verdict.js";
@@ -513,7 +520,23 @@ export function SourcesPane({ book, reviews, page, open }: PaneProps) {
 	);
 }
 
-/** 搜索：按标题、id 与路径匹配全部作品文件。 */
+type Passage = StorySearchResult["hits"][number];
+
+function preview(hit: Passage) {
+	const text = Array.from(hit.excerpt);
+	const focus = (hit.range?.start ?? hit.excerptRange.start) - hit.excerptRange.start;
+	const start = Math.max(0, focus - 20);
+	return (
+		(start ? "…" : "") +
+		text
+			.slice(start, start + 100)
+			.join("")
+			.trim() +
+		(start + 100 < text.length ? "…" : "")
+	);
+}
+
+/** 标题和路径只在前端匹配。原文与情节按需发起，不在每次输入或刷新工作区时索引全书。 */
 export function SearchPane({
 	book,
 	page,
@@ -521,6 +544,42 @@ export function SearchPane({
 	query,
 	setQuery,
 }: PaneProps & { query: string; setQuery(value: string): void }) {
+	const { layout, projectId, setNotice } = useWorkspace();
+	const [rerank, setRerank] = useState(false);
+	const search = useMutation({
+		mutationFn: (mode: "literal" | "hybrid") =>
+			invoke("read.search", {
+				query: mode === "literal" ? query : query.trim(),
+				kinds: ["story-text"],
+				mode,
+				...(mode === "hybrid" && rerank ? { rerank } : {}),
+				limit: 12,
+				expectedProjectId: projectId,
+			}),
+		retry: false,
+	});
+	const result =
+		search.data?.query === (search.variables === "literal" ? query : query.trim()) ? search.data : undefined;
+	const reveal = async (hit: Passage) => {
+		try {
+			const file = await invoke("workspace.file.read", { path: hit.path, expectedProjectId: projectId });
+			if (file.sha256 !== hit.contentSha256) throw new Error("原文已变化，请重新搜索");
+			if (layout.documents[hit.path] && layout.documents[hit.path]?.content !== file.content)
+				throw new Error("这章还有未保存的修改，命中来自磁盘上的工作稿。");
+			const prefix = Array.from(file.content).slice(0, hit.excerptRange.start).join("");
+			const sourceStart = prefix.length - (file.content.length - stripFrontmatter(file.content).length);
+			const offset = Array.from(hit.excerpt)
+				.slice(0, (hit.range?.start ?? hit.excerptRange.start) - hit.excerptRange.start)
+				.join("").length;
+			open(filePage(hit.path), {
+				edit: "read",
+				beatView: "text",
+				reveal: { id: crypto.randomUUID(), path: hit.path, quote: hit.excerpt, sourceStart, offset },
+			});
+		} catch (error) {
+			setNotice({ tone: "warn", text: error instanceof Error ? error.message : String(error) });
+		}
+	};
 	const needle = query.trim().toLowerCase();
 	const files = book.data.files.filter((file) => file.kind !== "story-index");
 	const [expanded, setExpanded] = useState({ query, limit: 60 });
@@ -538,23 +597,123 @@ export function SearchPane({
 						aria-label="搜索作品"
 						data-search-input
 						onKeyDown={navigateSearch}
-						placeholder="搜索标题、人物、读者期待…"
+						placeholder="搜标题、原句或情节…"
 						value={query}
 						autoFocus
 						className="h-6 min-w-0 flex-1 border-0 bg-transparent px-0 text-xs shadow-none focus-visible:ring-0"
-						onChange={(event) => setQuery(event.target.value)}
+						onChange={(event) => {
+							search.reset();
+							setQuery(event.target.value);
+						}}
 					/>
 				</div>
 			</PanelToolbar>
-			<List>
-				<div className="group-head">
-					<span>
-						{results.length < matches.length
-							? `已显示 ${results.length} / ${matches.length} 个结果`
-							: `${results.length} 个结果`}
-						{!needle && " · 输入关键词查找全部作品"}
-					</span>
+			{needle && (
+				<div className="flex items-center gap-2 px-2.5 pb-2">
+					<Button
+						size="xs"
+						variant="outline"
+						className="flex-1"
+						disabled={search.isPending}
+						onClick={() => search.mutate("literal")}
+					>
+						查原句
+					</Button>
+					<Button
+						size="xs"
+						variant="outline"
+						className="flex-1"
+						disabled={search.isPending}
+						onClick={() => search.mutate("hybrid")}
+					>
+						找情节
+					</Button>
+					<Hint side="bottom" content="仅用于找情节。用本地模型逐段比较候选，会增加等待时间。">
+						<Label className="gap-1 text-xs text-muted-foreground">
+							<Switch size="sm" checked={rerank} disabled={search.isPending} onCheckedChange={setRerank} />
+							精排
+						</Label>
+					</Hint>
 				</div>
+			)}
+			<List>
+				{search.isPending && (
+					<p className="side-note" role="status">
+						{search.variables === "literal"
+							? "正在查找原句…"
+							: rerank
+								? "正在本机查找并精排…"
+								: "正在查找，首次在本机处理正文需要一些时间…"}
+					</p>
+				)}
+				{search.error && (
+					<p className="side-note" role="alert">
+						{search.error.message}
+					</p>
+				)}
+				{result && (
+					<>
+						<Head label="已保存的工作稿" note={`${result.hits.length} 段`} />
+						<p className="side-note" role="status">
+							{result.semantic === "unavailable"
+								? "本地语义模型不可用，仅按词查找。"
+								: result.semantic === "used"
+									? "含本地语义。相似段落可能无关，请回看原文。"
+									: search.variables === "literal"
+										? "按原句查找。"
+										: "暂无可检索的正文。"}
+							{result.rerank === "used" && "已用本地精排。"}
+							{result.rerank === "unavailable" && "本地精排不可用，保留原排序。"}
+							{result.rerank === "skipped" && "可比较的片段不足，已跳过精排。"}
+						</p>
+						{result.hits.map((hit) => {
+							const file = book.byPath.get(hit.path);
+							return (
+								<Hint
+									key={`${hit.path}:${hit.range?.start ?? hit.excerptRange.start}`}
+									side="right"
+									content={
+										<span className="block max-w-sm whitespace-pre-line break-words text-xs leading-relaxed">
+											{hit.excerpt.trim()}
+										</span>
+									}
+								>
+									<button
+										type="button"
+										className="item-btn"
+										data-story-hit
+										data-search-result
+										onKeyDown={navigateSearch}
+										onClick={() => void reveal(hit)}
+									>
+										<span className="truncate text-xs font-medium">
+											{file ? book.title(file) : hit.identity.localId}
+											{hit.range &&
+												result.hits.some((other) => other !== hit && other.path === hit.path) && (
+													<span className="ml-1 text-muted-foreground">· 位置 {hit.range.start + 1}</span>
+												)}
+										</span>
+										<span className="line-clamp-3 text-xs leading-relaxed text-muted-foreground">
+											{preview(hit)}
+										</span>
+									</button>
+								</Hint>
+							);
+						})}
+						{!result.hits.length && <p className="side-note">没有找到对应的原文。</p>}
+					</>
+				)}
+				{(!result || matches.length > 0) && (
+					<div className="group-head">
+						<span>
+							{needle && "标题和路径 · "}
+							{results.length < matches.length
+								? `已显示 ${results.length} / ${matches.length} 个结果`
+								: `${results.length} 个结果`}
+							{!needle && " · 输入关键词查找全部作品"}
+						</span>
+					</div>
+				)}
 				{results.map((file) => (
 					<button
 						type="button"
@@ -577,13 +736,15 @@ export function SearchPane({
 						className="mt-3"
 						onClick={(event) => {
 							setExpanded({ query, limit: limit + 60 });
-							focusNewSearchResult(event.currentTarget, results.length);
+							focusNewSearchResult(event.currentTarget, results.length + (result?.hits.length ?? 0));
 						}}
 					>
 						显示更多结果
 					</Button>
 				)}
-				{needle && results.length === 0 && <p className="side-note">没有匹配「{query}」的作品内容。</p>}
+				{needle && !result && !search.isPending && results.length === 0 && (
+					<p className="side-note">标题和路径中没有「{query}」。</p>
+				)}
 			</List>
 		</div>
 	);

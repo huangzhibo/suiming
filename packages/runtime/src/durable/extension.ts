@@ -16,6 +16,7 @@ import { goalContinuation } from "../agent/agent.js";
 import { AgentError } from "../agent/errors.js";
 import { describeArgumentErrors, rejectionForToolError, type StoryTool, ToolRejection } from "../agent/tool.js";
 import type { ModelBindingSnapshot } from "../model/model-gateway.js";
+import { messageText } from "./projection.js";
 import { actionId, context, ROOT, StoryDoc } from "./records.js";
 import { executionFailure, type StorySession, type TaskSpec } from "./story-session.js";
 
@@ -130,6 +131,12 @@ export async function installAgent(
 		tools: tools.map((tool) => registerTool(session, tool, () => parallel, spec)),
 		hooks: [
 			hook(GenerationTask, {
+				beforeRequest({ messages }) {
+					if (!spec?.nextReadingPage) return;
+					const page = messages.findLast((m) => m.role === "user");
+					if (!page) throw new Error("Missing reading page");
+					return { messages: [...messages.filter((m) => m.role === "system"), page] };
+				},
 				async afterResponse(message) {
 					if (root && message.stopReason === "length") {
 						session.failure ??= executionFailure(
@@ -167,9 +174,13 @@ export async function installAgent(
 					}
 					return;
 				},
-				async onYield() {
+				async onYield(answer) {
 					if (session.failure) return;
 					if (!root) {
+						if (spec?.nextReadingPage && answer.stopReason !== "length") {
+							const next = spec.nextReadingPage(messageText(answer));
+							if (next !== undefined) return { kind: "continue" as const, continue: next };
+						}
 						if (spec && spec.result !== "reply" && nudges++ < 2) {
 							const name = tools.find((item) => item.submission)?.name;
 							return {

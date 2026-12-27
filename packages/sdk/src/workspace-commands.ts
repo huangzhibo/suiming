@@ -20,13 +20,20 @@ import {
 	thinkingLevelSchema,
 } from "./domain-schema.js";
 import type { EditorFileCall, EditorFileReply } from "./editor-files.js";
-import { readingSampleSchema, readPrefixSchema } from "./reading.js";
+import {
+	readingSampleSchema,
+	readPrefixSchema,
+	searchQuerySchema,
+	searchResultSchema,
+	writingOptionsSchema,
+} from "./reading.js";
 import { ProductEventSchema, type SessionEvent, type SessionEventBody, SessionEventSchema } from "./run-event.js";
 import {
 	adoptChangeInputSchema,
 	adoptedChangeSchema,
 	changePreviewSchema,
 	previewChangeInputSchema,
+	storyChangeSchema,
 } from "./story-change.js";
 import { USAGE_CHECKPOINT_TOKENS } from "./usage-checkpoint.js";
 import type { WorkbenchCall, WorkbenchReply } from "./workbench.js";
@@ -417,6 +424,18 @@ export const LOCAL_COMMANDS = {
 		),
 		commitResultSchema,
 	),
+	"read.search": command(
+		Type.Object(
+			{
+				...searchQuerySchema.properties,
+				expectedProjectId: Type.Optional(id),
+				revisionId: Type.Optional(id),
+				change: Type.Optional(storyChangeSchema),
+			},
+			{ additionalProperties: false },
+		),
+		searchResultSchema,
+	),
 	"read.prefix": command(readPrefixSchema, readingSampleSchema),
 	"change.preview": command(previewChangeInputSchema, changePreviewSchema),
 	"change.adopt": command(adoptChangeInputSchema, adoptedChangeSchema),
@@ -430,7 +449,10 @@ export const LOCAL_COMMANDS = {
 	/** 一个已提交版本对它的父版本；没有父版本时 before 为空。 */
 	"revision.diff": command(Type.Object({ revisionId: id }, { additionalProperties: false }), fileDiff),
 	"workspace.context": command(
-		Type.Object({ task: id, revisionId: Type.Optional(id) }, { additionalProperties: false }),
+		Type.Object(
+			{ task: id, revisionId: Type.Optional(id), ...writingOptionsSchema.properties },
+			{ additionalProperties: false },
+		),
 		Type.Object({ text: Type.String(), paths: Type.Array(id), revisionId: id }, { additionalProperties: false }),
 	),
 	/** 当前 head 里的全部审稿文件（`review/<id>.md`）与它们相对 head 的时效。 */

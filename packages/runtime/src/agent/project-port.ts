@@ -3,6 +3,7 @@ import type { AdoptedChange, ChangePreview, ReadingSample, ReadPrefix, StoryChan
 import type { CheckoutSelection } from "../artifact/checkout-selection.js";
 import type { RevisionHistoryReader } from "../artifact/derived.js";
 import type { OpenPackageFile } from "../artifact/open-package.js";
+import type { StorySearchRequest, StorySearchResult } from "../artifact/story-search.js";
 import type { ProjectRevision } from "../artifact/types.js";
 
 /** 作品操作的领域边界。Pi 的状态和生命周期由调用方管理。 */
@@ -22,6 +23,11 @@ export interface StoryProjectPort {
 	historyReader(): RevisionHistoryReader;
 	/** 以已采用版本或试写为依据，不把工作稿混入初读。 */
 	readPrefix(input: ReadPrefix): Promise<ReadingSample>;
+	search(
+		request: StorySearchRequest,
+		requested?: string | StoryChange,
+		signal?: AbortSignal,
+	): Promise<StorySearchResult>;
 	previewChange(change: StoryChange): Promise<ChangePreview>;
 	adoptChange(change: StoryChange, commandId: string): Promise<AdoptedChange>;
 	/** 仅将选中内容经 Checker 推进 Canon，不回写已有的工作文件。 */

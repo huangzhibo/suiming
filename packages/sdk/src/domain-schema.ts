@@ -9,6 +9,22 @@ import { type Static, Type } from "typebox";
  */
 const id = Type.String({ minLength: 1 });
 
+const namespaceSchema = Type.Union([
+	Type.Object({ kind: Type.Literal("target") }, { additionalProperties: false }),
+	Type.Object(
+		{ kind: Type.Literal("source"), sourceId: Type.String({ minLength: 1 }) },
+		{ additionalProperties: false },
+	),
+]);
+export const identitySchema = Type.Object(
+	{
+		namespace: namespaceSchema,
+		kind: Type.String({ minLength: 1 }),
+		localId: Type.String({ minLength: 1 }),
+	},
+	{ additionalProperties: false },
+);
+
 export const sessionStatusSchema = Type.Union([Type.Literal("idle"), Type.Literal("running")]);
 export const sessionKindSchema = Type.Union([Type.Literal("agent"), Type.Literal("rank")]);
 /**

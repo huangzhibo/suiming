@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -60,10 +60,21 @@ test("故事状态按幕前 / 变化 / 幕后区分人物与读者知情，复�
 		const final = await query("design:state:beat-0002:after:resource:火船");
 		assert.match(final.text, /火船 · 已消耗：是/);
 		assert.doesNotMatch(final.text, /持有者：黄盖/);
-		assert.match(final.text, /诈降：已回应/);
+		assert.match(final.text, /诈降：设计已安排回应/);
 		const character = await query("design:state:beat-0002:after:character:黄盖");
 		assert.match(character.text, /黄盖 · 连环计 · 已揭示：是/);
 		assert.doesNotMatch(character.text, /读者 · 连环计/);
+		// 把后一场先给读者，世界与人物仍在第一场之前，读者已经见过第二场的披露安排。
+		await mkdir(join(root, "text"), { recursive: true });
+		await writeFile(
+			join(root, "text/index.yaml"),
+			"chapters:\n  - id: chapter-now\n    beat_ids: [beat-0002]\n  - id: chapter-past\n    beat_ids: [beat-0001]\n",
+		);
+		const flashback = await compileHostContext(project, "design:state:beat-0001:before");
+		assert.match(flashback.text, /读者 · 连环计 · 已揭示：是/u);
+		assert.doesNotMatch(flashback.text, /黄盖 · 连环计 · 已揭示：是/u);
+		assert.ok(flashback.artifacts.some((a) => a.path.endsWith("beat-0002.md")));
+		await rm(join(root, "text/index.yaml"));
 		const host = await compileHostContext(project, "design:state:beat-0002:changes");
 		assert.equal(host.text, changes.text, "host 与桌面使用相同投影");
 		assert.equal(host.design?.phase, "changes");

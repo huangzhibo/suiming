@@ -2,6 +2,29 @@ import type { JsonValue, Tool, ToolResultMessage } from "@earendil-works/pi-ai";
 import { formatDiagnostic, SuimError } from "@suiming/story";
 import type { Static, TSchema } from "typebox";
 import { Value } from "typebox/value";
+import { ArtifactError } from "../artifact/errors.js";
+import { AgentError } from "./errors.js";
+
+export function requireDomain(error: unknown): never {
+	// 领域 ArtifactError 回到模型手里；Story 诊断（StoryParseError 等）由 Pi 扩展统一转，见 rejectionForToolError。
+	if (
+		error instanceof AgentError &&
+		[
+			"invalid_writer_scope",
+			"story_beat_not_found",
+			"story_text_not_found",
+			"write_context_too_large",
+			"search_input_changed",
+		].includes(error.code)
+	)
+		throw new ToolRejection(error.code, error.message, { cause: error });
+	if (
+		error instanceof ArtifactError &&
+		(error.code === "change_conflict" || !/corrupt|integrity|store|lock|conflict/u.test(error.code))
+	)
+		throw new ToolRejection(error.code, error.message, { cause: error });
+	throw error;
+}
 
 /** 工具结果随 Pi 的 tool-result entry 一起提交。 */
 export type ToolDetails = JsonValue | undefined;

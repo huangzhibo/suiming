@@ -125,7 +125,7 @@ test("委派的 writer 只能改自己的 Beat；越界写是回到它手里的�
 		}
 		assert.ok((writerPrompts[1] ?? "").includes(beatOneText), "第二个 Beat 的 Write Context 带前文");
 		const candidate = await project.historyReader().snapshot(await project.refreshHead());
-		assert.ok(compileWriteContext(candidate, "beat-0002").text.includes(beatOneText));
+		assert.ok((await compileWriteContext(candidate, "beat-0002")).text.includes(beatOneText));
 		assert.equal(await readFile(join(checkoutPath, "text/beat-0002.md"), "utf8"), beatTwoText);
 		assert.deepEqual(
 			(await project.loadExecutionEntities()).tasks.map((task) => [task.kind, task.status]),
@@ -238,7 +238,7 @@ test("根 Agent 的提示与工具说明：写正文先取依据；Source 抽取
 		assert.match(system, /写一节正文或成段重写前先用 write_context 取这一节的写作依据，或委派 writer/u);
 		// 2026-10-05 走查：作者选中一段要求压短，Agent 也先取了整节 7,748 字的写作依据
 		assert.match(system, /选中一两段要求就地改时，读这一节正文与已有的相关设计就够/u);
-		assert.match(system, /只有原稿或章节与情节交错，按 text\/index.yaml 读实际原文/u);
+		assert.match(system, /只有原稿、插叙或章节与情节交错时，按 textId 取写作依据/u);
 		assert.match(system, /可以从一段正文或旧稿开始.*不必先补情节/u);
 		// 同一次走查：模型把 Beat 设计里的叙述也叫「正文」，在产品里正文专指 StoryText
 		assert.match(system, /「正文」只指 text\/ 下的成稿/u);
@@ -396,7 +396,7 @@ changes:
 `),
 	});
 	const candidate = candidateFromStoryFiles("r1", files);
-	const state = compileWriteContext(candidate, "beat-0002").text.split("## hard_state")[1] ?? "";
+	const state = (await compileWriteContext(candidate, "beat-0002")).text.split("## hard_state")[1] ?? "";
 	assert.match(state, /读者：secret:苦肉计\.revealed = true/u);
 	assert.match(state, /人物 黄盖：secret:苦肉计\.revealed = true/u);
 	assert.match(state, /客观：character:黄盖\.location = "place:赤壁"/u);

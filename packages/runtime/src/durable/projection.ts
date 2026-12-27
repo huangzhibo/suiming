@@ -18,7 +18,7 @@ export function messageText(message: AssistantMessage): string {
 function actionTarget(args: unknown): { target?: string } {
 	if (!args || typeof args !== "object") return {};
 	const fields = args as Record<string, unknown>;
-	for (const key of ["path", "storyBeatId", "query", "messageId", "previewId", "taskId"]) {
+	for (const key of ["path", "textId", "storyBeatId", "query", "messageId", "previewId", "taskId"]) {
 		if (typeof fields[key] === "string" && fields[key]) return { target: [...fields[key]].slice(0, 160).join("") };
 	}
 	return {};
@@ -266,7 +266,15 @@ export class Projection {
 							label: message.toolName,
 							status: message.isError ? "failed" : "completed",
 							summary,
-							...actionTarget(this.#calls.get(id)?.get(message.toolCallId)?.arguments),
+							// 取材时可能传入 Beat。完成事件按实际读到的章对账，目录后来重排也不改历史。
+							...actionTarget(
+								(message.toolName === "write_context" || message.toolName === "delegate") &&
+									message.details &&
+									typeof message.details === "object" &&
+									"textId" in message.details
+									? message.details
+									: this.#calls.get(id)?.get(message.toolCallId)?.arguments,
+							),
 							isError: message.isError,
 						},
 					},

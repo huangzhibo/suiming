@@ -103,7 +103,7 @@ test("commit 只说建没建新版本，rollback 还要说恢复到哪、改了�
 test("同名命令在 CLI 与桌面下是同一份 payload", () => {
 	// 信封归传输（CLI 有 suim.cli.v1 外壳，IPC 是裸的），payload 不能有两种形状。
 	// check 与 commit 曾经在 CLI 侧多包一层 diff——那是 status 与 diff 还没分开时的便利。
-	for (const name of ["project.check", "project.commit", "project.rollback"] as const) {
+	for (const name of ["project.check", "project.commit", "project.rollback", "read.search"] as const) {
 		assert.deepEqual(SUIM_CLI_COMMAND_DATA[name], LOCAL_COMMANDS[name].output, `${name} 的 payload 不同`);
 	}
 });

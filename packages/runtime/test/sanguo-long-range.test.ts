@@ -105,7 +105,23 @@ test("C4 依赖方向：第 331 节的 refs.beat 指向一百多节之后的第 
 	]);
 });
 
-test("长篇上 Writer 读到的 Design 就是正文时效比较的闭包：有只在硬状态里出现的参与者的每一节，加每 25 节抽一节", () => {
+test("华容道回看余恩的建立与上次推进，两处受袍动作都能回到原文", async () => {
+	const candidate = candidateFromStoryFiles("sanguo", scan.files);
+	const context = await compileWriteContext(candidate, "beat-0440", { query: "关羽如何既领情又戒备" });
+	for (const { priorTexts } of [context, await compileWriteContext(candidate, "beat-0440")]) {
+		assert.ok(priorTexts.some((item) => item.path === "text/beat-0224.md" && item.excerpt.includes("旧袍罩之")));
+		const scene = priorTexts.find((item) => item.path === "text/beat-0231.md" && item.excerpt.includes("刀尖挑锦袍"));
+		assert.ok(scene);
+		assert.ok(scene.channels.includes("reference"));
+		assert.match(scene.excerpt, /不敢下马.*称谢/u);
+	}
+	assert.doesNotMatch(
+		context.text.split("## hard_state")[1]?.split("## authorial_lookahead")[0] ?? "",
+		/character:刘璋\.location/u,
+	);
+});
+
+test("长篇上 Writer 读到的 Design 就是正文时效比较的闭包：有只在硬状态里出现的参与者的每一节，加每 25 节抽一节", async () => {
 	// write-context.test 在 2 节样例上守同一件事；这里是长篇上的版本，world/core 与只在硬状态变化里出现的
 	// 参与者都真实存在。两边都从 beatDesign 取，相等由构造保证；231 节全扫要二十多秒（每次都重绑整份 Design），
 	// 所以扫会出问题的那些节，再均匀抽一些。
@@ -118,8 +134,8 @@ test("长篇上 Writer 读到的 Design 就是正文时效比较的闭包：有�
 	);
 	assert.ok(beats.some((beat) => beat.stateRefs.some((ref) => !beat.refs.includes(ref))));
 	for (const beat of beats) {
-		const read = compileWriteContext(candidate, beat.id)
-			.artifacts.filter((identity) => !["story-text", "style-evidence"].includes(identity.kind))
+		const read = (await compileWriteContext(candidate, beat.id)).artifacts
+			.filter((identity) => !["story-text", "style-evidence"].includes(identity.kind))
 			.map((identity) => pathOf.get(artifactIdentityKey(identity)))
 			.sort();
 		const closure = designClosurePaths(candidate, beat.id).filter((path) => path !== "outline/story/index.yaml");

@@ -79,7 +79,31 @@ test("快捷键 ⌘T / ⌘W / ⌘E / ⌘S / ⌘K、关标签时「保存并继�
 
 		// ⌘K 打开左栏搜索
 		await page.keyboard.press("ControlOrMeta+k");
-		await page.getByRole("textbox", { name: "搜索作品", exact: true }).waitFor();
+		const search = page.getByRole("textbox", { name: "搜索作品", exact: true });
+		await search.fill("  鼓声停了");
+		await page.getByRole("button", { name: "查原句", exact: true }).click();
+		await page.getByText("没有找到对应的原文。", { exact: true }).waitFor();
+		await search.fill("鼓声停了");
+		await page.getByRole("button", { name: "查原句", exact: true }).click();
+		const passage = page.locator("[data-story-hit]").filter({ hasText: "鼓声停了" });
+		await passage.waitFor();
+		assert.equal(await passage.count(), 1);
+		await passage.click();
+		await body.locator("p").filter({ hasText: "鼓声停了" }).waitFor();
+		const rerank = page.getByRole("switch", { name: "精排", exact: true });
+		assert.equal(await rerank.isChecked(), false);
+		await rerank.click();
+		await page.getByRole("button", { name: "找情节", exact: true }).click();
+		await page.getByText(/已跳过精排/u).waitFor();
+		await page.getByText(/仅按词查找|含本地语义/u).waitFor();
+		await passage.waitFor();
+		// 磁盘上的原稿被作者修改，不能再用旧偏移定位。
+		await writeFile(join(root, "text/beat-0001.md"), (await text()).replace("鼓声停了", "锣声再起"));
+		await passage.click();
+		await page
+			.getByText(/原文已变化，请重新搜索/u)
+			.first()
+			.waitFor();
 		assert.deepEqual(errors, []);
 	} finally {
 		await app.close();

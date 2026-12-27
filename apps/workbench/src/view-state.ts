@@ -105,7 +105,7 @@ export interface EditorPosition {
 /** 阅读态等新正文加载后再按原句定位，不将改稿前的偏移用在改稿后。 */
 export type DocumentReveal = { id: string; path: string } & (
 	| { from: number; to: number }
-	| { quote: string; offset: number }
+	| { quote: string; offset: number; sourceStart?: number }
 );
 export interface PageState {
 	reveal: DocumentReveal | null;

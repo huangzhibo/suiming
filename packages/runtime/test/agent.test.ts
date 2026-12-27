@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -425,6 +425,82 @@ test("对账点名根 Agent 没取写作依据就整篇写入的正文；取过 
 		]);
 		await f.say("第二节交给 Writer 重写", id);
 		assert.deepEqual(withoutContext()[1], { count: 0, paths: [] });
+	} finally {
+		await f.close();
+	}
+});
+
+test("搜错截止章是可修正的工具拒绝，按情节取材按实际章节对账", async () => {
+	const f = await fixture();
+	try {
+		await mkdir(join(f.root, "text"), { recursive: true });
+		await writeFile(
+			join(f.root, "text/index.yaml"),
+			"chapters:\n  - id: chapter-fire\n    beat_ids: [beat-0001]\n  - id: chapter-night\n    beat_ids: [beat-0002]\n",
+		);
+		let refused = "";
+		f.provider.setResponses([
+			call("search", { query: "军杖", through: { textId: "chapter-absent" } }),
+			(context) => {
+				refused = lastToolText(context);
+				return call("write_context", { storyBeatId: "beat-0001" });
+			},
+			call("write", { path: "text/chapter-fire.md", content: "军杖落下。" }),
+			call("write", { path: "text/chapter-night.md", content: "他点起火。" }),
+			reply("写完。"),
+		]);
+		const result = await f.say("续写");
+		assert.equal(result.failure, undefined);
+		assert.match(refused, /chapter-absent/u);
+		const event = f.project
+			.readSessionEvents(result.sessionId)
+			.map((r) => r.event)
+			.find((e) => e.type === "ACTIVITY_SNAPSHOT" && e.activityType === "suiming.turn");
+		assert.ok(event?.type === "ACTIVITY_SNAPSHOT");
+		assert.deepEqual((event.content as { textWithoutContext: unknown }).textWithoutContext, {
+			count: 1,
+			paths: ["text/chapter-night.md"],
+		});
+	} finally {
+		await f.close();
+	}
+});
+
+test("隔离初读超过窗口时逐页顺读，后页只保留上页读后记，整段原文恰好读完一次", async () => {
+	const f = await fixture({ models: [{ id: "reader", contextWindow: 65536 }] });
+	try {
+		const read = `${Array.from({ length: 6900 }, (_, i) => `第${i}夜，灯又亮了。\n`).join("")}🪶停。`;
+		await mkdir(join(f.root, "text"), { recursive: true });
+		await writeFile(join(f.root, "text/beat-0001.md"), `${read}后文密令`);
+		await f.project.commitCheckout();
+		const pages: string[] = [];
+		let result: { impression: string; pages: number } | undefined;
+		f.provider.setResponses([
+			call("first_read", { through: "beat-0001", codePoints: Array.from(read).length }),
+			...[1, 2, 3].map((n) => (ctx: { messages: readonly { role: string; content?: unknown }[] }) => {
+				const seen = JSON.stringify(ctx.messages);
+				assert.doesNotMatch(seen, /提问暗号|后文密令|苦肉计|beat-0001|军令状|search_source/u);
+				const users = ctx.messages.filter((m) => m.role === "user");
+				assert.equal(users.length, 1);
+				const raw = users[0]?.content;
+				const current = typeof raw === "string" ? raw : ((raw as { text: string }[])[0]?.text ?? "");
+				if (n > 1) assert.ok(current.includes(`上次猜测${n - 1}`));
+				if (n === 3) assert.doesNotMatch(seen, /上次猜测1/u);
+				pages.push(current.split("【本页原文】\n").at(-1) ?? "");
+				return reply(`上次猜测${n}`);
+			}),
+			(ctx) => {
+				result = JSON.parse(lastToolText(ctx));
+				return reply("读完。");
+			},
+		]);
+		const outcome = await f.say("提问暗号");
+		assert.equal(outcome.failure, undefined);
+		assert.equal(pages.length, 3);
+		assert.ok(pages.join("") === read, "顺序、换行和码点不变");
+		assert.ok(result);
+		assert.equal(result.impression, "上次猜测3");
+		assert.equal(result.pages, 3);
 	} finally {
 		await f.close();
 	}

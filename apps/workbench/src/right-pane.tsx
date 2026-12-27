@@ -104,9 +104,11 @@ export function EvidencePane({
 	const task =
 		file?.kind === "character"
 			? `design:character:${file.localId}`
-			: file?.kind === "story-beat" || file?.kind === "story-text"
-				? `write:${file.localId}`
-				: "";
+			: file?.kind === "story-text"
+				? `write-text:${file.localId}`
+				: file?.kind === "story-beat"
+					? `write:${file.localId}`
+					: "";
 	const view = useQuery({
 		queryKey: ["context", book.data.revisionId, task],
 		queryFn: () => invoke("workspace.context", { task }),
