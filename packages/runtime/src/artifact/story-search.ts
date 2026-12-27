@@ -325,10 +325,41 @@ function collect(orders: Ranked[][], limit: number) {
 	return hits;
 }
 
+// 单段短章没有相邻命中可交叉核对。只校正同一问题的首个候选，不挪动原句、引用或其他问题的名次。
+// 同时有语义支持和辨识度高的词组，比许多分散的同字更适合作为阅读起点。
+function preferShortAnswer(ordered: StorySearchHit[], standalone: ReadonlyMap<string, number>, dense: Float64Array) {
+	if (ordered.length < 2 || !standalone.has(ordered[0]?.path ?? "")) return;
+	const frequency = new Map<string, number>();
+	for (const hit of ordered)
+		for (const term of hit.matchedTerms)
+			if (Array.from(term).length > 1) frequency.set(term, (frequency.get(term) ?? 0) + 1);
+	let best = 0,
+		high = 0;
+	for (const [i, hit] of ordered.entries()) {
+		const slot = standalone.get(hit.path);
+		if (slot === undefined) continue;
+		let rarest = Infinity;
+		for (const term of hit.matchedTerms) rarest = Math.min(rarest, frequency.get(term) ?? Infinity);
+		const score = hit.score + ((dense[slot] ?? 0) * (1 + 1 / Math.sqrt(rarest))) / 2;
+		if (score > high) {
+			high = score;
+			best = i;
+		}
+	}
+	if (best) ordered.unshift(...ordered.splice(best, 1));
+}
+
 // 相邻段也独立入选时，场面比孤立的字词更值得先读。只调整池内同一问题的探索性位置。
-function localOrder(hits: StorySearchHit[]) {
+function localOrder(hits: StorySearchHit[], index: PassageIndex, vectors?: Float64Array[]) {
+	const standalone = new Map<string, number>();
+	if (vectors)
+		for (const [i, group] of index.groups.entries()) {
+			const doc = index.docs[i];
+			if (doc && group.length === 1 && group[0] !== undefined && doc.identity.kind === "story-text")
+				standalone.set(doc.path, group[0]);
+		}
 	const groups = movableGroups(hits);
-	for (const group of groups.values()) {
+	for (const [question, group] of groups) {
 		const ordered = group
 			.map(({ hit }) => {
 				let support = 0;
@@ -341,9 +372,12 @@ function localOrder(hits: StorySearchHit[]) {
 						support += other.score;
 				return { hit, score: hit.score + support * 0.25 };
 			})
-			.sort((a, b) => b.score - a.score);
+			.sort((a, b) => b.score - a.score)
+			.map(({ hit }) => hit);
+		const dense = vectors?.[question];
+		if (dense) preferShortAnswer(ordered, standalone, dense);
 		group.forEach(({ index }, i) => {
-			hits[index] = (ordered[i] as { hit: StorySearchHit }).hit;
+			hits[index] = ordered[i] as StorySearchHit;
 		});
 	}
 }
@@ -450,7 +484,7 @@ export async function searchStoryCandidate(
 	}
 	const sorted = orders.map((list) => list.filter((r) => r.score > 0).sort((a, b) => b.score - a.score));
 	const hits = collect(sorted, Math.max(limit, RERANK_POOL));
-	localOrder(hits);
+	localOrder(hits, index, vectors);
 	const rerank = request.rerank
 		? await rerankHits(hits, queries, options.reranker ?? localStoryReranker, signal)
 		: "off";

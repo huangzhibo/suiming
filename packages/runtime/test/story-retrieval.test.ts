@@ -450,6 +450,41 @@ test("精排按原问和子问题分别打分，只在各自位置排序，任�
 	}
 });
 
+test("整章只有一段时，由短语和语义共同校正首位，保留其余线索和原句优先级", async () => {
+	const chapters = [
+		"那年他在八号铺子取件，笔头在纸上停了停，写着名字。",
+		"柜台上一张收条，八百，目的地写的柳林巷。",
+		"门口的车子开走了。",
+		"那笔钱早就打了水漂。",
+		"那年他八岁。",
+		"最早他在庄上放牛。",
+		"他的笔记丢了。",
+	];
+	const book = candidateFromStoryFiles(
+		"receipts",
+		chapters.map((line, i) => ({
+			path: `text/chapter-${i + 1}.md`,
+			bytes: utf8.encode(line),
+			mediaType: "text/markdown",
+		})),
+	);
+	// 语义单路把含有“八”和“写着名字”的取件记录略排在收条之前。
+	const embedding: StoryEmbedder = {
+		async encode(lines, kind) {
+			return lines.map((line) => Float32Array.of(1, kind === "query" ? 0 : (chapters.indexOf(line) + 1) / 10));
+		},
+	};
+	const query = "那笔八百的收款凭据上写什么";
+	const search = (text: string, limit: number) =>
+		searchStoryCandidate(book, basis, { query: text, mode: "hybrid", limit }, { embedding });
+	const { hits } = await search(query, 20);
+	assert.equal(hits[0]?.excerpt, chapters[1]);
+	assert.equal(hits[1]?.excerpt, chapters[0]);
+	assert.equal(new Set(hits.map((h) => h.path)).size, chapters.length);
+	assert.deepEqual((await search(query, 1)).hits, hits.slice(0, 1));
+	assert.equal((await search("写着名字", 1)).hits[0]?.excerpt, chapters[0]);
+});
+
 test("整章只有一段时不重复给同一词面加分，跨段线索仍能获得章级支持", () => {
 	const docs = story("", "他刚走进暗房。")
 		.artifacts.filter((a) => a.identity.kind === "story-text")
