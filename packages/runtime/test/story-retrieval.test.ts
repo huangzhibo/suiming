@@ -283,6 +283,40 @@ test("精排异常整批回退，不吞掉取消或期间发生的改稿", async
 	);
 });
 
+test("同章多段都指向一件事时，固定候选池也能回读中间未复述问题的回答", async () => {
+	const answer = "🍂他摊开手，两粒。";
+	const voyage = ["谁在渡口交船钱？", "船钱可换成米吗？", answer, "船夫收了米，放船。", "船钱竟然这样便宜。"]
+		.map((line) => line + "浪涌。".repeat(70))
+		.join("\n");
+	const book = candidateFromStoryFiles(
+		"voyage",
+		[voyage, ...Array.from({ length: 25 }, (_, i) => `第${i}班船开往南岸。`)].map((text, i) => ({
+			path: `text/chapter-${i}.md`,
+			mediaType: "text/markdown",
+			bytes: utf8.encode(text),
+		})),
+	);
+	const embedding: StoryEmbedder = {
+		async encode(texts, kind) {
+			return texts.map((t) =>
+				Float32Array.of(1, kind === "query" ? 0 : t.includes("船钱") ? 0.1 : t.includes(answer) ? 2 : 1),
+			);
+		},
+	};
+	const search = (limit: number) =>
+		searchStoryCandidate(book, basis, { query: "渡口的船钱交了多少米", mode: "hybrid", limit }, { embedding });
+	const { hits } = await search(20);
+	assert.equal(hits.length, 20);
+	const reply = hits.find((h) => h.excerpt.includes(answer));
+	assert(reply);
+	assert.equal(reply.path, "text/chapter-0.md");
+	assert.equal(Array.from(voyage).slice(reply.excerptRange.start, reply.excerptRange.end).join(""), reply.excerpt);
+	assert.deepEqual((await search(5)).hits, hits.slice(0, 5));
+	const all = (await search(50)).hits;
+	assert.equal(all.length, 30);
+	assert.equal(new Set(all.map((h) => h.path + "/" + h.excerptRange.start)).size, all.length);
+});
+
 test("同一章第三处独立证据也可回读，原句优先且码点位置不重叠", async () => {
 	const body = ["柜底有墨，墨迹还在。", "墙上也有墨印。", "🍂他把墨瓶还给了徒弟。", "窗台底下还有一方砚。"]
 		.map((t) => t + "落雨。".repeat(68))

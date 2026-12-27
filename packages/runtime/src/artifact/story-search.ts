@@ -91,6 +91,7 @@ function visibleDocuments(candidate: ArtifactCandidate, request: StorySearchRequ
 
 interface Ranked {
 	part: Passage;
+	supplement?: boolean;
 	score: number;
 	terms: string[];
 	channels: SearchChannel[];
@@ -244,6 +245,23 @@ const RERANK_POOL = 20;
 export const pinned = (channels: readonly SearchChannel[]) =>
 	channels.some((c) => c === "literal" || c === "identity" || c === "reference");
 
+// 问答、转折可能落在多个命中之间。至少三段、且至少半章独立入选时，尝试在固定池内读完一章。
+// 补读不能挤走原有的同章线索和保护项，也不能反过来给相邻线索加分。
+function followScene(order: Ranked[]) {
+	if (order.length <= RERANK_POOL) return order;
+	const head = order.slice(0, RERANK_POOL);
+	for (const [doc, leads] of Map.groupBy(head, (r) => r.part.doc)) {
+		if (doc.identity.kind !== "story-text" || leads.length < 3) continue;
+		const missing = order.slice(RERANK_POOL).filter((item) => item.part.doc === doc);
+		if (!missing.length || missing.length > leads.length) continue;
+		const start = RERANK_POOL - missing.length;
+		if (head.slice(start).some((r) => r.part.doc === doc || pinned(r.channels))) continue;
+		for (const item of missing) item.supplement = true;
+		return [...order.slice(0, start), ...missing, ...order.slice(start).filter((item) => item.part.doc !== doc)];
+	}
+	return order;
+}
+
 // 原句可能在另一问题的可见区间里，引用也可能跨过已选段落。合并时保留原句的精确位置和最强的引用。
 function combine(doc: Document, first: StorySearchHit, other: StorySearchHit) {
 	const span = first.excerptRange;
@@ -269,6 +287,7 @@ function combine(doc: Document, first: StorySearchHit, other: StorySearchHit) {
 
 // 原问题、前因、后果等各自排位，同一出处只占一个位置。重复的上下文靠后保留，不设每章硬上限。
 function collect(orders: Ranked[][], limit: number) {
+	const supplements = new Set<StorySearchHit>();
 	const hits: StorySearchHit[] = [],
 		deferred: StorySearchHit[] = [];
 	const seen = new Map<string, StorySearchHit[]>();
@@ -302,6 +321,7 @@ function collect(orders: Ranked[][], limit: number) {
 				if (hits.length >= limit) break;
 				if (j) item.questionIndices = [j - 1];
 				const hit = toHit(item);
+				if (item.supplement) supplements.add(hit);
 				const repeated = !pinned(hit.channels) && same.some((h) => h.excerpt === hit.excerpt);
 				if (repeated) {
 					deferred.push(hit);
@@ -323,7 +343,7 @@ function collect(orders: Ranked[][], limit: number) {
 		same.push(hit);
 		hits.push(hit);
 	}
-	return hits;
+	return { hits, supplements };
 }
 
 // 单段短章没有相邻命中可交叉核对。只校正同一问题的首个候选，不挪动原句、引用或其他问题的名次。
@@ -348,7 +368,7 @@ function preferShortAnswer(ordered: StorySearchHit[], standalone: ReadonlyMap<st
 }
 
 // 相邻段也独立入选时，场面比孤立的字词更值得先读。只调整池内同一问题的探索性位置。
-function localOrder(hits: StorySearchHit[], index: PassageIndex, vectors?: Float64Array[]) {
+function localOrder({ hits, supplements }: ReturnType<typeof collect>, index: PassageIndex, vectors?: Float64Array[]) {
 	const standalone = new Map<string, number>();
 	if (vectors)
 		for (const [i, group] of index.groups.entries()) {
@@ -357,7 +377,8 @@ function localOrder(hits: StorySearchHit[], index: PassageIndex, vectors?: Float
 				standalone.set(doc.path, group[0]);
 		}
 	const groups = movableGroups(hits);
-	for (const [question, group] of groups) {
+	for (const [question, slots] of groups) {
+		const group = slots.filter(({ hit }) => !supplements.has(hit));
 		const ordered = group
 			.map(({ hit }) => {
 				let support = 0;
@@ -481,8 +502,9 @@ export async function searchStoryCandidate(
 		}
 	}
 	const sorted = orders.map((list) => list.filter((r) => r.score > 0).sort((a, b) => b.score - a.score));
-	const hits = collect(sorted, Math.max(limit, RERANK_POOL));
-	localOrder(hits, index, vectors);
+	const batch = collect(vectors ? sorted.map(followScene) : sorted, Math.max(limit, RERANK_POOL));
+	localOrder(batch, index, vectors);
+	const { hits } = batch;
 	const rerank = request.rerank
 		? await rerankHits(hits, queries, options.reranker ?? localStoryReranker, signal)
 		: "off";
