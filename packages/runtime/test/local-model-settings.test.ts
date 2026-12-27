@@ -16,6 +16,42 @@ const authContext = (env: Record<string, string>): AuthContext => ({
 	fileExists: async () => false,
 });
 
+test("内建模型目录能分别绑定 GPT-6.3 Astra 创作与 DeepSeek V4.1 Flash 盲评", async () => {
+	const root = await mkdtemp(join(tmpdir(), "suiming-model-routing-"));
+	try {
+		const configPath = join(root, "config.toml");
+		const credentials = new JsonFileCredentialStore({ path: join(root, "auth.json") });
+		const models = builtinModels({
+			credentials,
+			authContext: authContext({ OPENAI_API_KEY: "test-openai", DEEPSEEK_API_KEY: "test-deepseek" }),
+		});
+		const settings = new LocalModelSettings({ configPath, credentials, models });
+		await settings.save({
+			profile: "main",
+			provider: "openai",
+			model: "gpt-6.3-astra",
+			thinking: "high",
+			options: "{}",
+		});
+		await settings.save({
+			profile: "judge",
+			provider: "deepseek",
+			model: "deepseek-flash",
+			thinking: "high",
+			options: "{}",
+		});
+		const gateway = new ModelGateway(models, (await loadModelRoutingConfig({ configPath, environment: {} })).config);
+		for (const id of ["main", "writer", "reviewer", "source-reader", "source-extractor", "judge"] as const) {
+			const { model, snapshot } = await gateway.bind(id);
+			assert.equal(gateway.followsConversation(id), id !== "judge");
+			assert.equal(model.name, id === "judge" ? "DeepSeek V4.1 Flash" : "GPT-6.3 Astra");
+			assert.equal(snapshot.options.reasoningEffort, "high");
+		}
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
 async function settled(settings: LocalModelSettings, sessionId: string) {
 	for (let attempt = 0; attempt < 200; attempt++) {
 		const status = settings.loginStatus({ sessionId });

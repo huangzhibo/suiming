@@ -1,10 +1,10 @@
-import { Type } from "@earendil-works/pi-ai";
 import {
 	renderSourceStoryLanguageSchemaGuide,
 	renderTargetStoryLanguageSchemaGuide,
 	STORY_LANGUAGE_DOCS,
 	storyLanguageTopic,
 } from "@suiming/story";
+import { Type } from "typebox";
 import { sourceCoverage } from "../artifact/derived.js";
 import { ArtifactError } from "../artifact/errors.js";
 import {

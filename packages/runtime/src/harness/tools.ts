@@ -1,6 +1,6 @@
 import { posix, resolve } from "node:path";
-import { type Static, type TSchema, Type } from "@earendil-works/pi-ai";
 import { buildStateTimeline, formatDiagnostic, sha256Buffer, sha256Hex } from "@suiming/story";
+import { type Static, type TSchema, Type } from "typebox";
 import { ArtifactError } from "../artifact/errors.js";
 import {
 	checkFindings,

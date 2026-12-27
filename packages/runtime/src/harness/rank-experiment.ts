@@ -1,5 +1,5 @@
-import { Type } from "@earendil-works/pi-ai";
 import { sha256Hex } from "@suiming/story";
+import { Type } from "typebox";
 import { bodyCharCount } from "../artifact/code-points.js";
 import { designFrame } from "../artifact/design-frame.js";
 import { ArtifactError } from "../artifact/errors.js";

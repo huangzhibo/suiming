@@ -1,5 +1,7 @@
 # 变更记录
 
+- **2026-12-27** 开发期真实创作与回归默认使用 GPT-6.3 Astra，仅在盲评时使用 DeepSeek V4.1 Flash，均开启 high 思考。为支持 Astra，Runtime、CLI 和桌面统一使用 pi-ai 1.12.0，升级 pi-telemetry 并补齐 OpenTelemetry 的 span 关联。工具声明直接引用 TypeBox。已有对话和历史评测的模型记录保持不变。
+
 - **2026-11-07** 阅读态高亮样式由 Vite 直接处理，消除 Tailwind 旧版 CSS 优化器对 `::highlight()` 的误报。生产构建与桌面选区定向验收通过。
 
 - **2026-11-07** 阅读态选段浮层改为单行，保留引用图标和发送箭头。输入框聚焦后仍高亮正文引用，发送、关闭或切换文件时结束浮层高亮。[当前状态](current-status.md)

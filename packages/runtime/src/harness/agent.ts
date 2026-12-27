@@ -1,6 +1,6 @@
-import { type Static, Type } from "@earendil-works/pi-ai";
 import type { SessionGoal } from "@suiming/sdk";
 import { sha256Hex } from "@suiming/story";
+import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
 import { sourceCoverage } from "../artifact/derived.js";
 import { designFrame } from "../artifact/design-frame.js";

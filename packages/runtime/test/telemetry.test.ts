@@ -16,6 +16,25 @@ function harness() {
 	return { exporter, telemetry };
 }
 
+test("OpenTelemetry 桥：创建时和运行中添加的关联都保留来源与属性，不改变父子关系", async () => {
+	const { exporter, telemetry } = harness();
+	await telemetry.context.startSpan({ name: "source" }, async (source) => {
+		const link = { context: source, attributes: { reason: "resume" } };
+		await telemetry.context.startSpan({ name: "initial", links: [link] }, () => undefined);
+		await telemetry.context.startSpan({ name: "later" }, (span) => span.addLink(link));
+	});
+	await telemetry.flush();
+	const [initial, later, source] = exporter.getFinishedSpans();
+	assert.ok(initial && later && source);
+	for (const span of [initial, later]) {
+		assert.equal(span.parentSpanContext, undefined);
+		assert.equal(span.links.length, 1);
+		assert.equal(span.links[0]?.context.spanId, source.spanContext().spanId);
+		assert.equal(span.links[0]?.attributes?.reason, "resume");
+	}
+	await telemetry.shutdown();
+});
+
 test("OpenTelemetry 桥：回调作用域决定父子关系，span 带 traceId，属性与状态按 pi-telemetry 语义落地", async () => {
 	const { exporter, telemetry } = harness();
 	let outerIds: { traceId: string; spanId: string } | undefined;

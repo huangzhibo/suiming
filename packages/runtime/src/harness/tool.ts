@@ -1,5 +1,6 @@
-import type { JsonValue, Static, Tool, ToolResultMessage, TSchema } from "@earendil-works/pi-ai";
+import type { JsonValue, Tool, ToolResultMessage } from "@earendil-works/pi-ai";
 import { formatDiagnostic, SuimError } from "@suiming/story";
+import type { Static, TSchema } from "typebox";
 import { Value } from "typebox/value";
 
 /** 工具结果的 details 随 ToolResultMessage 进 checkpoint 与 pi-ai，必须是 JSON 值（pi-ai 0.99 起类型上要求）。 */

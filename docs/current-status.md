@@ -1,4 +1,4 @@
-# 当前状态（2026-11-07）
+# 当前状态（2026-12-27）
 
 本文只回答三件事：什么已经成立、证据到哪一级、还有哪些已知缺陷。形状以[系统架构](architecture.md)与 [Harness 设计](harness-design.md)为准；接下来做什么只在[路线图](roadmap.md)第 6 节维护，发生过什么见[变更记录](changelog.md)。
 
@@ -14,6 +14,8 @@
 - **证据边界**：最高到「真实调用」。真实写作、真实流中断恢复与大型作品浏览均有证据；抽取原作、合成规模测试和少量正文不等于 Agent 完成真实长篇，也不能代替作者对文学效果的判断。
 
 ## 最近有效验收
+
+2026-12-27 升级 pi-ai 和 pi-telemetry 至 1.12.0。已验证内建目录、配置保存与角色绑定。真实回归的新对话、写作、审稿和两种材料处理角色使用 GPT-6.3 Astra，盲评 Judge 使用 DeepSeek V4.1 Flash。离线检查了配置文件和环境变量两条路径生成的请求，两者均保留 high 思考档位。桌面设置和模型选择定向回归 2 / 2 通过。未调用真实模型，尚无新组合的创作与盲评结果。
 
 2026-11-07 修复阅读态高亮的生产构建警告。构建产物保留 `::highlight()` 样式，Electron 选区定向验收 1 / 1，通过实际聚焦并清除原生选区后核对高亮背景色。
 
@@ -98,7 +100,7 @@
 | 长对话流式响应 | 合成 240 条历史消息 / 1320 动作；侧栏、主工作面及窄窗的输入、动作展开、停止、断线补读、重载与导出通过；当前回复覆盖约 1.4 万字符 | [流式验收](validation/2026-10-16-streaming-responsiveness/README.md)；本机输入到下一帧 P95 9.8–11.5ms，受控提供商，不代表真实长篇或数小时运行 |
 | 长正文编辑与比较 | 10 万 / 100 万字符全文编辑、撤销、跨页返回、逐块还原、单栏 / 双栏、重载与保存；修复撤销丢失和长文差异粗化 | [长正文验收](validation/2026-10-14-long-editor/README.md)；合成负载，百万字符首开阅读约 2.2 秒，输入仍有超过 100ms 的样本 |
 | 可视化与交互 | 人物保留直接可读经历、全书分布和卷导航；情节 / 地点 / 资源保留关系图；期待按宽度与节点数量换向，预览渐进披露 | [人物分布](validation/2026-10-13-character-distribution/README.md)、[页面去重](validation/2026-10-13-page-polish/README.md)、[期待预览](validation/2026-10-13-contract-preview/README.md)、[提示定位](validation/2026-10-12-tooltip-placement/README.md)；各页按用途呈现，没有统一套成一种布局 |
-| 自动检查 | 最近全仓检查通过；全仓 530 / 530、0 skip（2026-11-07），工作台单测包含在其中；缺失文件保存与恢复的 CAS 验收继续通过 | 本次文档交互验收见上方「最近有效验收」；此前组合验收见[连续创作验收](validation/2026-10-17-continuous-workbench/README.md)，Cloud 测试删除及数据保全的计数边界见[删除记录](validation/2026-10-15-remove-cloud/README.md) |
+| 自动检查 | 最近全仓检查通过；全仓 531 项通过、1 项因缺少本地 eval-022 作品跳过（2026-12-27），工作台单测包含在其中；缺失文件保存与恢复的 CAS 验收继续通过 | 本次文档交互验收见上方「最近有效验收」；此前组合验收见[连续创作验收](validation/2026-10-17-continuous-workbench/README.md)，Cloud 测试删除及数据保全的计数边界见[删除记录](validation/2026-10-15-remove-cloud/README.md) |
 | macOS 预览安装 | 本机 arm64 生产包首次启动、新建、同格式构建替换与完整回退 smoke 通过 | [安装验收](validation/2026-10-15-macos-install/README.md)；真实长任务副本回读保全；已补 ad-hoc 签名演练与安装保全；正式 Developer ID / 公证及后续下载首装按作者要求暂缓；其他机器和跨格式升级仍未验，见[签名验收](validation/2026-10-15-macos-signing/README.md) |
 | 桌面与窗口 | 2026-11-07 AG-UI 1.0.4 完整复跑 88 / 88、0 skip，长对话对比见上方「最近有效验收」。此前完整桌面 88 / 88 通过、0 skip（2026-10-18，作品入口提示补上目录之后；含此前因宿主锁屏未验的原生全屏）；2026-10-19 查明「导航与文件」的偶发失败是测试读了 CodeMirror 没渲染的行，修后单项连跑 10 / 10、完整桌面 88 / 88，含长对话流式输入 / 停止 / 重连、多文件草稿重开与跨作品切换、文档外壳、外部文件恢复、键盘连续操作、macOS 原生全屏、隔离认证恢复与启动失败 | [界面能力验收](validation/2026-10-17-agent-workbench/README.md)为最近一次完整复跑；本轮[连续创作验收](validation/2026-10-17-continuous-workbench/README.md)定向复跑 18 项，新增自动定位与作者选段区分用例；覆盖上下文、定位、差异、停止与重载的迟到保护；[按需编辑同步验收](validation/2026-10-17-agent-editor-sync/README.md)的自动同步范围、Agent 冲突合并与删除恢复、重载和关窗重接继续通过；此前[并发编辑验收](validation/2026-10-17-concurrent-editing/README.md)的双向保护继续保留；[流式响应验收](validation/2026-10-16-streaming-responsiveness/README.md)保留压力测量边界；[键盘验收](validation/2026-10-15-keyboard-flow/README.md)及此前[作品入口](validation/2026-10-15-project-entry/README.md)、[安装](validation/2026-10-15-macos-install/README.md)与[执行恢复](validation/2026-10-15-harness-alignment/README.md)保留各自证据边界 |
 

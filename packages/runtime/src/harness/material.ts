@@ -1,5 +1,5 @@
-import { Type } from "@earendil-works/pi-ai";
 import { sha256Buffer } from "@suiming/story";
+import { Type } from "typebox";
 import { codePointCount, sliceCodePoints } from "../artifact/code-points.js";
 import { sourceCoverage } from "../artifact/derived.js";
 import { ArtifactError } from "../artifact/errors.js";

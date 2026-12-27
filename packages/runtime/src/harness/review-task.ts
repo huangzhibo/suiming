@@ -1,5 +1,5 @@
-import { Type } from "@earendil-works/pi-ai";
 import { CANDIDATE_REVISION, ReviewDraftSchema, type ReviewVerdict } from "@suiming/story";
+import { Type } from "typebox";
 import { ArtifactError } from "../artifact/errors.js";
 import { composeReviewFile } from "../artifact/review-authoring.js";
 import type { ArtifactCandidate } from "../artifact/types.js";

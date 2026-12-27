@@ -1,14 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-	createModels,
-	fauxAssistantMessage,
-	fauxProvider,
-	fauxToolCall,
-	type Message,
-	Type,
-} from "@earendil-works/pi-ai";
+import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, type Message } from "@earendil-works/pi-ai";
 import { getSystemMessageText } from "@earendil-works/pi-ai/utils/text";
+import { Type } from "typebox";
 import { type LoopCheckpoint, runTaskLoop } from "../src/harness/loop.js";
 import type { HarnessTool } from "../src/harness/tool.js";
 import { ModelGateway } from "../src/model/model-gateway.js";

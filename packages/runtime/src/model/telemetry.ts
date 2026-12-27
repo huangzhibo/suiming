@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import {
 	NOOP_TELEMETRY_CONTEXT,
 	type SpanAttributes,
+	type SpanLink,
 	type SpanOptions,
 	type SpanStatus,
 	type TelemetryContext,
@@ -9,9 +10,11 @@ import {
 } from "@earendil-works/pi-telemetry";
 import {
 	type Attributes,
+	type Link,
 	type Context as OtelContext,
 	ROOT_CONTEXT,
 	type Span,
+	type SpanContext,
 	SpanStatusCode,
 	type Tracer,
 	trace,
@@ -97,6 +100,13 @@ function errorDetails(error: unknown): { name: string; message: string } | undef
 	return undefined;
 }
 
+// pi-telemetry 的 link 只给出上下文。只关联由这座桥产生的 span，保留原始采样标志。
+const spanContexts = new WeakMap<TelemetryContext, SpanContext>();
+function otelLinks(link: SpanLink): Link[] {
+	const context = spanContexts.get(link.context);
+	return context ? [{ context, attributes: otelAttributes(link.attributes) }] : [];
+}
+
 class OpenTelemetryContext implements TelemetryContext {
 	readonly #tracer: Tracer;
 	readonly #parent: OtelContext;
@@ -119,7 +129,8 @@ class OpenTelemetryContext implements TelemetryContext {
 		let span: Span;
 		const attributes = { ...this.#inherited, ...spanAttributes(options.attributes) };
 		try {
-			span = this.#tracer.startSpan(options.name, { attributes }, this.#parent);
+			const links = options.links?.flatMap(otelLinks) ?? [];
+			span = this.#tracer.startSpan(options.name, { attributes, links }, this.#parent);
 		} catch {
 			return NOOP_TELEMETRY_CONTEXT.startSpan(options, callback);
 		}
@@ -132,6 +143,9 @@ class OpenTelemetryContext implements TelemetryContext {
 			traceId: spanContext.traceId,
 			spanId: spanContext.spanId,
 			startSpan: (childOptions, childCallback) => child.startSpan(childOptions, childCallback),
+			addLink(link) {
+				if (!ended) span.addLinks(otelLinks(link));
+			},
 			addEvent(name, attributes) {
 				if (!ended) span.addEvent(name, otelAttributes(attributes));
 			},
@@ -158,6 +172,7 @@ class OpenTelemetryContext implements TelemetryContext {
 				}
 			},
 		};
+		spanContexts.set(handle, spanContext);
 		registerTelemetryContent(handle, this.#content);
 		const settle = (failed: boolean, error?: unknown): void => {
 			if (ended) return;
