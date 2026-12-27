@@ -915,9 +915,9 @@ export async function runTaskLoop(options: TaskLoopOptions): Promise<TaskLoopOut
 		} else if (actions.length > 0) delete state.rejectedStreak;
 		const steeringCount = await pullSteering();
 		if (actions.length === 0 && steeringCount === 0) {
-			if (state.turns >= options.budget.maxTurns) return finish("budget_exhausted");
 			const submissions = options.tools.filter((tool) => tool.submission).map((tool) => tool.name);
 			if (!submissions.length) return finish("model_stopped");
+			if (state.turns >= options.budget.maxTurns) return finish("budget_exhausted");
 			state.unsubmittedStops = (state.unsubmittedStops ?? 0) + 1;
 			if (state.unsubmittedStops >= 3) return finish("model_stopped");
 			state.messages.push({

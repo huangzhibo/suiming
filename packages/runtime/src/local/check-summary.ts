@@ -45,7 +45,7 @@ export interface CheckSummary {
 	statePassed: boolean;
 	storyTextPassed: boolean;
 	/** storyTextPassed 为 false 的原因；missing_text 只表示全书尚未写完，不是已有正文的错误。 */
-	storyTextFailures: { storyBeatId: string; code: string; message: string }[];
+	storyTextFailures: { textId: string; code: string; message: string }[];
 	sourceCount: number;
 	/**
 	 * designPassed 为 false 的原因，以及不阻塞提交的警告；Source 抽取的诊断也在这里（路径在 source/<id>/ 下）。
@@ -70,7 +70,7 @@ export function checkSummary(checked: LocalProjectCheck): CheckSummary {
 		statePassed,
 		storyTextPassed,
 		storyTextFailures: checked.inspection.storyText.failures.map((failure) => ({
-			storyBeatId: failure.storyBeatId,
+			textId: failure.textId,
 			code: failure.code,
 			message: failure.message,
 		})),

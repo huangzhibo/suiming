@@ -102,12 +102,11 @@ export interface EditorPosition {
 	top: number;
 	beforeTop?: number;
 }
-export interface DocumentReveal {
-	id: string;
-	path: string;
-	from: number;
-	to: number;
-}
+/** 阅读态等新正文加载后再按原句定位，不将改稿前的偏移用在改稿后。 */
+export type DocumentReveal = { id: string; path: string } & (
+	| { from: number; to: number }
+	| { quote: string; offset: number }
+);
 export interface PageState {
 	reveal: DocumentReveal | null;
 	page: string;

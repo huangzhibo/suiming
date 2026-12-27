@@ -1,5 +1,12 @@
 import { candidateFromStoryFiles, changeOperationsBetween } from "../artifact/change-operations.js";
-import { reviewCurrency, reviewsIn, textCurrencies } from "../artifact/derived.js";
+import {
+	releaseReadiness,
+	releaseSummary,
+	reviewContentCurrency,
+	reviewsIn,
+	textCurrencies,
+} from "../artifact/derived.js";
+import { chaptersOf } from "../artifact/story-design-validator.js";
 import type { ArtifactCandidate } from "../artifact/types.js";
 import type { HarnessProjectPort } from "./project-port.js";
 
@@ -9,7 +16,18 @@ function counts(candidate: ArtifactCandidate) {
 	const written = new Set(
 		target.filter((artifact) => artifact.identity.kind === "story-text").map((artifact) => artifact.identity.localId),
 	);
-	const writtenBeats = beats.filter((artifact) => written.has(artifact.identity.localId)).length;
+	let covered = written;
+	if (target.some((item) => item.path === "text/index.yaml")) {
+		covered = new Set<string>();
+		// 编辑中的目录可能还不能绑定。仍如实返回文件数，不把无法核对的情节算作已写。
+		try {
+			for (const chapter of chaptersOf(candidate))
+				if (written.has(chapter.id)) for (const id of chapter.beatIds) covered.add(id);
+		} catch {
+			/* 具体诊断由 check 与 stale.error 返回。 */
+		}
+	}
+	const writtenBeats = beats.filter((artifact) => covered.has(artifact.identity.localId)).length;
 	return { storyBeats: beats.length, storyTexts: written.size, unwrittenBeats: beats.length - writtenBeats };
 }
 
@@ -37,23 +55,31 @@ function listed(ids: string[]) {
  * 审稿是审的时候的主体摘要与当前候选对不上。Skill 曾说 `suim status` 会标出「Design 已变」的正文，实际只有计数，
  * Agent 的 project_status 也一样。作品读不出来（Design 解析失败、审稿文件损坏）时报原因，不让整份状态失败。
  */
-async function staleArtifacts(
+async function projectEvidence(
 	project: HarnessProjectPort,
 	head: string,
 	committed: ArtifactCandidate,
 	candidate: ArtifactCandidate,
+	complete: boolean,
 ) {
+	let readiness: ReturnType<typeof releaseSummary> | undefined;
 	try {
 		const reader = project.historyReader();
-		const texts = (await textCurrencies(reader, head, committed))
+		// 有读取边界的子任务不能凭局部内容判断全书是否齐备。
+		const checked = complete ? await releaseReadiness(reader, head, committed) : undefined;
+		if (checked) readiness = releaseSummary(checked);
+		const texts = (checked?.texts ?? (await textCurrencies(reader, head, committed)))
 			.filter((item) => item.state === "design-changed")
-			.map((item) => item.storyBeatId);
+			.map((item) => item.textId);
 		const reviews: string[] = [];
 		for (const review of reviewsIn(candidate))
-			if ((await reviewCurrency(reader, head, candidate, review)).state === "stale") reviews.push(review.id);
-		return { texts: listed(texts), reviews: listed(reviews) };
+			if (reviewContentCurrency(candidate, review.file).state === "stale") reviews.push(review.id);
+		return { ...(readiness ? { readiness } : {}), stale: { texts: listed(texts), reviews: listed(reviews) } };
 	} catch (error) {
-		return { texts: listed([]), reviews: listed([]), error: (error as Error).message };
+		return {
+			...(readiness ? { readiness } : {}),
+			stale: { texts: listed([]), reviews: listed([]), error: (error as Error).message },
+		};
 	}
 }
 
@@ -68,11 +94,14 @@ export async function readProjectStatus(
 ) {
 	const headRevisionId = await project.refreshHead();
 	const revisions = await project.history();
-	const committed = candidateFromStoryFiles(
-		headRevisionId,
-		(await project.exportRevision(headRevisionId)).filter((file) => options.readable?.(file.path) ?? true),
-	);
+	const allFiles = await project.exportRevision(headRevisionId);
+	const visible = options.readable ? allFiles.filter((file) => options.readable?.(file.path)) : allFiles;
+	const committed = candidateFromStoryFiles(headRevisionId, visible);
 	const uncommittedChanges = changeOperationsBetween(committed, candidate).length;
+	const evidence: Partial<Awaited<ReturnType<typeof projectEvidence>>> =
+		options.stale === false
+			? {}
+			: await projectEvidence(project, headRevisionId, committed, candidate, visible.length === allFiles.length);
 	return {
 		projectId: project.projectId,
 		headRevisionId,
@@ -85,8 +114,6 @@ export async function readProjectStatus(
 			...counts(candidate),
 			uncommittedChanges,
 		},
-		...(options.stale === false
-			? {}
-			: { stale: await staleArtifacts(project, headRevisionId, committed, candidate) }),
+		...evidence,
 	};
 }

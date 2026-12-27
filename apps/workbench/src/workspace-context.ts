@@ -1,4 +1,5 @@
 import { createContext, type Dispatch, type SetStateAction, useContext } from "react";
+import type { ChangeRequest } from "./change-dialog.js";
 import type { useComposerWorkspace } from "./use-composer-workspace.js";
 import type { useEditorHistory } from "./use-editor-history.js";
 import type { WorkspaceLayout } from "./workspace-layout.js";
@@ -21,6 +22,8 @@ export const WorkspaceContext = createContext<{
 	setPanePriority: Dispatch<SetStateAction<"left" | "right">>;
 	settingsOpen: boolean;
 	setSettingsOpen: Dispatch<SetStateAction<boolean>>;
+	changeRequest: ChangeRequest | null;
+	setChangeRequest: Dispatch<SetStateAction<ChangeRequest | null>>;
 	helpOpen: boolean;
 	setHelpOpen: Dispatch<SetStateAction<boolean>>;
 	error: string;

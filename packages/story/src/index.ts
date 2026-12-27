@@ -96,6 +96,15 @@ export {
 	parseResourceMarkdown,
 	parseStoryContractMarkdown,
 } from "./parse-book.js";
+export {
+	CHAPTER_ID_PATTERN,
+	parseTextIndex,
+	type ReadingChapter,
+	readingOrder,
+	renderTextIndex,
+	TEXT_ID_PATTERN,
+	TextIndexSchema,
+} from "./reading-order.js";
 export { flattenReferenceGroups, STORY_REFERENCE_KINDS } from "./reference-groups.js";
 export type {
 	DerivedRelease,
@@ -210,5 +219,5 @@ export type {
 	StoryTextVerificationFailure,
 	StoryTextVerificationResult,
 } from "./story-text.js";
-export { intentCoversBeat, verifyStoryText } from "./story-text.js";
+export { exactTextChecks, intentCoversBeat, verifyStoryText } from "./story-text.js";
 export { parseYaml } from "./yaml.js";

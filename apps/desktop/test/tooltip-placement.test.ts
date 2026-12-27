@@ -85,6 +85,9 @@ test("提示定位：四向布局、边缘避让与分布标记的动态锚点",
 			app.focus({ steal: true });
 			BrowserWindow.getAllWindows()[0]?.focus();
 		});
+		// 等原生窗口取得焦点、左栏完成首次布局，再把鼠标移到工具栏。
+		await page.waitForFunction("document.hasFocus()");
+		await settle();
 		await hover(button("大纲"), "bottom", "toolbar-bottom");
 		await hover(button("打开故事轴"), "right", "actions-right");
 		await hover(button("设置"), "right", "bottom-edge-right");

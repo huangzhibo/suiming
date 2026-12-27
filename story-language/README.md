@@ -19,8 +19,8 @@ Story Language 保留的路径可以进入作品包；`.git`、`.suiming`、模�
 
 ## 语义层次
 
-- **Design**：故事的因果设计，只有一份，正文重写或改编时都要保持它。主体是 StoryOutline，World、Character、Intent、StoryContract 与硬状态各管一块。
-- **StoryText**：受众最终看到的文字，是表达的真源。它可以创造只在这一版正文里成立的局部事实，但重写或改编时这些事实不必保留，所以它不是第二份 Canon。
+- **Design** 保存作者希望后续创作能重用和检查的因果、约束与选择。可以先有正文，明确了长期决定再补所需的 StoryBeat、World、Character、Intent 或 StoryContract。
+- **StoryText** 是读者实际读到的原文。可从原稿独立起步。编排见 [StoryText](artifacts.md#storytext)。阅读顺序、情节的因果和版本的先后各自独立。正文与设计可以在同一次改稿中一起生效。
 - **审稿与笔记**：`review/<id>.md` 与 `source/<id>/notes/<n>.md` 是普通 artifact，各记着它审过 / 读过的内容摘要；正文时效、审稿时效、Source 覆盖率与可发布性是按需算出来的投影，不存文件。
 - **派生内容**：影响、人物轨迹和 Release 只保存投影，不拥有另一份故事状态。
 

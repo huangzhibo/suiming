@@ -1,10 +1,10 @@
 import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
-import { STORY_BEAT_ID_PATTERN } from "./book-patterns.js";
 import { schemaDiagnostics } from "./diagnostics.js";
 import { formatDiagnostic, SuimError } from "./errors.js";
 import { LOCAL_ID_FRAGMENT } from "./local-id.js";
 import { parseMarkdownDocument, renderMarkdownDocument } from "./markdown.js";
+import { TEXT_ID_PATTERN } from "./reading-order.js";
 import {
 	parseReviewDraft,
 	REVIEW_REPAIR_LAYERS,
@@ -74,10 +74,10 @@ const ReviewFindingWireSchema = Type.Object(
 export const ReviewFileFrontmatterSchema = Type.Object(
 	{
 		layer: Type.Union([Type.Literal("design"), Type.Literal("text"), Type.Literal("source")]),
-		/** `book`、Beat id 列表，或 `source:<id>`。 */
+		/** `book`、按阅读顺序的正文 id 列表，或 `source:<id>`。 */
 		scope: Type.Union([
 			Type.Literal("book"),
-			Type.Array(Type.String({ pattern: STORY_BEAT_ID_PATTERN }), { minItems: 1 }),
+			Type.Array(Type.String({ pattern: TEXT_ID_PATTERN }), { minItems: 1, uniqueItems: true }),
 			Type.String({ pattern: SOURCE_SCOPE_PATTERN }),
 		]),
 		/** 审的是哪个 Canon revision，或 `candidate`（尚未提交的候选）。只是标签，时效看 `subjects`。 */
@@ -96,7 +96,7 @@ export type ReviewFileFrontmatter = Static<typeof ReviewFileFrontmatterSchema>;
 
 export type ReviewScope =
 	| { kind: "book" }
-	| { kind: "beats"; storyBeatIds: string[] }
+	| { kind: "texts"; textIds: string[] }
 	| { kind: "source"; sourceId: string };
 
 export interface ReviewFile {
@@ -160,13 +160,13 @@ function findingToWire(finding: ReviewFinding): Static<typeof ReviewFindingWireS
 
 export function parseReviewScope(value: ReviewFileFrontmatter["scope"]): ReviewScope {
 	if (value === "book") return { kind: "book" };
-	if (Array.isArray(value)) return { kind: "beats", storyBeatIds: [...value] };
+	if (Array.isArray(value)) return { kind: "texts", textIds: [...value] };
 	return { kind: "source", sourceId: value.slice("source:".length) };
 }
 
 export function renderReviewScope(scope: ReviewScope): ReviewFileFrontmatter["scope"] {
 	if (scope.kind === "book") return "book";
-	if (scope.kind === "beats") return [...scope.storyBeatIds];
+	if (scope.kind === "texts") return [...scope.textIds];
 	return `source:${scope.sourceId}`;
 }
 

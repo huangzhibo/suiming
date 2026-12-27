@@ -2,7 +2,7 @@ import { CANDIDATE_REVISION } from "@suiming/story";
 import { type RevisionHistoryReader, sourceCoverage } from "../artifact/derived.js";
 import { designContextSelections, renderDesign } from "../artifact/design-frame.js";
 import { ArtifactError } from "../artifact/errors.js";
-import { type ComposedReview, composeReviewFile } from "../artifact/review-authoring.js";
+import { type ComposedReview, composeReviewFile, reviewInputDigest } from "../artifact/review-authoring.js";
 import { storyPackageCodec } from "../artifact/story-package-codec.js";
 import type { ArtifactCandidate, ArtifactIdentity } from "../artifact/types.js";
 import { designCapacity } from "./design-context.js";
@@ -21,7 +21,7 @@ import { DESIGN_METHOD, DESIGN_READER_PROMPT, SOURCE_READER_METHOD } from "./wri
  * - `design:character:<id>[:at:<beat-id>]` / `design:family:<id>` / `design:volume:<id>`：Design 的派生视图；
  * - `source:read:<source-id>:<start>:<end>` / `source:read:<source-id>`：host 自己读材料时的分段读取与全文合并 Context；
  *   读完把笔记写成 `source/<id>/notes/<n>.md`，覆盖率由 `suim source list` 派生；
- * - `review:design` / `review:text[:<beat-id>,...]` / `review:source:<source-id>`：Reviewer 的输入投影。
+ * - `review:design` / `review:text[:<chapter-id>,...|:<beat-id>,...]` / `review:source:<source-id>`：Reviewer 的输入投影。
  */
 export type HostContextTask =
 	| { kind: "write"; storyBeatId: string }
@@ -94,7 +94,13 @@ export function parseHostContextTask(value: string): HostContextTask {
 			if (parts.length === 2) return { kind: "review", layer: "text", scope: { kind: "book" } };
 			const beats = (parts[2] ?? "").split(",").filter((item) => item.length > 0);
 			if (parts.length === 3 && beats.length > 0) {
-				return { kind: "review", layer: "text", scope: { kind: "selection", storyBeatIds: beats } };
+				return {
+					kind: "review",
+					layer: "text",
+					scope: beats.some((id) => id.startsWith("chapter-"))
+						? { kind: "chapters", textIds: beats }
+						: { kind: "selection", storyBeatIds: beats },
+				};
 			}
 		}
 		if (parts[1] === "source" && parts.length === 3 && nonEmpty(parts[2])) {
@@ -103,7 +109,7 @@ export function parseHostContextTask(value: string): HostContextTask {
 	}
 	throw new ArtifactError(
 		"invalid_context_task",
-		`Unknown context task: ${value}. Use write:<beat-id>, design, design:state:<beat-id>:before|changes|after[:character|resource|contract:<id>], design:character:<id>[:at:<beat-id>], design:family:<id>, design:volume:<id>, source:read:<source-id>[:<start>:<end>], review:design, review:text[:<beat-id>,...], or review:source:<source-id>`,
+		`Unknown context task: ${value}. Use write:<beat-id>, design, design:state:<beat-id>:before|changes|after[:character|resource|contract:<id>], design:character:<id>[:at:<beat-id>], design:family:<id>, design:volume:<id>, source:read:<source-id>[:<start>:<end>], review:design, review:text[:<chapter-id>,...|:<beat-id>,...], or review:source:<source-id>`,
 	);
 }
 
@@ -127,6 +133,7 @@ export function formatHostContextTask(task: HostContextTask): string {
 			? `source:read:${task.sourceId}`
 			: `source:read:${task.sourceId}:${task.span.start}:${task.span.end}`;
 	if (task.layer === "source") return `review:source:${task.sourceId ?? ""}`;
+	if (task.layer === "text" && task.scope?.kind === "chapters") return `review:text:${task.scope.textIds.join(",")}`;
 	if (task.layer === "text" && task.scope?.kind === "selection")
 		return `review:text:${task.scope.storyBeatIds.join(",")}`;
 	return `review:${task.layer}`;
@@ -147,7 +154,7 @@ export interface CompiledHostContext {
 		nextStoryBeatId?: string;
 		hasCurrentText: boolean;
 	};
-	review?: { layer: ReviewLayer; storyBeatIds?: string[]; sourceId?: string };
+	review?: { inputDigest: string; layer: ReviewLayer; textIds?: string[]; storyBeatIds?: string[]; sourceId?: string };
 	/** Design 派生视图的主体与它覆盖的 Beat。 */
 	design?: ReturnType<typeof compileDesignViewContext>["view"];
 	/** Source 读取任务：本次范围与笔记应写的 material_sha256。 */
@@ -260,7 +267,9 @@ export async function compileHostContext(
 		selections = compiled.artifacts(candidate);
 		review = {
 			layer: task.layer,
+			inputDigest: reviewInputDigest(candidate, compiled.layer, compiled.subject),
 			...(compiled.storyBeatIds === undefined ? {} : { storyBeatIds: compiled.storyBeatIds }),
+			...(compiled.textIds === undefined ? {} : { textIds: compiled.textIds }),
 			...(task.sourceId === undefined ? {} : { sourceId: task.sourceId }),
 		};
 	}
@@ -278,6 +287,7 @@ export async function compileHostContext(
 }
 
 export interface RecordHostReviewInput {
+	inputDigest: string;
 	/** Reviewer 返回的 ReviewDraft；按 Story Language schema 严格解析。 */
 	draft: unknown;
 	layer: ReviewLayer;
@@ -295,6 +305,8 @@ export async function composeHostReview(
 	project: HostContextProject,
 	input: RecordHostReviewInput,
 ): Promise<ComposedReview> {
+	if (!input.inputDigest)
+		throw new ArtifactError("review_input_required", "请用 context compile 的 review.inputDigest 指明审稿依据");
 	const candidate = await project.checkoutCandidate();
 	const compiled = compileReviewContext({
 		candidate,
@@ -307,6 +319,7 @@ export async function composeHostReview(
 		scope: compiled.subject,
 		revision: CANDIDATE_REVISION,
 		draft: input.draft,
+		inputDigest: input.inputDigest,
 		...(input.now === undefined ? {} : { now: input.now }),
 	});
 }

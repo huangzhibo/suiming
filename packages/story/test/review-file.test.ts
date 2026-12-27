@@ -8,7 +8,7 @@ const digest = `sha256:${"b".repeat(64)}`;
 function textReview(): ReviewFile {
 	return {
 		layer: "text",
-		scope: { kind: "beats", storyBeatIds: ["beat-0001"] },
+		scope: { kind: "texts", textIds: ["beat-0001"] },
 		revision,
 		subjects: new Map([["text/beat-0001.md", digest]]),
 		draft: {
@@ -65,7 +65,7 @@ test("范围必须配得上层：source 审稿只能审一个 Source，design �
 				renderReviewFile({
 					...textReview(),
 					layer: "design",
-					scope: { kind: "beats", storyBeatIds: ["beat-0001"] },
+					scope: { kind: "texts", textIds: ["beat-0001"] },
 				}),
 				"review/x.md",
 			),

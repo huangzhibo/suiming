@@ -1,8 +1,9 @@
 import { CANDIDATE_REVISION, ReviewDraftSchema, type ReviewVerdict } from "@suiming/story";
 import { Type } from "typebox";
 import { ArtifactError } from "../artifact/errors.js";
-import { composeReviewFile } from "../artifact/review-authoring.js";
+import { composeReviewFile, reviewInputDigest } from "../artifact/review-authoring.js";
 import type { ArtifactCandidate } from "../artifact/types.js";
+import { SuimingHarnessError } from "./errors.js";
 import { readMaterialTool, searchMaterialTool } from "./material.js";
 import {
 	type CompiledReviewContext,
@@ -106,10 +107,12 @@ export function reviewTask(input: ReviewTaskInput): ReviewTaskHandle {
 		...(input.scope === undefined ? {} : { scope: input.scope }),
 	});
 	const scope = compiled.subject;
+	const inputDigest = reviewInputDigest(candidate, compiled.layer, scope);
 	const spec: Omit<TaskSpec, "key" | "parent"> = {
 		profileId: "reviewer",
+		inputDigest,
 		title: `${REVIEW_TITLES[input.layer]} · ${
-			scope.kind === "book" ? "全书" : scope.kind === "beats" ? `${scope.storyBeatIds.length} 节` : scope.sourceId
+			scope.kind === "book" ? "全书" : scope.kind === "texts" ? `${scope.textIds.length} 章` : scope.sourceId
 		}`,
 		// Reviewer 只写自己的审稿文件，作品其它部分对它只读。
 		policy: "write",
@@ -132,8 +135,11 @@ export function reviewTask(input: ReviewTaskInput): ReviewTaskHandle {
 							scope,
 							revision: CANDIDATE_REVISION,
 							draft: params,
+							inputDigest,
 						});
 					} catch (error) {
+						if (error instanceof ArtifactError && error.code === "review_input_changed")
+							throw new SuimingHarnessError(error.code, error.message);
 						if (error instanceof ArtifactError)
 							throw new ToolRejection(error.code, error.message, { cause: error });
 						throw error;

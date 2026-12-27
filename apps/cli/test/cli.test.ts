@@ -77,6 +77,104 @@ function designRunGateway(
 	});
 }
 
+test("从几份旧稿直接开始，host 按正文顺序只取到某一句", async () => {
+	const root = await mkdtemp(join(tmpdir(), "suiming-cli-manuscript-"));
+	try {
+		const initial = await jsonCommand(root, ["init", root]);
+		const base = (initial.value.data as { headRevisionId: string }).headRevisionId;
+		await writeFile(join(root, "乙.md"), "渡口。🔥");
+		await writeFile(join(root, "甲.txt"), "灯影。不要提前看见。");
+		const args = ["--manuscript", "乙.md", "甲.txt", "--base", base];
+		const proposed = await jsonCommand(root, ["change", "preview", ...args]);
+		assert.equal(proposed.exitCode, 0);
+		const adopted = await jsonCommand(root, ["change", "adopt", ...args, "--command-id", "old-book"]);
+		assert.equal(adopted.exitCode, 0);
+		const status = await jsonCommand(root, ["status"]);
+		assert.deepEqual((status.value.data as { readiness: unknown }).readiness, { publishable: true });
+		const checked = await jsonCommand(root, ["text", "check", "chapter-0001"]);
+		assert.deepEqual((checked.value.data as { textId: string }).textId, "chapter-0001");
+		assert.equal((checked.value.data as { passed: boolean }).passed, true);
+		const prefix = await jsonCommand(root, ["read", "prefix", "chapter-0002", "--code-points", "3"]);
+		assert.equal(prefix.exitCode, 0);
+		assert.equal((prefix.value.data as { text: string }).text, "渡口。🔥\n\n灯影。");
+		assert.doesNotMatch(JSON.stringify(prefix.value), /提前看见/u);
+		const bad = await jsonCommand(root, ["read", "prefix", "chapter-0002", "--code-points", "0"]);
+		assert.equal(bad.exitCode, SUIM_CLI_EXIT.validation);
+		const reviewed = await jsonCommand(root, ["context", "compile", "review:text:chapter-0001"]);
+		assert.equal(reviewed.exitCode, 0, JSON.stringify(reviewed.value));
+		const { review } = reviewed.value.data as { review: { inputDigest: string; textIds: string[] } };
+		assert.deepEqual(review.textIds, ["chapter-0001"]);
+		const draft = join(root, "opinion.json");
+		await writeFile(
+			draft,
+			JSON.stringify({
+				verdict: "pass",
+				summary: "渡口这一章写清了地点。",
+				findings: [],
+				uncovered: [],
+				uncertainties: [],
+			}),
+		);
+		const record = [
+			"review",
+			"record",
+			draft,
+			"--input-digest",
+			review.inputDigest,
+			"--layer",
+			"text",
+			"--text",
+			"chapter-0001",
+		];
+		assert.equal((await jsonCommand(root, [...record, "--beat", "beat-0001"])).exitCode, SUIM_CLI_EXIT.validation);
+		const stored = await jsonCommand(root, record);
+		assert.equal(stored.exitCode, 0, JSON.stringify(stored.value));
+		assert.deepEqual((stored.value.data as { review: { scope: unknown } }).review.scope, {
+			kind: "texts",
+			textIds: ["chapter-0001"],
+		});
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
+test("host 可预览、按操作编号采用和撤回改稿，按路径提交时保留另一份草稿", async () => {
+	const root = await fixture();
+	try {
+		const initialized = await jsonCommand(root, ["init", root]);
+		const baseRevisionId = (initialized.value.data as { headRevisionId: string }).headRevisionId;
+		const path = "outline/story/vol-0001/beat-0002.md";
+		const before = await readFile(join(root, path), "utf8");
+		const edit = {
+			kind: "revise",
+			baseRevisionId,
+			edits: [{ path, original: "各船同时点火", replacement: "二十艘船同时点火" }],
+		};
+		await writeFile(join(root, "proposal.json"), JSON.stringify(edit));
+		const preview = await jsonCommand(root, ["change", "preview", "proposal.json"]);
+		assert.equal(preview.exitCode, 0);
+		assert.equal(await readFile(join(root, path), "utf8"), before);
+		const apply = ["change", "adopt", "proposal.json", "--command-id", "host-1"];
+		const result = await jsonCommand(root, apply);
+		assert.equal(result.exitCode, 0);
+		assert.equal(((await jsonCommand(root, apply)).value.data as { replayed: boolean }).replayed, true);
+		const revision = (result.value.data as { revisionId: string }).revisionId;
+		const undo = await jsonCommand(root, ["change", "adopt", "--revert", revision]);
+		assert.equal(undo.exitCode, 0);
+		assert.equal(await readFile(join(root, path), "utf8"), before);
+		await writeFile(join(root, path), before.replace("各船同时点火", "先后点火"));
+		const other = "intent/计谋的代价.md";
+		await writeFile(join(root, other), "未写完");
+		const commit = await jsonCommand(root, ["commit", "--path", path]);
+		assert.equal(commit.exitCode, 0);
+		const diff = await jsonCommand(root, ["diff"]);
+		assert.equal((diff.value.data as { entries: unknown[] }).entries.length, 1);
+		assert.match(JSON.stringify(diff.value.data), /计谋的代价/u);
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
 function reviewGateway(providerId: string, summary: string): ModelGateway {
 	const provider = fauxProvider({
 		provider: providerId,
@@ -863,7 +961,14 @@ test("host 领域命令：text check、design impact、context compile、review 
 			true,
 			JSON.stringify(compiled.value),
 		);
-		const context = compiled.value.data as { outputPath: string; text: string; artifacts: { path: string }[] };
+		const context = compiled.value.data as {
+			outputPath: string;
+			text: string;
+			artifacts: { path: string }[];
+			review: { inputDigest: string };
+		};
+		const digest = context.review.inputDigest;
+		assert.match(digest, /^[a-f0-9]{64}$/u);
 		assert.equal(await readFile(context.outputPath, "utf8"), context.text);
 		assert.ok(context.artifacts.some((artifact) => artifact.path === "text/beat-0001.md"));
 
@@ -886,6 +991,8 @@ test("host 领域命令：text check、design impact、context compile、review 
 			"review",
 			"record",
 			draftPath,
+			"--input-digest",
+			digest,
 			"--layer",
 			"text",
 			"--beat",
@@ -914,7 +1021,15 @@ test("host 领域命令：text check、design impact、context compile、review 
 		assert.equal(listedReview.current, true);
 		// 改了被审正文之后审稿不再 current：时效规则由 derived / host-context / workspace 的测试守，这里不再走一遍。
 
-		const badLayer = await jsonCommand(checkoutPath, ["review", "record", draftPath, "--layer", "nope"]);
+		const badLayer = await jsonCommand(checkoutPath, [
+			"review",
+			"record",
+			draftPath,
+			"--input-digest",
+			digest,
+			"--layer",
+			"nope",
+		]);
 		assert.equal(badLayer.exitCode, SUIM_CLI_EXIT.validation);
 		await writeFile(
 			draftPath,
@@ -934,7 +1049,17 @@ test("host 领域命令：text check、design impact、context compile、review 
 				uncertainties: [],
 			}),
 		);
-		const badQuote = await jsonCommand(checkoutPath, ["review", "record", draftPath, "--layer", "text"]);
+		const badQuote = await jsonCommand(checkoutPath, [
+			"review",
+			"record",
+			draftPath,
+			"--input-digest",
+			digest,
+			"--layer",
+			"text",
+			"--beat",
+			"beat-0001",
+		]);
 		assert.equal(badQuote.exitCode, SUIM_CLI_EXIT.validation);
 		assert.equal((badQuote.value.error as { code: string }).code, "review_quote_not_found");
 	} finally {
@@ -975,10 +1100,9 @@ test("host 的读命令读 checkout：未提交的 Design 与审稿在 context c
 		// 审稿按 checkout 编译、record，不必先提交；review list 立刻列出它，被审正文一改就不再 current
 		await mkdir(join(checkoutPath, "text"), { recursive: true });
 		await writeFile(join(checkoutPath, "text", "beat-0001.md"), "黄盖挨完军杖，一声没吭。\n");
-		assert.match(
-			textOf(await jsonCommand(checkoutPath, ["context", "compile", "review:text:beat-0001"])),
-			/一声没吭/u,
-		);
+		const readForReview = await jsonCommand(checkoutPath, ["context", "compile", "review:text:beat-0001"]);
+		assert.match(textOf(readForReview), /一声没吭/u);
+		const digest = (readForReview.value.data as { review: { inputDigest: string } }).review.inputDigest;
 		const draftPath = join(checkoutPath, ".suiming", "review-draft.json");
 		await writeFile(
 			draftPath,
@@ -1002,6 +1126,8 @@ test("host 的读命令读 checkout：未提交的 Design 与审稿在 context c
 			"review",
 			"record",
 			draftPath,
+			"--input-digest",
+			digest,
 			"--layer",
 			"text",
 			"--beat",
@@ -1065,6 +1191,10 @@ test("suim init 从空目录开始一部作品：脚手架 Design、Intent 与 h
 			await readFile(join(work, "AGENTS.md"), "utf8"),
 			/BEGIN suiming[\s\S]*\.agents\/skills\/suiming\/SKILL\.md[\s\S]*END suiming/u,
 		);
+		const writer = await readFile(join(work, ".codex/agents/suim_storytext_writer.toml"), "utf8");
+		assert.match(writer, /write\.targetPath/u);
+		assert.match(writer, /text check <text-id>/u);
+		assert.doesNotMatch(writer, /text\/<beat-id>\.md/u);
 		assert.match(await readFile(join(work, "CLAUDE.md"), "utf8"), /\.claude\/skills\/suiming\/SKILL\.md/u);
 		// Suiming 应用里的 Agent 也会读入口文件；「先读 Skill」只点名给 host，否则它照着去读被藏起的 Skill。
 		assert.match(await readFile(join(work, "AGENTS.md"), "utf8"), /Suiming 应用里的 Agent[^\n]*不是写给你的/u);

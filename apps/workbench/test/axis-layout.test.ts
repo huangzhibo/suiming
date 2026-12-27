@@ -32,8 +32,8 @@ const data = {
 		{ id: "vol-0002", title: "转折", beatIds: ["beat-0003", "beat-0004"] },
 	],
 	storyText: [
-		{ storyBeatId: "beat-0001", state: "current", writtenAt: "r1", changed: [] },
-		{ storyBeatId: "beat-0002", state: "design-changed", writtenAt: "r1", changed: ["world/core.md"] },
+		{ textId: "beat-0001", state: "current", writtenAt: "r1", changed: [] },
+		{ textId: "beat-0002", state: "design-changed", writtenAt: "r1", changed: ["world/core.md"] },
 	],
 	files: [
 		file("story-beat", "outline/story/vol-0001/beat-0001.md", "beat-0001", { contracts: { open: ["诈降"] } }),
@@ -82,7 +82,7 @@ test("故事轴按 index 顺序编号，卷分段随之；正文状态来自 lin
 test("正文有未提交的修改时是 candidate，不当成已提交", () => {
 	const dirty = {
 		...data,
-		storyText: [{ storyBeatId: "beat-0001", state: "uncommitted", changed: [] }, ...data.storyText.slice(1)],
+		storyText: [{ textId: "beat-0001", state: "uncommitted", changed: [] }, ...data.storyText.slice(1)],
 		files: data.files.map((entry) => (entry.path === "text/beat-0001.md" ? { ...entry, dirty: true } : entry)),
 	} as WorkspaceData;
 	assert.deepEqual(
@@ -486,7 +486,7 @@ test("状态只根据实际锚点派生，不把当前最后一节变成回应�
 test("无法解析历史时不把正文画成已更新或设计未变，列表和汇总给出相同的不确定状态", () => {
 	const book = new Book({
 		...data,
-		storyText: [{ storyBeatId: "beat-0001", state: "unknown", writtenAt: "r1", changed: [] }],
+		storyText: [{ textId: "beat-0001", state: "unknown", writtenAt: "r1", changed: [] }],
 	});
 	assert.match(book.currencySummary(), /1 篇时效无法确认/u);
 	assert.doesNotMatch(book.currencySummary(), /设计已变|设计未变/u);
@@ -497,7 +497,7 @@ test("无法解析历史时不把正文画成已更新或设计未变，列表�
 test("设计变过、由审稿复核过的正文说清是复核过，不说成设计未变", () => {
 	const book = new Book({
 		...data,
-		storyText: [{ storyBeatId: "beat-0001", state: "current", writtenAt: "r1", changed: [], reviewedIn: "text-1" }],
+		storyText: [{ textId: "beat-0001", state: "current", writtenAt: "r1", changed: [], reviewedIn: "text-1" }],
 	});
 	assert.match(book.currencyLabel("beat-0001")?.text ?? "", /设计变过，已由审稿复核/u);
 	assert.equal(book.currencyLabel("beat-0001")?.tone, "green");

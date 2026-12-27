@@ -86,7 +86,7 @@ test("正文时效从历史派生：写成时的 Design 闭包没变就是 curre
 	const design = sampleWorkFiles();
 	const r1 = history.commit(design);
 	assert.deepEqual(
-		(await textCurrencies(history, r1, history.candidate(r1))).map((item) => [item.storyBeatId, item.state]),
+		(await textCurrencies(history, r1, history.candidate(r1))).map((item) => [item.textId, item.state]),
 		[
 			["beat-0001", "missing"],
 			["beat-0002", "missing"],
@@ -103,8 +103,8 @@ test("正文时效从历史派生：写成时的 Design 闭包没变就是 curre
 	);
 	const r2 = history.commit(withText);
 	assert.deepEqual(await textCurrencies(history, r2, history.candidate(r2)), [
-		{ storyBeatId: "beat-0001", state: "current", writtenAt: r2, changed: [] },
-		{ storyBeatId: "beat-0002", state: "current", writtenAt: r2, changed: [] },
+		{ textId: "beat-0001", state: "current", writtenAt: r2, changed: [] },
+		{ textId: "beat-0002", state: "current", writtenAt: r2, changed: [] },
 	]);
 
 	const r3 = history.commit(
@@ -149,7 +149,7 @@ test("Design 变了、正文不必改时，一份看过当前闭包且没指出�
 		renderReviewFile(
 			composeReviewFile(history.candidate(r2), {
 				layer: "text",
-				scope: { kind: "beats", storyBeatIds: ["beat-0001", "beat-0002"] },
+				scope: { kind: "texts", textIds: ["beat-0001", "beat-0002"] },
 				revision: r2,
 				draft,
 			}).file,
@@ -178,13 +178,13 @@ test("Design 变了、正文不必改时，一份看过当前闭包且没指出�
 	]);
 	assert.deepEqual(await textCurrencies(history, r3, history.candidate(r3)), [
 		{
-			storyBeatId: "beat-0001",
+			textId: "beat-0001",
 			state: "current",
 			writtenAt: r1,
 			changed: [],
 			reviewedIn: "text-20261022-090000-aaaa",
 		},
-		{ storyBeatId: "beat-0002", state: "design-changed", writtenAt: r1, changed: ["world/characters/黄盖.md"] },
+		{ textId: "beat-0002", state: "design-changed", writtenAt: r1, changed: ["world/characters/黄盖.md"] },
 	]);
 	// 复核之后全书末尾加了一卷：index.yaml 整份变了，但 beat-0001 那一段没变，复核照样算
 	const appended = [
@@ -209,7 +209,7 @@ test("Design 变了、正文不必改时，一份看过当前闭包且没指出�
 	const early = renderReviewFile(
 		composeReviewFile(history.candidate(r1), {
 			layer: "text",
-			scope: { kind: "beats", storyBeatIds: ["beat-0001"] },
+			scope: { kind: "texts", textIds: ["beat-0001"] },
 			revision: r1,
 			draft: { verdict: "pass", summary: "成立", findings: [], uncovered: [], uncertainties: [] },
 		}).file,
@@ -236,7 +236,7 @@ test("story index 只按这个 Beat 的那一段算进闭包：末尾加卷不�
 	];
 	const r2 = history.commit(appended);
 	assert.deepEqual(
-		(await textCurrencies(history, r2, history.candidate(r2))).map((item) => [item.storyBeatId, item.state]),
+		(await textCurrencies(history, r2, history.candidate(r2))).map((item) => [item.textId, item.state]),
 		[
 			["beat-0001", "current"],
 			["beat-0002", "design-changed"],
@@ -256,9 +256,7 @@ test("story index 只按这个 Beat 的那一段算进闭包：末尾加卷不�
 	);
 	const renamed = await textCurrencies(history, r3, history.candidate(r3));
 	assert.deepEqual(
-		renamed
-			.slice(0, 2)
-			.map((item) => [item.storyBeatId, item.state, item.changed.includes("outline/story/index.yaml")]),
+		renamed.slice(0, 2).map((item) => [item.textId, item.state, item.changed.includes("outline/story/index.yaml")]),
 		[
 			["beat-0001", "design-changed", true],
 			["beat-0002", "design-changed", true],
@@ -324,7 +322,7 @@ test("正文的 Design 闭包只取 Writer 读到的那部分：同卷别的 Bea
 			),
 	);
 	assert.deepEqual(await textCurrency(history, r2, history.candidate(r2), "beat-0001"), {
-		storyBeatId: "beat-0001",
+		textId: "beat-0001",
 		state: "current",
 		writtenAt: r1,
 		changed: [],
@@ -356,7 +354,7 @@ test("审稿时效比的是审的时候主体文件的摘要，不是审稿进�
 	const book = { kind: "book" as const };
 	const at2 = history.candidate(r2);
 	const bookText = compose(at2, "text", book, r2);
-	const beatOne = compose(at2, "text", { kind: "beats", storyBeatIds: ["beat-0001"] }, r2);
+	const beatOne = compose(at2, "text", { kind: "texts", textIds: ["beat-0001"] }, r2);
 	const designReview = compose(at2, "design", book, r2);
 	const at = (file: ReviewFile, path = "review/x.md") => ({ path, file });
 
@@ -400,7 +398,7 @@ test("审稿时效比的是审的时候主体文件的摘要，不是审稿进�
 	// 2026-09-16 第一次真实对话撞上的那条：Agent 审完按意见改正文，两者一起提交。
 	// 按版本比时区间为空、必然判 current；按摘要比才判得出来。
 	const beforeFix = history.candidate(r4);
-	const sameCommitReview = compose(beforeFix, "text", { kind: "beats", storyBeatIds: ["beat-0001"] }, "candidate");
+	const sameCommitReview = compose(beforeFix, "text", { kind: "texts", textIds: ["beat-0001"] }, "candidate");
 	const fixed = [
 		...replace(history.candidateFiles(r4), "text/beat-0001.md", "军杖落下，黄盖咬住衣角，一声没吭。"),
 		markdown("review/same.md", renderReviewFile(sameCommitReview)),
@@ -436,8 +434,9 @@ test("Release 从完整且 current 的正文派生，Review 意见不拥有发�
 	const withText = [...design, ...texts()];
 	const r2 = history.commit(withText);
 	const readiness = await releaseReadiness(history, r2, history.candidate(r2));
-	assert.equal(readiness.publishable, false, "还没有 current 的全书正文审稿");
-	assert.deepEqual(readiness.blockers, ["没有 current 的全书正文审稿"]);
+	assert.equal(readiness.publishable, true, "全书审稿可选，未指定时由正文决定");
+	assert.deepEqual(readiness.blockers, []);
+	assert.equal(readiness.review, undefined);
 	assert.ok(readiness.texts.every((item) => item.state === "current"));
 
 	const review = {

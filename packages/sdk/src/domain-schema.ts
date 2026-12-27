@@ -82,7 +82,10 @@ export const reviewLayerSchema = Type.Union([Type.Literal("design"), Type.Litera
 
 export const reviewScopeSchema = Type.Union([
 	Type.Object({ kind: Type.Literal("book") }, { additionalProperties: false }),
-	Type.Object({ kind: Type.Literal("beats"), storyBeatIds: Type.Array(id) }, { additionalProperties: false }),
+	Type.Object(
+		{ kind: Type.Literal("texts"), textIds: Type.Array(id, { minItems: 1, uniqueItems: true }) },
+		{ additionalProperties: false },
+	),
 	Type.Object({ kind: Type.Literal("source"), sourceId: id }, { additionalProperties: false }),
 ]);
 
@@ -92,6 +95,16 @@ export const reviewVerdictSchema = Type.Union([
 	Type.Literal("block"),
 	Type.Literal("insufficient_context"),
 ]);
+
+/** 只对已采用版本判断发布条件，不包含未提交内容和作者的授权。 */
+export const releaseSummarySchema = Type.Object(
+	{
+		publishable: Type.Boolean(),
+		blocker: Type.Optional(Type.String()),
+		review: Type.Optional(Type.Object({ id, verdict: reviewVerdictSchema }, { additionalProperties: false })),
+	},
+	{ additionalProperties: false },
+);
 
 /**
  * 一份审稿文件（`review/<id>.md`）的摘要与它对当前稿还算不算数，与 runtime 的 `reviewSummary()` 投影成对。
@@ -229,7 +242,7 @@ export const checkSummarySchema = Type.Object(
 		statePassed: Type.Boolean(),
 		storyTextPassed: Type.Boolean(),
 		storyTextFailures: Type.Array(
-			Type.Object({ storyBeatId: id, code: id, message: id }, { additionalProperties: false }),
+			Type.Object({ textId: id, code: id, message: id }, { additionalProperties: false }),
 		),
 		sourceCount: Type.Integer({ minimum: 0 }),
 		diagnostics: Type.Array(checkDiagnosticSchema),

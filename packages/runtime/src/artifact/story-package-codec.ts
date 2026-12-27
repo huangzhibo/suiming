@@ -20,6 +20,7 @@ export const STORY_PACKAGE_ARTIFACT_KINDS = [
 	"reference-material",
 	"reference-research",
 	"style-evidence",
+	"text-index",
 	"story-text",
 	"source-descriptor",
 	"source-input",
@@ -43,7 +44,7 @@ const decoders: readonly [RegExp, StoryPackageArtifactKind, (match: RegExpExecAr
 	[/^reference\/materials\/(.+)$/u, "reference-material", (match) => match[1] as string],
 	[/^reference\/research\/(.+)$/u, "reference-research", (match) => match[1] as string],
 	[/^reference\/style\/([^/]+)\.md$/u, "style-evidence", (match) => match[1] as string],
-	[/^text\/(beat-[^/]+)\.md$/u, "story-text", (match) => match[1] as string],
+	[/^text\/((?:beat|chapter)-[^/]+)\.md$/u, "story-text", (match) => match[1] as string],
 	[/^release\/chapters\/(ch-[0-9]{4})\.md$/u, "release-chapter", (match) => match[1] as string],
 	[/^review\/([^/]+)\.md$/u, "review", (match) => match[1] as string],
 ];
@@ -60,6 +61,7 @@ const sourceDecoders: readonly [RegExp, StoryPackageArtifactKind, (match: RegExp
 
 export const storyPackageCodec: ArtifactPathCodec = {
 	identityForPath(path) {
+		if (path === "text/index.yaml") return targetArtifactIdentity("text-index", "main");
 		if (path === "outline/story/index.yaml") return targetArtifactIdentity("story-index", "main");
 		if (path === "release/manifest.yaml") return targetArtifactIdentity("release-manifest", "main");
 		const sourceIndex = /^source\/([^/]+)\/outline\/story\/index\.yaml$/u.exec(path);

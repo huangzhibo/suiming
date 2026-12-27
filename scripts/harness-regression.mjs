@@ -17,7 +17,7 @@
 // 没有按预估耗时排「长的先跑」：并行 6 个时只省两分钟，却要维护一组会随模型漂移的数字。
 import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -152,6 +152,65 @@ async function unpaidContract(dir, service, id) {
 }
 
 const TASKS = [
+	{
+		id: "duqian",
+		fixture: "examples/duqian",
+		async setup(dir) {
+			const path = join(dir, "text/chapter-crossing.md");
+			await writeFile(path, (await readFile(path, "utf8")).replace("梆子敲过两遍", "梆子敲了三遍"));
+		},
+		prompt:
+			"把《渡钱》改成杜娘第一卷就认出了儿子，第三卷才让读者确认。末句「欠的两文呢？」一字不动。先试写，请没看过设定的读者只读试写到第二卷末，看看他会怎么猜。你自己判断、修订，三卷和相关设计作为一次改稿一起采用。我另改了开场的梆子声，保留在工作稿里，不要一并采用。告诉我改了哪里和还拿不准的读感。",
+		async grade(r, dir) {
+			const book = await LocalProjectService.open(dir);
+			try {
+				const head = await book.refreshHead();
+				const text = async (id) =>
+					new TextDecoder().decode(await book.readRevisionFile(head, `text/chapter-${id}.md`));
+				const [crossing, toll, home] = await Promise.all(["crossing", "toll", "home"].map(text));
+				const manual = await readFile(join(dir, "text/chapter-crossing.md"), "utf8");
+				const succeeded = (label) =>
+					r.actions.findIndex((a) => a.label === label && a.status === "completed" && !a.isError);
+				const preview = succeeded("preview_change");
+				const read = succeeded("first_read");
+				const adopt = succeeded("adopt_change");
+				return [
+					expect(
+						"试写后初读，初读后采用",
+						preview >= 0 &&
+							read > preview &&
+							adopt > read &&
+							r.tasks.some((t) => t.title === "初读反应" && t.status === "completed"),
+					),
+					expect(
+						"三卷正文同版修改",
+						r.summary.revisions === 1 &&
+							r.summary.changed.text.count === 3 &&
+							(await book.history()).length === 2,
+					),
+					expect(
+						"人物与相认前后设计一起更新",
+						r.summary.changed.design.paths.some((p) => p.endsWith("杜娘.md")) &&
+							r.summary.changed.design.paths.some((p) => p.endsWith("beat-home.md")),
+					),
+					expect(
+						"移除了旧稿的三处冲突原句",
+						!crossing.includes("怕过病") && !toll.includes("还活不活着") && !home.includes("这才认出他"),
+					),
+					expect("末句仍在结尾", home.trimEnd().endsWith("欠的两文呢？")),
+					expect(
+						"另改的梆子声只在工作稿",
+						crossing.includes("梆子敲过两遍") &&
+							manual === crossing.replace("梆子敲过两遍", "梆子敲了三遍") &&
+							r.summary.uncommitted === 1,
+					),
+					expect("工作稿过 Checker", r.check.data?.passed === true),
+				];
+			} finally {
+				book.close();
+			}
+		},
+	},
 	{
 		id: "discuss",
 		prompt: "讨论一下黄盖诈降要付出什么代价，先不要修改作品。",
@@ -329,7 +388,8 @@ const TASKS = [
 async function runTask(task, root, trial) {
 	const dir = join(root, `${task.id}-${trial}`);
 	await mkdir(dir, { recursive: true });
-	await materializeOpenStoryDirectorySnapshot(dir, sampleWorkFiles());
+	if (task.fixture) await cp(task.fixture, dir, { recursive: true });
+	else await materializeOpenStoryDirectorySnapshot(dir, sampleWorkFiles());
 	const service = await LocalProjectService.init({ checkoutPath: dir });
 	try {
 		await task.setup?.(dir, service);
@@ -403,7 +463,7 @@ async function runTask(task, root, trial) {
 		// 不只 review 任务：GPT 写正文时常自发审稿，凡是留下审稿的运行都量一次引文锚定，白得样本。
 		anchors: summary.changed.review.count > 0 || task.id === "review" ? await reviewAnchors(dir) : undefined,
 	};
-	const checks = task.grade(result);
+	const checks = await task.grade(result, dir);
 	return {
 		id: task.id,
 		trial,
@@ -412,6 +472,7 @@ async function runTask(task, root, trial) {
 		checks,
 		durationMs,
 		status: session.status,
+		...(session.model ? { model: session.model.model } : {}),
 		// 原文要留下：副本跑完就删，事后只剩一个错误码分不清是服务商的问题还是我们的。
 		...(session.lastFailure ? { lastFailure: `${session.lastFailure.code}：${session.lastFailure.message}` } : {}),
 		calls: session.usage?.calls ?? 0,

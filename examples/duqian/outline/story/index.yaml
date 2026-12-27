@@ -1,0 +1,11 @@
+schema_version: 2
+volumes:
+  - id: vol-0001
+    title: 搭船
+    beat_ids: [beat-crossing]
+  - id: vol-0002
+    title: 夜查
+    beat_ids: [beat-toll]
+  - id: vol-0003
+    title: 还乡
+    beat_ids: [beat-home]

@@ -83,10 +83,7 @@ test("Agent 自己写正文并提交，不需要隔离 Writer；正文时效从�
 		const reader = project.historyReader();
 		const head = project.project().headRevisionId;
 		assert.deepEqual(
-			(await textCurrencies(reader, head, await reader.snapshot(head))).map((item) => [
-				item.storyBeatId,
-				item.state,
-			]),
+			(await textCurrencies(reader, head, await reader.snapshot(head))).map((item) => [item.textId, item.state]),
 			[
 				["beat-0001", "current"],
 				["beat-0002", "missing"],
@@ -240,7 +237,9 @@ test("根 Agent 的提示与工具说明：写正文先取依据；Source 抽取
 		);
 		assert.match(system, /写一节正文或成段重写前先用 write_context 取这一节的写作依据，或委派 writer/u);
 		// 2026-10-05 走查：作者选中一段要求压短，Agent 也先取了整节 7,748 字的写作依据
-		assert.match(system, /选中一两段要求就地改时，读这一节正文与情节设计就够/u);
+		assert.match(system, /选中一两段要求就地改时，读这一节正文与已有的相关设计就够/u);
+		assert.match(system, /只有原稿或章节与情节交错，按 text\/index.yaml 读实际原文/u);
+		assert.match(system, /可以从一段正文或旧稿开始.*不必先补情节/u);
 		// 同一次走查：模型把 Beat 设计里的叙述也叫「正文」，在产品里正文专指 StoryText
 		assert.match(system, /「正文」只指 text\/ 下的成稿/u);
 		assert.match(system, /写一个 Beat 的正文或成段重写前先取/u, "write_context 的说明");

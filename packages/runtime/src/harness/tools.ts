@@ -17,7 +17,7 @@ import {
 	conflictMessage,
 	type FileMutation,
 } from "./confined-env.js";
-import { readWindow } from "./read-window.js";
+import { readableText, readWindow } from "./read-window.js";
 import { formatSourceCheck } from "./source-context.js";
 import { type HarnessTool, type HarnessToolResult, type ToolDetails, ToolRejection } from "./tool.js";
 import { renderState, styleEvidenceFor } from "./write-context.js";
@@ -201,12 +201,18 @@ export function fileTools(
 	policy: ConfinedEnvPolicy,
 	scan?: CandidateScanner,
 	sourceId?: string,
+	onRead?: (path: string, digest: string | null) => void,
+	base?: () => ArtifactCandidate,
 ): HarnessTool[] {
 	// 不是 checkpoint / 重放日志；只证明这一轮模型读过哪个版本。局部 edit 仍以 oldText 为条件。
 	const observed = new Map<string, string | null>();
 	const key = (path: string) => {
 		const absolute = resolve(env.rootPath, path).normalize("NFC");
 		return process.platform === "linux" ? absolute : absolute.toLowerCase();
+	};
+	const rememberRead = (path: string, digest: string | null) => {
+		observed.set(key(path), digest);
+		onRead?.(path, digest);
 	};
 	const requireObserved = (mutation: FileMutation) => {
 		const before = observed.get(key(mutation.path));
@@ -225,7 +231,7 @@ export function fileTools(
 	};
 	/** 改动已经落盘之后再检查：检查不过也如实返回，模型据此接着改，不回滚写入。 */
 	const written = async (summary: string, check: boolean | undefined) =>
-		text(check && scan ? `${summary}\n\n检查：${formatCheck(await scan(), sourceId)}` : summary);
+		text(check && scan ? `${summary}\n\n检查：${formatCheck(await scan(), sourceId, base?.())}` : summary);
 	const read: HarnessTool<typeof ReadSchema> = {
 		name: "read",
 		description:
@@ -236,7 +242,7 @@ export function fileTools(
 			if (params.editor) {
 				const snapshot = await env.editorFile({ operation: "inspect", path: params.path }, signal);
 				if (!snapshot) throw new ToolRejection("editor_unavailable", "未能读取编辑器状态");
-				observed.set(key(params.path), snapshot.file?.sha256 ?? null);
+				rememberRead(params.path, snapshot.file?.sha256 ?? null);
 				const show = (content: string) => {
 					const part = readWindow(content, params);
 					return {
@@ -260,14 +266,12 @@ export function fileTools(
 			try {
 				bytes = await env.readBinaryFile(params.path, signal);
 			} catch (error) {
-				if (error instanceof ToolRejection && error.code === "file_not_found") observed.set(key(params.path), null);
+				if (error instanceof ToolRejection && error.code === "file_not_found") rememberRead(params.path, null);
 				throw error;
 			}
-			observed.set(key(params.path), sha256Buffer(bytes));
-			let content: string;
-			try {
-				content = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-			} catch {
+			rememberRead(params.path, sha256Buffer(bytes));
+			const content = readableText(bytes);
+			if (content === undefined) {
 				return text(`${params.path} 是非 UTF-8 文件（${bytes.byteLength} 字节），已确认当前版本，未展开内容。`);
 			}
 			const result = readWindow(content, params);
@@ -333,7 +337,10 @@ export function fileTools(
 				original.indexOf(params.oldText) !== original.lastIndexOf(params.oldText)
 			)
 				throw new ToolRejection("edit_not_unique", "oldText 必须在文件中恰好出现一次");
-			const mutation = await env.prepareWrite(params.path, original.replace(params.oldText, params.newText));
+			const mutation = await env.prepareWrite(
+				params.path,
+				original.replace(params.oldText, () => params.newText),
+			);
 			// 在读和准备之间有外部修改时不能把新文件当成刚才读到的输入。
 			if (mutation.before !== sha256Hex(original))
 				throw new ToolRejection("file_write_conflict", conflictMessage(params.path));
@@ -555,14 +562,18 @@ export function impactTool(scan: CandidateScanner): HarnessTool<typeof ImpactSch
 const CheckSchema = Type.Object({}, { additionalProperties: false });
 
 /** 提交用同一个 Checker；这里让模型随时看到会被拒的问题、拦不住但要修的问题与 warning。 */
-export function checkTool(scan: CandidateScanner, sourceId?: string): HarnessTool<typeof CheckSchema, undefined> {
+export function checkTool(
+	scan: CandidateScanner,
+	sourceId?: string,
+	base?: () => ArtifactCandidate,
+): HarnessTool<typeof CheckSchema, undefined> {
 	return readTool({
 		name: "check",
 		description:
 			"对当前工作目录运行确定性 Checker（schema、引用、顺序、Contract、硬状态、已有正文）。结论三种：PASSED 没有问题；ISSUES 可以提交，但列出的设计或正文问题要修，阶段提交时先留着也要在回复里告诉作者；FAILED 提交会被拒绝，先修。",
 		parameters: CheckSchema,
 		async execute() {
-			return text(formatCheck(await scan(), sourceId));
+			return text(formatCheck(await scan(), sourceId, base?.()));
 		},
 	});
 }
@@ -572,16 +583,16 @@ export function checkTool(scan: CandidateScanner, sourceId?: string): HarnessToo
  * 2026-10-02 之前只有 PASSED / FAILED：这里只复用提交闸，设计层错误不拦提交，于是 Agent 对一份
  * Contract 没兑现的候选看到「PASSED」，CLI 与桌面却说「未通过：设计」。
  */
-export function formatCheck(candidate: ArtifactCandidate, sourceId?: string): string {
+export function formatCheck(candidate: ArtifactCandidate, sourceId?: string, base?: ArtifactCandidate): string {
 	// 检查范围由角色显式指定；根候选缺失 Target 不能被误判为一份合法的 Source 投影。
 	if (sourceId !== undefined) return formatSourceCheck(candidate, sourceId);
 	try {
-		const inspected = validateStoryProjectCandidate(candidate);
+		const inspected = validateStoryProjectCandidate(candidate, base);
 		const findings = checkFindings(inspected);
 		const issues = [
 			...findings.errors.map((item) => `- error: ${formatDiagnostic(item)}`),
 			...findings.textFailures.map(
-				(failure) => `- error: ${failure.storyBeatId} 正文（${failure.code}）：${failure.message}`,
+				(failure) => `- error: ${failure.textId} 正文（${failure.code}）：${failure.message}`,
 			),
 		];
 		const warnings = findings.warnings.map((item) => `- warning: ${formatDiagnostic(item)}`);

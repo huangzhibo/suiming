@@ -29,6 +29,34 @@ async function fixture(body: (project: LocalProjectService, root: string) => Pro
 	}
 }
 
+test("桌面选稿只提交看过的文件，点选之后再被编辑的文件须重新确认", async () =>
+	fixture(async (project, root) => {
+		const workspace = new LocalWorkspace(project, async () => {
+			throw new Error("不应加载模型");
+		});
+		try {
+			const path = "intent/计谋的代价.md";
+			const other = "world/core.md";
+			await writeFile(join(root, path), "选中的决定。");
+			await writeFile(join(root, other), "保留在目录。");
+			const read = async () => ({ path, sha256: (await workspace.invoke("workspace.file.read", { path })).sha256 });
+			const chosen = await read();
+			await writeFile(join(root, path), "点选后又改过。");
+			await assert.rejects(workspace.invoke("project.commit", { selected: [chosen] }), {
+				code: "checkout_selection_changed",
+			});
+			assert.equal((await project.history()).length, 1);
+			const result = await workspace.invoke("project.commit", { selected: [await read()] });
+			assert.equal(result.created, true);
+			assert.deepEqual(
+				(await workspace.invoke("project.diff", {})).map((item) => item.path),
+				[other],
+			);
+		} finally {
+			await workspace.shutdown();
+		}
+	}));
+
 const lease = { ownerId: "owner", hostname: "test", pid: 123, acquiredAt: new Date().toISOString() };
 
 function fauxGateway(responses: Parameters<ReturnType<typeof fauxProvider>["setResponses"]>[0] = []) {
@@ -325,6 +353,7 @@ test("session.action：点开对话里的动作，从跑它的 loop 的 checkpoi
 		assert.ok(task);
 		const delegated = await workspace.invoke("session.action", { sessionId, actionId: task.key });
 		assert.equal(delegated.tool, "delegate");
+		assert.ok("goal" in delegated.input);
 		assert.equal(delegated.input.goal, "看看阚泽的人物档");
 		assert.match(delegated.output ?? "", /阚泽的人物档读过了/u);
 		await assert.rejects(workspace.invoke("session.action", { sessionId, actionId: "action_nope" }), {
@@ -420,7 +449,7 @@ test("目录投影透传 frontmatter 与卷顺序，正文时效与审稿从历�
 		assert.equal((await workspace.invoke("workspace.show", {})).openEnded, true, "index 的声明透传给界面");
 		await writeFile(indexPath, indexText);
 		assert.deepEqual(
-			shown.storyText.map((item) => [item.storyBeatId, item.state]),
+			shown.storyText.map((item) => [item.textId, item.state]),
 			[
 				["beat-0001", "missing"],
 				["beat-0002", "missing"],
@@ -439,8 +468,8 @@ test("目录投影透传 frontmatter 与卷顺序，正文时效与审稿从历�
 		await workspace.invoke("project.commit", {});
 		const written = await workspace.invoke("workspace.show", {});
 		assert.deepEqual(written.storyText, [
-			{ storyBeatId: "beat-0001", state: "current", writtenAt: written.revisionId, changed: [] },
-			{ storyBeatId: "beat-0002", state: "current", writtenAt: written.revisionId, changed: [] },
+			{ textId: "beat-0001", state: "current", writtenAt: written.revisionId, changed: [] },
+			{ textId: "beat-0002", state: "current", writtenAt: written.revisionId, changed: [] },
 		]);
 		await writeFile(
 			join(root, "outline/story/vol-0001/beat-0002.md"),

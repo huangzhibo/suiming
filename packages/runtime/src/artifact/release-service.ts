@@ -11,7 +11,7 @@ import {
 import { type RevisionHistoryReader, releaseReadiness, reviewCurrency, reviewsIn } from "./derived.js";
 import { ArtifactError } from "./errors.js";
 import { isTargetArtifactIdentity, targetArtifactIdentity } from "./identity.js";
-import { inspectStoryDesignCandidate } from "./story-design-validator.js";
+import { chaptersOf } from "./story-design-validator.js";
 import type { ArtifactCandidate, CandidateArtifact, ChangeOperation } from "./types.js";
 
 export interface PublishReleaseInput {
@@ -48,16 +48,15 @@ function utf8(artifact: CandidateArtifact, label: string): string {
 }
 
 function orderedStoryText(candidate: ArtifactCandidate): ReleaseStoryTextInput[] {
-	const design = inspectStoryDesignCandidate(candidate).design;
-	const byStoryBeatId = new Map(
+	const byTextId = new Map(
 		candidate.artifacts
 			.filter((artifact) => isTargetArtifactIdentity(artifact.identity) && artifact.identity.kind === "story-text")
 			.map((artifact) => [artifact.identity.localId, artifact]),
 	);
-	return design.story.beats.map((beat) => {
-		const artifact = byStoryBeatId.get(beat.id);
-		if (artifact === undefined) throw new ArtifactError("story_text_not_found", `还没有正文：${beat.id}`);
-		return { storyBeatId: beat.id, text: utf8(artifact, `StoryText ${beat.id}`) };
+	return chaptersOf(candidate).map((chapter) => {
+		const artifact = byTextId.get(chapter.id);
+		if (artifact === undefined) throw new ArtifactError("story_text_not_found", `还没有正文：${chapter.id}`);
+		return { textId: chapter.id, text: utf8(artifact, `StoryText ${chapter.id}`) };
 	});
 }
 
@@ -75,8 +74,7 @@ export async function publishRelease(
 	input: PublishReleaseInput,
 ): Promise<PublishReleaseResult> {
 	const readiness = await releaseReadiness(reader, input.headRevisionId, input.candidate);
-	const textBlockers = readiness.blockers.filter((blocker) => !blocker.startsWith("没有 current 的全书正文审稿"));
-	if (textBlockers.length > 0) throw new ArtifactError("story_text_not_current", textBlockers.join("; "));
+	if (readiness.blockers.length > 0) throw new ArtifactError("story_text_not_current", readiness.blockers.join("；"));
 	let reviewVerdict: ReviewVerdict | undefined;
 	if (input.storyTextReview !== undefined) {
 		const review = reviewsIn(input.candidate).find((item) => item.id === input.storyTextReview);
@@ -94,6 +92,7 @@ export async function publishRelease(
 		revision: input.headRevisionId,
 		...(input.storyTextReview === undefined ? {} : { storyTextReview: input.storyTextReview }),
 		storyText: orderedStoryText(input.candidate),
+		keepChapters: input.candidate.artifacts.some((item) => item.path === "text/index.yaml"),
 		...(input.targetCodePoints === undefined ? {} : { targetCodePoints: input.targetCodePoints }),
 		...(input.minCodePoints === undefined ? {} : { minCodePoints: input.minCodePoints }),
 		...(input.maxCodePoints === undefined ? {} : { maxCodePoints: input.maxCodePoints }),
@@ -172,7 +171,7 @@ export async function inspectRelease(
 	} catch (error) {
 		return stale(error instanceof Error ? error.message : String(error));
 	}
-	const textBlocker = readiness.blockers.find((blocker) => !blocker.startsWith("没有 current 的全书正文审稿"));
+	const textBlocker = readiness.blockers[0];
 	if (textBlocker !== undefined) return stale(textBlocker);
 	const verified = verifyRelease(manifest, chapters, storyText);
 	if (!verified.passed) return stale(verified.failures[0]?.message ?? "Release does not match current StoryText");

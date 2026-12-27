@@ -4,7 +4,7 @@ import { checkSummary } from "../src/index.js";
 
 type Checked = Parameters<typeof checkSummary>[0];
 
-function checked(failures: { storyBeatId: string; code: string; message: string }[]): Checked {
+function checked(failures: { textId: string; code: string; message: string }[]): Checked {
 	return {
 		diff: { entries: [] },
 		inspection: {
@@ -18,11 +18,11 @@ function checked(failures: { storyBeatId: string; code: string; message: string 
 test("missing_text 不阻塞提交，其它正文失败才阻塞", () => {
 	// 既有约定：missing_text 只表示全书还没写完。把 passed 定成「三项全过」会让一部写到一半的
 	// 长篇永远报未通过——eval-022 有 63 个 missing_text，那是正常状态。
-	const half = checkSummary(checked([{ storyBeatId: "beat-0069", code: "missing_text", message: "missing" }]));
+	const half = checkSummary(checked([{ textId: "beat-0069", code: "missing_text", message: "missing" }]));
 	assert.equal(half.passed, true);
 	assert.equal(half.storyTextPassed, false, "storyTextPassed 仍如实说全书没写完");
 
-	const broken = checkSummary(checked([{ storyBeatId: "beat-0001", code: "empty_text", message: "empty" }]));
+	const broken = checkSummary(checked([{ textId: "beat-0001", code: "empty_text", message: "empty" }]));
 	assert.equal(broken.passed, false);
 });
 

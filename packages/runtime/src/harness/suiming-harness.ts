@@ -10,12 +10,12 @@ import {
 	type SuimingTurnSummary,
 	USAGE_CHECKPOINT_TOKENS,
 } from "@suiming/sdk";
-import { candidateFromStoryFiles, changeOperationsBetween } from "../artifact/change-operations.js";
+import { candidateFromStoryFiles } from "../artifact/change-operations.js";
+import type { ObservedWrite } from "../artifact/checkout-selection.js";
 import { ArtifactError } from "../artifact/errors.js";
 import { readOpenStoryDirectory, unrecognizedPaths } from "../artifact/open-story-directory.js";
-import { validateStoryProjectCandidate } from "../artifact/story-design-validator.js";
-import { storyPackageCodec } from "../artifact/story-package-codec.js";
-import type { ArtifactCandidate, ArtifactIdentity, ProjectRevision } from "../artifact/types.js";
+import { changeReceiptId } from "../artifact/story-change.js";
+import type { ArtifactCandidate, ProjectRevision } from "../artifact/types.js";
 import { executionJsonBytes, parseExecutionJson } from "../execution/execution-object-codec.js";
 import type { InMemoryExecutionState } from "../execution/in-memory-execution-state.js";
 import { emptyModelUsage } from "../execution/model-usage.js";
@@ -32,6 +32,7 @@ import type { ModelProfileId } from "../model/config.js";
 import { ModelGatewayError } from "../model/errors.js";
 import type { BoundModelProfile, ModelBindingSnapshot, ModelGateway } from "../model/model-gateway.js";
 import { captureTelemetryContent } from "../model/telemetry-content.js";
+import { ActionDetailReader, checkedProposal, proposalCommandId } from "./action-detail.js";
 import { CheckpointArchive } from "./checkpoint-archive.js";
 import { type ConfinedEnvPolicy, ConfinedExecutionEnv } from "./confined-env.js";
 import { SuimingHarnessError } from "./errors.js";
@@ -107,6 +108,8 @@ export interface TaskSpec {
 	 * 其中 subagent 说的是类别本身；角色能推出入口，入口推不出角色，所以只留角色。
 	 */
 	profileId: ModelProfileId;
+	/** 必须继续使用同一输入的任务，在恢复旧上下文前核对。 */
+	inputDigest?: string;
 	/** 给作者看的一句话（对话里子任务那一行显示它），不进模型的请求。 */
 	title?: string;
 	policy: ConfinedEnvPolicy;
@@ -117,7 +120,7 @@ export interface TaskSpec {
 	maxTurns: number;
 	tools(handle: TaskHandle): HarnessTool[];
 	/** 内循环终止后要持久化的结果；返回 undefined 表示没有提交。 */
-	result(): unknown;
+	result: "reply" | (() => unknown);
 	resultMediaType: string;
 }
 
@@ -134,7 +137,7 @@ export interface RootLoopSpec {
 	systemPrompt: string;
 	refreshOpening?(): Promise<string>;
 	/** 只在 session 第一次跑时进消息列表的开场（作品 Frame 等）。 */
-	prompt?: string;
+	prompt?: string | (() => Promise<string>);
 	tools(handle: TaskHandle): HarnessTool[];
 	/** 作者消息进消息列表前附的确定性状态行（head、候选状态）；在取走消息的那一刻算。 */
 	decorateInbox?(text: string, sequence: number): string | Promise<string>;
@@ -151,6 +154,8 @@ export interface RootLoopOutcome {
 
 interface HarnessCheckpoint {
 	schemaVersion: 2;
+	writes?: ObservedWrite[];
+	inputDigest?: string;
 	loop: LoopCheckpoint;
 }
 
@@ -233,6 +238,24 @@ export class HarnessSession {
 	readonly #signal: AbortSignal | undefined;
 	/** 已提交基线：当前 head 的快照。turn 开场 Context 与「未提交了几个文件」都相对它算。 */
 	#base: ArtifactCandidate;
+	/** 只记首写前与最后一次成功写入后的摘要，正文仍只在作者可读的文件中。 */
+	readonly #writes = new Map<string, ObservedWrite>();
+	/** 本轮根 Agent 最新读过的内容，只用于核对明确选中的整份文件。 */
+	readonly #seen = new Map<string, string | null>();
+	readonly observeRead = (path: string, digest: string | null) => {
+		this.#seen.set(path, digest);
+	};
+	readonly #observe = (write: ObservedWrite) => {
+		this.#seen.delete(write.path);
+		const previous = this.#writes.get(write.path);
+		const before = previous?.after === write.before ? previous.before : write.before;
+		if (before === write.after) this.#writes.delete(write.path);
+		else this.#writes.set(write.path, { ...write, before });
+	};
+
+	#withWrites(checkpoint: HarnessCheckpoint): HarnessCheckpoint {
+		return this.#writes.size === 0 ? checkpoint : { ...checkpoint, writes: [...this.#writes.values()] };
+	}
 	#telemetry: TelemetryContext;
 	#lastReply = "";
 	#revisions = 0;
@@ -416,10 +439,12 @@ export class HarnessSession {
 		const discuss = this.discuss;
 		const env = new ConfinedExecutionEnv({
 			rootPath: this.checkoutPath,
+			onWrite: this.#observe,
 			policy: discuss ? "read" : "write",
 			...this.#editorOptions({ save: !discuss }),
 		});
 		const restored = await this.#restore(record.checkpointRef);
+		for (const write of restored?.writes ?? []) this.#observe(write);
 		// 模型已经停下、inbox 也没有新消息：不该开新的模型调用。目标的自动续跑例外，它带着自己的系统消息。
 		const continuation = this.continuingGoal ? spec.continuation : undefined;
 		if (
@@ -449,7 +474,9 @@ export class HarnessSession {
 			restored,
 			systemPrompt: spec.systemPrompt,
 			...(spec.refreshOpening === undefined ? {} : { refreshOpening: spec.refreshOpening }),
-			...(restored === undefined && spec.prompt !== undefined ? { prompt: spec.prompt } : {}),
+			...(restored === undefined && spec.prompt !== undefined
+				? { prompt: typeof spec.prompt === "string" ? spec.prompt : await spec.prompt() }
+				: {}),
 			maxTurns: Number.MAX_SAFE_INTEGER,
 			tools: spec.tools,
 			telemetry: this.#telemetry,
@@ -457,7 +484,7 @@ export class HarnessSession {
 			...(spec.decorateInbox === undefined ? {} : { decorateInbox: spec.decorateInbox }),
 			...(continuation === undefined ? {} : { continuation }),
 			saveCheckpoint: async (checkpoint, loop) => {
-				const object = await this.#engine.checkpoints.write(checkpoint);
+				const object = await this.#engine.checkpoints.write(this.#withWrites(checkpoint));
 				this.#execution.recordSessionCheckpoint(
 					`${this.sessionId}:loop:${loop.sequence}`,
 					this.sessionId,
@@ -537,6 +564,9 @@ export class HarnessSession {
 		existing: TaskRecord | undefined,
 		span: TelemetrySpan,
 	): Promise<TaskOutcome> {
+		const restored = await this.#restore(existing?.checkpointRef);
+		if (restored && restored.inputDigest !== spec.inputDigest)
+			throw new SuimingHarnessError("review_input_changed", "审稿依据已经变了，无法接着旧意见交付，请重新审稿");
 		let task: TaskRecord;
 		let model: BoundModelProfile | undefined;
 		if (existing === undefined) {
@@ -574,12 +604,12 @@ export class HarnessSession {
 		model ??= await this.#engine.bindModel(spec.profileId, task.model);
 		const env = new ConfinedExecutionEnv({
 			rootPath: this.checkoutPath,
+			onWrite: this.#observe,
 			policy: spec.policy,
 			...this.#editorOptions(),
 			...(spec.writable === undefined ? {} : { writable: spec.writable }),
 			...(spec.readable === undefined ? {} : { readable: spec.readable }),
 		});
-		const restored = await this.#restore(task.checkpointRef);
 		this.events.refresh();
 		let outcome: { loop: TaskLoopOutcome };
 		try {
@@ -595,9 +625,13 @@ export class HarnessSession {
 				tools: spec.tools,
 				telemetry: span,
 				steering: false,
-				captureSubmission: spec.result,
+				...(spec.result === "reply" ? {} : { captureSubmission: spec.result }),
 				saveCheckpoint: async (checkpoint, loop) => {
-					const object = await this.#engine.checkpoints.write(checkpoint);
+					const object = await this.#engine.checkpoints.write(
+						this.#withWrites(
+							spec.inputDigest === undefined ? checkpoint : { ...checkpoint, inputDigest: spec.inputDigest },
+						),
+					);
 					this.#execution.recordTaskCheckpoint(`${taskId}:loop:${loop.sequence}`, taskId, {
 						kind: "object",
 						id: object.id,
@@ -630,8 +664,19 @@ export class HarnessSession {
 			}
 			throw error;
 		}
-		const value = outcome.loop.submission ?? spec.result();
-		if (outcome.loop.stop !== "terminated" || value === undefined) {
+		const last = outcome.loop.messages.at(-1);
+		const value =
+			spec.result === "reply"
+				? last?.role === "assistant"
+					? last.content
+							.flatMap((part) => (part.type === "text" ? [part.text] : []))
+							.join("")
+							.trim() || undefined
+					: undefined
+				: (outcome.loop.submission ?? spec.result());
+		const delivered =
+			spec.result === "reply" ? outcome.loop.stop === "model_stopped" : outcome.loop.stop === "terminated";
+		if (!delivered || value === undefined) {
 			const code = outcome.loop.stop === "budget_exhausted" ? "task_budget_exhausted" : "task_not_submitted";
 			const message =
 				outcome.loop.stop === "budget_exhausted"
@@ -817,73 +862,69 @@ export class HarnessSession {
 		return { loop: outcome };
 	}
 
-	/**
-	 * 只扫描并验证候选，不写 Canon。返回的是摘要而不是整份候选字节：提交由 `commitCheckout` 重扫 checkout
-	 * 完成（同一把项目锁内），checkpoint 里不必冻结几十万字的正文。
-	 */
-	async prepareStageCommit(telemetryContext: TelemetryContext = this.#telemetry): Promise<{
-		baseRevisionId: string;
-		/**
-		 * 这次提交会进版本的文件。作者、host agent 与 Agent 改的是同一份候选，所以作者尚未提交的修改
-		 * 也在这份清单里——模型据此在回复里点名，不让它静默进版本。空数组表示这次 commit 不产生新版本。
-		 */
-		changed: string[];
-		/** 候选里不属于作品的文件（scripts/、out/ 之类），永远不进版本；提交结果里点名，免得模型以为存上了。 */
-		ignored: string[];
-	}> {
-		const scanned = await this.scanAll();
-		const candidate = scanned.candidate;
-		const operations = changeOperationsBetween(this.#base, candidate);
-		// 删除的 artifact 已不在候选里，路径要回基线投影（StoryBeat 的路径取决于它所属的卷）。
-		const pathOf = (identity: ArtifactIdentity): string => {
-			for (const source of [candidate, this.#base]) {
-				try {
-					return storyPackageCodec.pathForIdentity(identity, source);
-				} catch {
-					// 下一个来源
-				}
-			}
-			return `${identity.kind}:${identity.localId}`;
-		};
-		await telemetryContext.startSpan(
-			{
-				name: "suiming.checker.commit",
-				attributes: { "langfuse.observation.type": "guardrail", "suiming.change_count": operations.length },
-			},
-			async () => {
-				validateStoryProjectCandidate(candidate);
-			},
-		);
-		return {
-			baseRevisionId: this.currentRevisionId,
-			changed: operations.map((operation) => pathOf(operation.identity)).sort(),
-			ignored: scanned.ignored,
-		};
-	}
-
-	/**
-	 * 阶段提交，成功后继续原 Agent。它就是作者「提交」按钮与 host `suim commit` 的同一条路：
-	 * 扫 checkout diff → ChangeSet → Checker → 推进 canon ref，只多一个 commandId 回执，提交被打断时据此告诉模型
-	 * 提交成了没有（committedRevision）。没有合并步骤——作者与 Agent 改同一文件时冲突在动作发生的当下就解决了
-	 * （整篇替换与删除的读取版本、`edit` 的 `oldText`、保存的 `expectedSHA`）。
-	 */
-	async commitStage(actionId: string): Promise<{ created: boolean; revision: ProjectRevision }> {
+	/** 使用锁内真正采用的清单，不在 Agent 侧猜测提交内容。 */
+	async commitStage(
+		actionId: string,
+		selection: { paths?: readonly string[]; summary?: string },
+		telemetryContext: TelemetryContext = this.#telemetry,
+	) {
 		this.throwIfInterrupted();
 		const commandId = `${this.sessionId}:commit:${actionId}`;
-		const committed = await this.#engine.project.commitCheckout({ commandId });
-		const revision = committed.revision;
-		if (this.currentRevisionId !== revision.id) {
+		const writes = new Map(this.#writes);
+		for (const path of selection.paths ?? []) {
+			const digest = this.#seen.get(path);
+			if (digest !== undefined) writes.set(path, { path, before: digest, after: digest });
+		}
+		const committed = await this.#engine.project.commitCheckout({
+			...selection,
+			writes: [...writes.values()],
+			commandId,
+			telemetryContext,
+		});
+		if (!selection.paths) this.#writes.clear();
+		else for (const path of selection.paths) this.#writes.delete(path);
+		await this.#advanceRevision(commandId, committed.revision.id);
+		return committed;
+	}
+
+	/** 同一提案跨轮重用 checkpoint 里的原文。成功的预览动作本身就是提案引用，没有另一本草稿账。 */
+	async previewInput(previewId: string) {
+		const ref = this.record.checkpointRef;
+		const action = ref && checkedProposal(await this.#engine.actions.read(ref.id, previewId));
+		if (!action) throw new ToolRejection("preview_not_found", "找不到这个对话里已成功检查的预览，请重新试写");
+		return action.change;
+	}
+	async adoptPreview(previewId: string) {
+		this.throwIfInterrupted();
+		const change = await this.previewInput(previewId);
+		const commandId = proposalCommandId(this.sessionId, previewId);
+		const result = await this.#engine.project.adoptChange(change, commandId);
+		if (!result.replayed) {
+			for (const path of result.paths) {
+				this.#writes.delete(path);
+				this.#seen.delete(path);
+			}
+			await this.#advanceRevision(commandId, result.revisionId);
+		}
+		return result;
+	}
+
+	adoptedPreview(previewId: string) {
+		return this.#engine.project.committedRevision(changeReceiptId(proposalCommandId(this.sessionId, previewId)));
+	}
+
+	async #advanceRevision(commandId: string, revisionId: string) {
+		if (this.currentRevisionId !== revisionId) {
 			this.#execution.advanceSessionRevision(
 				`${commandId}:advance`,
 				this.sessionId,
 				this.currentRevisionId,
-				revision.id,
+				revisionId,
 			);
-			this.#base = await this.#engine.project.historyReader().snapshot(revision.id);
+			this.#base = await this.#engine.project.historyReader().snapshot(revisionId);
 			this.#revisions += 1;
 		}
 		this.events.refresh();
-		return committed;
 	}
 
 	/** 这个 commit 动作有没有提交成：提交与回执是同一个 git 提交，查得到回执就是成了。 */
@@ -928,6 +969,7 @@ export class SuimingHarness {
 	readonly workbench: WorkbenchHandler | undefined;
 	readonly project: HarnessProjectPort;
 	readonly checkpoints: CheckpointArchive;
+	readonly actions: ActionDetailReader;
 	readonly telemetry: TelemetryContext;
 	readonly #models: ModelGateway;
 	readonly now: () => Date;
@@ -938,6 +980,7 @@ export class SuimingHarness {
 		this.workbench = options.workbench;
 		this.project = options.project;
 		this.checkpoints = new CheckpointArchive(options.project);
+		this.actions = new ActionDetailReader(options.project, this.checkpoints);
 		this.telemetry = options.telemetryContext ?? NOOP_TELEMETRY_CONTEXT;
 		this.#models = options.models;
 		this.now = options.now ?? (() => new Date());

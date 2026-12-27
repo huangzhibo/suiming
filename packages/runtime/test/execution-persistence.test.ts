@@ -303,3 +303,39 @@ test("inbox：idle 与 running 都排队，turn 非正常结束后照样收，�
 		);
 	});
 });
+
+test("高频确认不复制作者目标，删除对话后旧回执不能带回目标或重建对话", async () => {
+	await fixture((store, path, reopen) => {
+		const state = execution(store);
+		createSession(state, "a");
+		const sessionId = "session-a";
+		state.setSessionGoal("g", sessionId, {
+			objective: "不能公开的试写",
+			status: "active",
+			autoTurns: 0,
+			setAt: now().toISOString(),
+			updatedAt: now().toISOString(),
+		});
+		state.startTurn({ commandId: "start", sessionId, lease });
+		state.recordSessionCheckpoint("save", sessionId, { kind: "object", id: "checkpoint-object" });
+		assert.doesNotMatch(JSON.stringify(store.readCommandReceipt("save")), /不能公开的试写/);
+		state.endTurn({ commandId: "end", sessionId });
+		state.deleteSession("delete", sessionId);
+		const db = new DatabaseSync(path, { readOnly: true });
+		try {
+			assert.equal(
+				db
+					.prepare(
+						"SELECT count(*) AS n FROM execution_command_receipts WHERE instr(result_json,'不能公开的试写')>0",
+					)
+					.get()?.n,
+				0,
+			);
+		} finally {
+			db.close();
+		}
+		const later = execution(reopen());
+		assert.throws(() => createSession(later, "a"), { code: "execution_not_found" });
+		assert.equal(later.hasSession(sessionId), false);
+	});
+});

@@ -238,7 +238,51 @@ test("作者停止当前回复，目标转为暂停、不再续跑；跑着的�
 			);
 
 			await controller.updateGoal({ commandId: "goal-p4", sessionId: sent.sessionId, action: "clear" });
+			await controller.updateGoal({ commandId: "goal-p4", sessionId: sent.sessionId, action: "clear" });
+			await assert.rejects(
+				controller.updateGoal({ commandId: "goal-p4", sessionId: sent.sessionId, action: "resume" }),
+				{ code: "command_conflict" },
+			);
 			assert.equal(session(project, sent.sessionId)?.goal, undefined);
+		},
+	);
+});
+
+test("重发整条消息只取原回执，随行目标与讨论不能换，已阻塞的目标也不能被旧消息唤醒", async () => {
+	await withController(
+		[
+			reply("我先看看。"),
+			call("update_goal", { status: "blocked", reason: "末句要保留吗？" }),
+			reply("等你确认。"),
+			call("update_goal", { status: "complete", reason: "保留原句。" }),
+			reply("保留。"),
+		],
+		async ({ controller, project }) => {
+			const first = { commandId: "plain", text: "读一下开头" };
+			const receipt = await controller.send(first);
+			const sessionId = receipt.sessionId;
+			await controller.completion(sessionId);
+			for (const change of [{ goal: true }, { discuss: true }, { text: "另一个目标" }]) {
+				await assert.rejects(controller.send({ ...first, ...change }), { code: "command_conflict" });
+			}
+			assert.equal(session(project, sessionId)?.goal, undefined);
+			const request = { commandId: "goal", sessionId, goal: true, text: "把前两卷连起来" };
+			const [a, b] = await Promise.all([controller.send(request), controller.send(request)]);
+			assert.deepEqual(a, b);
+			await controller.completion(sessionId);
+			const before = session(project, sessionId);
+			assert.equal(before?.goal?.status, "blocked");
+			assert.deepEqual(await controller.send(first), receipt);
+			assert.deepEqual(await controller.send(request), a);
+			await assert.rejects(controller.send({ ...request, goal: false }), { code: "command_conflict" });
+			assert.deepEqual(session(project, sessionId), before);
+			const answer = { commandId: "answer", sessionId, text: "保留原句" };
+			const answered = await controller.send(answer);
+			await controller.completion(sessionId);
+			assert.deepEqual(await controller.send(answer), answered);
+			assert.equal(session(project, sessionId)?.goal?.status, "complete");
+			assert.equal(project.readInbox(sessionId).length, 3);
+			assert.equal(session(project, sessionId)?.turn, 3);
 		},
 	);
 });

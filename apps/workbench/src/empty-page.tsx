@@ -1,9 +1,9 @@
 import { BookOpen, File } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { documentTarget } from "./document-navigation.js";
-import { type Book, filePage, KIND_LABEL, pageKind, pageTarget } from "./model.js";
+import { searchDocumentPages } from "./document-navigation.js";
+import { type Book, KIND_LABEL, pageKind, pageTarget } from "./model.js";
 import { focusNewSearchResult, navigateSearch } from "./search-keyboard.js";
 import { OverflowHint } from "./ui-bits.js";
 import type { OpenPage, PageState } from "./view-state.js";
@@ -43,28 +43,11 @@ export function EmptyPage({
 		(selected ?? input.current)?.focus({ preventScroll: true });
 	}, [filesLoading, searchState.selected]);
 	const { query, limit } = searchState;
-	const search = query.trim().toLowerCase();
-	const matches = search
-		? [
-				...book.data.files
-					.filter((file) => file.kind !== "story-text")
-					.map((file) => documentTarget(book, file.path).page),
-				...files
-					.filter((path) => !book.byPath.has(path) || book.byPath.get(path)?.kind === "story-text")
-					.map(filePage),
-			]
-				.map((page) => {
-					const title = book.pageTitle(page).toLowerCase();
-					const path = (pageKind(page) === "file" ? pageTarget(page) : page).toLowerCase();
-					if (title === search || path === search) return { page, rank: 0 };
-					if (title.startsWith(search)) return { page, rank: 1 };
-					if (title.includes(search)) return { page, rank: 2 };
-					return { page, rank: path.includes(search) ? 3 : -1 };
-				})
-				.filter(({ rank }) => rank >= 0)
-				.sort((a, b) => a.rank - b.rank)
-				.map(({ page }) => page)
-		: recent;
+	const search = query.trim();
+	const matches = useMemo(
+		() => (search ? searchDocumentPages(book, files, search) : recent),
+		[book, files, search, recent],
+	);
 	const targets = search ? matches.slice(0, limit) : matches;
 	return (
 		<div className="mx-auto w-full max-w-[640px] overflow-auto px-8 py-6" data-scroll-key="empty" data-search>

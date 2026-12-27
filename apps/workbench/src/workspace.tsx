@@ -17,6 +17,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { AgentPanel } from "./agent-panel.js";
 import { captureWorkbenchContext } from "./agent-workbench.js";
 import { bridge, invoke } from "./bridge.js";
+import { ChangeDialog, type ChangeRequest } from "./change-dialog.js";
 import { checkQuery } from "./check-page.js";
 import { checkNotice } from "./check-result.js";
 import { CommandError } from "./command-error.js";
@@ -65,6 +66,7 @@ export function Workspace() {
 	const composerActions = useComposerWorkspace(layout, setLayout, projectId);
 	const [panePriority, setPanePriority] = useState<"left" | "right">("right");
 	const [settingsOpen, setSettingsOpen] = useState(false);
+	const [changeRequest, setChangeRequest] = useState<ChangeRequest | null>(null);
 	const [helpOpen, setHelpOpen] = useState(false);
 	const [error, setError] = useState("");
 	const [notice, setNotice] = useState<Notice>("");
@@ -82,6 +84,8 @@ export function Workspace() {
 				setPanePriority,
 				settingsOpen,
 				setSettingsOpen,
+				changeRequest,
+				setChangeRequest,
 				helpOpen,
 				setHelpOpen,
 				error,
@@ -107,6 +111,8 @@ function WorkspaceShell() {
 		setPanePriority,
 		settingsOpen,
 		setSettingsOpen,
+		changeRequest,
+		setChangeRequest,
 		helpOpen,
 		setHelpOpen,
 		error,
@@ -184,9 +190,12 @@ function WorkspaceShell() {
 			return;
 		}
 		setRecovery(null);
+		setChangeRequest(null);
 		const restored = book ? resolveWorkspaceDocuments(loaded, book) : loaded;
 		const stored = groupView(restored);
+		const firstText = book?.chapters.map((chapter) => book.text(chapter.id)).find((file) => file !== undefined);
 		const fallback =
+			firstText?.path ??
 			(book?.order[0] ? book.beat(book.order[0])?.path : undefined) ??
 			book?.data.files.find((file) => file.kind === "intent")?.path;
 		setLayout(
@@ -198,7 +207,7 @@ function WorkspaceShell() {
 			})),
 		);
 		setProjectId(shown.projectId);
-	}, [shown, projectId, book, projection.isError, setLayout, setProjectId, recovery]);
+	}, [shown, projectId, book, projection.isError, setLayout, setProjectId, recovery, setChangeRequest]);
 	useEffect(() => {
 		if (!book || projectId !== book.data.projectId) return;
 		setLayout((current) => resolveWorkspaceDocuments(current, book));
@@ -289,7 +298,7 @@ function WorkspaceShell() {
 	if (projectId !== shown.projectId) return <LoadingScreen />;
 	const data = shown;
 	const backlinks = file ? backlinksFor(book, file.path) : [];
-	const textCount = book.order.filter((id) => book.text(id)).length;
+	const textCount = book.chapters.filter(({ id }) => book.text(id)).length;
 	const workName = data.checkoutPath.split("/").at(-1) ?? "作品";
 	// 「提交版本」按钮与输入框的 `/提交` 是同一个动作（ADR-0038）；不可用时两处给同一句原因。
 	const commitBlocked = busy
@@ -470,7 +479,7 @@ function WorkspaceShell() {
 					</ToolButton>
 					<ToolButton
 						label="提交版本"
-						description="将已保存的修改提交为新的作品版本"
+						description="采用全部已保存的修改。只采用部分文件时，在未提交的修改里勾选。"
 						disabledReason={commitBlocked ?? ""}
 						side="right"
 						className="size-8 rounded-[7px]"
@@ -539,7 +548,7 @@ function WorkspaceShell() {
 								onOpenChange={setLibraryOpen}
 								workName={workName}
 								checkoutPath={data.checkoutPath}
-								detail={`${book.headLabel} · 正文 ${textCount}/${book.order.length}`}
+								detail={`${book.headLabel} · 正文 ${textCount}/${book.chapters.length}`}
 								recent={recent.data}
 								busy={busy}
 								onSwitch={(choose) =>
@@ -651,6 +660,9 @@ function WorkspaceShell() {
 				)}
 			</div>
 
+			{changeRequest && (
+				<ChangeDialog key={projectId} request={changeRequest} book={book} refresh={refresh} open={open} />
+			)}
 			<HelpDialog open={helpOpen} onOpenChange={setHelpOpen} />
 			{/* 设置像 Obsidian 一样是模态框：不占标签页，关掉就回到原来的工作面。 */}
 			<Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>

@@ -9,6 +9,7 @@ import {
 	modelChoiceSchema,
 	modelProfileIdSchema,
 	modelThinkingSchema,
+	releaseSummarySchema,
 	reviewSummarySchema,
 	revisionSummarySchema,
 	rollbackResultSchema,
@@ -19,7 +20,14 @@ import {
 	thinkingLevelSchema,
 } from "./domain-schema.js";
 import type { EditorFileCall, EditorFileReply } from "./editor-files.js";
+import { readingSampleSchema, readPrefixSchema } from "./reading.js";
 import { ProductEventSchema, type SessionEvent, type SessionEventBody, SessionEventSchema } from "./run-event.js";
+import {
+	adoptChangeInputSchema,
+	adoptedChangeSchema,
+	changePreviewSchema,
+	previewChangeInputSchema,
+} from "./story-change.js";
 import { USAGE_CHECKPOINT_TOKENS } from "./usage-checkpoint.js";
 import type { WorkbenchCall, WorkbenchReply } from "./workbench.js";
 
@@ -58,7 +66,7 @@ const fileDiff = Type.Array(
 /** 正文时效（Runtime `TextCurrency`）：current / design-changed / unknown / uncommitted / missing。 */
 const textCurrency = Type.Object(
 	{
-		storyBeatId: id,
+		textId: id,
 		state: Type.Union([
 			Type.Literal("current"),
 			Type.Literal("design-changed"),
@@ -114,6 +122,14 @@ const attachResult: TUnsafe<SessionAttachResult> = Type.Unsafe<SessionAttachResu
 	),
 );
 
+const actionResult = {
+	tool: id,
+	output: Type.Optional(Type.String()),
+	isError: Type.Boolean(),
+	/** output 太长，只给了前一部分。 */
+	truncated: Type.Boolean(),
+};
+
 /** 本地应用命令目录：查询是领域投影，执行交给同一个 Runtime；IPC 不定义自己的参数或结果。 */
 export const LOCAL_COMMANDS = {
 	"session.list": command(
@@ -151,7 +167,7 @@ export const LOCAL_COMMANDS = {
 	),
 	/**
 	 * 读作品目录里的一个文件；带 revisionId 读那个已提交版本里的（只读那一个 blob，不可写）。还没写的
-	 * 作品文件（如未写正文的 text/<beat>.md）回空内容、sha256 为 null，保存时新建；其它不存在的文件报错。
+	 * 作品文件（如未写正文的 text/<text-id>.md）回空内容、sha256 为 null，保存时新建；其它不存在的文件报错。
 	 * 2026-10-02 之前另有只管作品文件的 workspace.read / save，与这一组大面积重叠，已删。
 	 */
 	"workspace.file.read": command(
@@ -356,12 +372,22 @@ export const LOCAL_COMMANDS = {
 				files: Type.Array(fileEntry),
 				/** index.yaml 声明的卷与 Beat 顺序；index 缺失或无法解析时为空。 */
 				volumes: Type.Array(volume),
+				chapters: Type.Optional(
+					Type.Array(
+						Type.Object(
+							{ id, title: Type.Optional(id), beatIds: Type.Array(id) },
+							{ additionalProperties: false },
+						),
+					),
+				),
+				textIndexError: Type.Optional(Type.String()),
 				/** 作者在 index 声明全书未完待续（`open_ended: true`）：已建立的 Contract 可以保持开放。 */
 				openEnded: Type.Optional(Type.Literal(true)),
 				/** index.yaml 存在但无法解码或解析时的原因；缺失时不设。Checker 在检查 / 提交时给准确诊断。 */
 				storyIndexError: Type.Optional(Type.String()),
-				/** 每个 Beat 正文相对 Design 的时效，从 Canon 历史派生：写成之后它的 Design 闭包有没有变。 */
+				/** 每篇正文相对 Design 的时效，从 Canon 历史派生：写成之后它的 Design 闭包有没有变。 */
 				storyText: Type.Array(textCurrency),
+				readiness: Type.Optional(releaseSummarySchema),
 				/** 派生失败时的原因；此时 storyText 为空，目录列表照常。 */
 				derivedError: Type.Optional(Type.String()),
 				/** 对话列表不在这里：它只有 `session.list` 一份，两边各算一遍时每次刷新都白算一次。 */
@@ -376,7 +402,24 @@ export const LOCAL_COMMANDS = {
 	 * 一样的错误路径，不在带内多一个字段。
 	 */
 	"project.check": command(empty, checkSummarySchema),
-	"project.commit": command(empty, commitResultSchema),
+	"project.commit": command(
+		Type.Object(
+			{
+				selected: Type.Optional(
+					Type.Array(
+						Type.Object({ path: id, sha256: Type.Union([id, Type.Null()]) }, { additionalProperties: false }),
+						{ minItems: 1 },
+					),
+				),
+				expectedProjectId: Type.Optional(id),
+			},
+			{ additionalProperties: false },
+		),
+		commitResultSchema,
+	),
+	"read.prefix": command(readPrefixSchema, readingSampleSchema),
+	"change.preview": command(previewChangeInputSchema, changePreviewSchema),
+	"change.adopt": command(adoptChangeInputSchema, adoptedChangeSchema),
 	"project.rollback": command(Type.Object({ revisionId: id }, { additionalProperties: false }), rollbackResultSchema),
 	/**
 	 * checkout 对 head。曾经这一个名字承担三件事，靠「你传了哪个可选参数」区分语义，契约不可读；
@@ -397,7 +440,7 @@ export const LOCAL_COMMANDS = {
 			Type.Object(
 				{
 					...reviewSummarySchema.properties,
-					/** 审稿挂回哪些页面：beats 范围是那几篇正文，source 是该 Source 的文件，全书正文审稿是全部正文，设计审稿是全套 Design。 */
+					/** 审稿挂回哪些页面：texts 范围是指定的章节，source 是该 Source 的文件，全书正文审稿是全部正文，设计审稿是全套 Design。 */
 					paths: Type.Array(id),
 					findings: Type.Array(
 						Type.Object(
@@ -474,17 +517,20 @@ export const LOCAL_COMMANDS = {
 	 */
 	"session.action": command(
 		Type.Object({ sessionId: id, actionId: id, taskId: Type.Optional(id) }, { additionalProperties: false }),
-		Type.Object(
-			{
-				tool: id,
-				input: Type.Record(Type.String(), Type.Unknown()),
-				output: Type.Optional(Type.String()),
-				isError: Type.Boolean(),
-				/** output 太长，只给了前一部分。 */
-				truncated: Type.Boolean(),
-			},
-			{ additionalProperties: false },
-		),
+		Type.Union([
+			Type.Object(
+				{ ...actionResult, input: Type.Record(Type.String(), Type.Unknown()) },
+				{ additionalProperties: false },
+			),
+			Type.Object(
+				{
+					...actionResult,
+					input: previewChangeInputSchema,
+					proposal: Type.Object({ commandId: id, revisionId: Type.Optional(id) }, { additionalProperties: false }),
+				},
+				{ additionalProperties: false },
+			),
+		]),
 	),
 	"session.attach": command(
 		Type.Object(

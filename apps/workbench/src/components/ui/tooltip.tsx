@@ -36,8 +36,7 @@ function TooltipContent({
 				className="isolate z-50"
 			>
 				{/* 关上就立即消失、不播退出动画：从一个控件移到下一个时，旧提示还在淡出、新提示已经出现，屏幕上会同时有两个。 */}
-				{/* Base UI 的提示不带 role：读屏靠触发元素自己的 aria-label / aria-description，这里补上 tooltip 语义，
-				    E2E 的 assertNoTooltip 也按它数，没有它那道检查会恒真。 */}
+				{/* Base UI 的提示不带 role：读屏靠触发元素自己的 aria-label / aria-description，这里补上 tooltip 语义。 */}
 				<TooltipPrimitive.Popup
 					role="tooltip"
 					data-slot="tooltip-content"

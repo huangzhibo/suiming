@@ -22,6 +22,7 @@ import {
 	textCurrencies,
 	validateStoryProjectCandidate,
 } from "../src/index.js";
+import { LocalCheckoutSynchronizer } from "../src/local/checkout-synchronizer.js";
 import { call, fauxGateway, reply, say } from "./harness-fixtures.js";
 import { sampleWorkFiles } from "./sample-work.js";
 
@@ -90,6 +91,43 @@ test("Local Project application service 从真实 checkout 计算、检查并提
 	} finally {
 		service?.close();
 		await cleanup(fixture);
+	}
+});
+
+test("多次跨进程提交后仍能找回早期操作，消费历史和回执不能改写下一次查询", async () => {
+	const checkoutPath = await mkdtemp(join(tmpdir(), "suiming-long-history-"));
+	const { service: writer } = await LocalProjectService.initWithStarter({ checkoutPath });
+	const reader = await LocalProjectService.open(checkoutPath);
+	try {
+		const [genesis] = await reader.history();
+		assert.ok(genesis);
+		const initial = genesis.id;
+		genesis.id = "本次视图的临时值";
+		assert.equal((await reader.history())[0]?.id, initial);
+		assert.equal(await reader.committedRevision("edit-0"), undefined);
+		const path = join(checkoutPath, "intent", "过河.md");
+		await mkdir(dirname(path), { recursive: true });
+		for (let i = 0; i <= 65; i++) {
+			await writeFile(path, `第 ${i} 稿，摆渡人不留姓名。\n`);
+			const { revision } = await writer.commitCheckout({ commandId: `edit-${i}` });
+			assert.equal((await writer.committedRevision(`edit-${i}`))?.id, revision.id);
+			if (i === 0) assert.equal((await reader.committedRevision("edit-0"))?.id, revision.id);
+		}
+		const latest = await reader.history();
+		assert.equal(latest.length, 67);
+		assert.equal(reader.project().headRevisionId, latest.at(-1)?.id);
+		assert.equal((await reader.committedRevision("edit-65"))?.id, latest.at(-1)?.id);
+		const old = await reader.committedRevision("edit-0");
+		assert.ok(old);
+		assert.deepEqual(old, latest[1]);
+		old.id = "不属于作品";
+		assert.deepEqual(await reader.committedRevision("edit-0"), latest[1]);
+		assert.deepEqual(await reader.history(), latest);
+		assert.equal(await reader.committedRevision("edit-66"), undefined);
+	} finally {
+		reader.close();
+		writer.close();
+		await rm(checkoutPath, { recursive: true, force: true });
 	}
 });
 
@@ -205,8 +243,8 @@ test("host 提交 StoryText 后正文时效从 git 历史派生：Design 闭包�
 			return textCurrencies(reader, head, await reader.snapshot(head));
 		};
 		assert.deepEqual(await currencies(service), [
-			{ storyBeatId: "beat-0001", state: "current", writtenAt: committed.revision.id, changed: [] },
-			{ storyBeatId: "beat-0002", state: "current", writtenAt: committed.revision.id, changed: [] },
+			{ textId: "beat-0001", state: "current", writtenAt: committed.revision.id, changed: [] },
+			{ textId: "beat-0002", state: "current", writtenAt: committed.revision.id, changed: [] },
 		]);
 
 		service.close();
@@ -372,7 +410,7 @@ test("Agent managed ChangeSet 原子回写 checkout，且保留仓库辅助文�
 	}
 });
 
-test("open 能恢复数据库已提交但 checkout 尚未 materialize 的崩溃窗口", async () => {
+test("open 能恢复 Canon 已推进但 checkout 尚未写回的崩溃窗口", async () => {
 	const fixture = await createServiceFixture();
 	let service: LocalProjectService | undefined;
 	try {
@@ -382,7 +420,8 @@ test("open 能恢复数据库已提交但 checkout 尚未 materialize 的崩溃�
 		service.close();
 		service = undefined;
 
-		// 绕过 service 直接推进 Canon，模拟「canon ref 已移、checkout 还没同步」的崩溃窗口。
+		// 模拟写前日志已经确认、canon ref 已移、checkout 还没开始写的崩溃窗口。
+		const before = (await readOpenStoryDirectory(paths.checkoutPath)).files;
 		const canon = new GitCanonStore({ dir: paths.checkoutPath });
 		const committed = await canon.commit(
 			"project-1",
@@ -399,6 +438,8 @@ test("open 能恢复数据库已提交但 checkout 尚未 materialize 的崩溃�
 				],
 			},
 			validateStoryProjectCandidate,
+			undefined,
+			async (id, after) => new LocalCheckoutSynchronizer(paths.checkoutPath).prepare(before, after, id, genesis),
 		);
 		assert.equal(
 			decoder
@@ -700,6 +741,26 @@ test("完整冷备份在新目录保留 Canon、未提交文件、对话与子�
 		assert.equal((await service.status()).state, "dirty", "未提交候选没有被自动提交或覆盖");
 	} finally {
 		service?.close();
+		await cleanup(fixture);
+	}
+});
+
+test("作者手动恢复到上一稿后重开，不凭目录恰好与父版本相同把手改抹掉", async () => {
+	const fixture = await createServiceFixture();
+	let service = await LocalProjectService.init({ checkoutPath: fixture.checkoutPath });
+	try {
+		const file = join(fixture.checkoutPath, "intent/手改.md");
+		await writeFile(file, "作者试写");
+		await service.commitCheckout();
+		await rm(file);
+		service.close();
+		service = await LocalProjectService.open(fixture.checkoutPath);
+		assert.deepEqual(
+			(await service.status()).entries.map((e) => [e.kind, e.before?.path]),
+			[["deleted", "intent/手改.md"]],
+		);
+	} finally {
+		service.close();
 		await cleanup(fixture);
 	}
 });

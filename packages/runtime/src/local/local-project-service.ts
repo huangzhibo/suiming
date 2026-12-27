@@ -1,12 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { lstat, realpath, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import type { ProjectCommitCommand } from "../artifact/canon-store.js";
-import {
-	applyChangeOperations,
-	candidateFromStoryFiles,
-	changeOperationsBetween,
-} from "../artifact/change-operations.js";
+import type { TelemetryContext } from "@earendil-works/pi-telemetry";
+import { candidateFromStoryFiles, changeOperationsBetween } from "../artifact/change-operations.js";
+import { type CheckoutSelection, selectCheckout } from "../artifact/checkout-selection.js";
 import type { RevisionHistoryReader } from "../artifact/derived.js";
 import { ArtifactError } from "../artifact/errors.js";
 import { artifactIdentityKey, copyArtifactIdentity } from "../artifact/identity.js";
@@ -28,7 +25,6 @@ import type {
 	ArtifactContent,
 	ArtifactIdentity,
 	CandidateArtifact,
-	ChangeOperation,
 	ChangeSet,
 	ProjectRevision,
 } from "../artifact/types.js";
@@ -58,10 +54,26 @@ const PROJECT_LOCK_WAIT_MS = 5_000;
 const EXECUTION_OBJECT_COLLECTION_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const EXECUTION_OBJECT_COLLECTION_GRACE_MS = 60 * 60 * 1000;
 
-import { sha256Buffer } from "@suiming/story";
+import {
+	type AdoptedChange,
+	type ChangePreview,
+	type ReadingSample,
+	type ReadPrefix,
+	type StoryChange,
+	storyChangeSchema,
+} from "@suiming/sdk";
+import { canonicalJson, sha256Buffer, sha256Hex } from "@suiming/story";
+import { Value } from "typebox/value";
 import { GitCanonStore } from "../artifact/git-canon-store.js";
+import { readingSample } from "../artifact/reading.js";
+import { changeReceiptId, planStoryChange } from "../artifact/story-change.js";
 import type { ExecutionObjectCollection, LocalExecutionObject } from "./sqlite-local-store.js";
-import { type LocalProjectRecord, SqliteLocalStore, type SqliteLocalStoreOptions } from "./sqlite-local-store.js";
+import {
+	type InboxMessage,
+	type LocalProjectRecord,
+	SqliteLocalStore,
+	type SqliteLocalStoreOptions,
+} from "./sqlite-local-store.js";
 
 /** 作品在本地的当前样子：登记信息来自 SQLite，`headRevisionId` 只来自作品仓的 canon ref。 */
 export interface LocalProject extends LocalProjectRecord {
@@ -109,6 +121,7 @@ export interface LocalProjectCheck {
 }
 
 export interface LocalProjectCommitResult {
+	remaining: string[];
 	created: boolean;
 	revision: ProjectRevision;
 	diff: LocalProjectDiff;
@@ -143,6 +156,8 @@ export interface LocalProjectRollbackResult {
 export type LocalExecutionStateListener = (event: ExecutionStateEvent) => void;
 
 interface BuiltCheckoutCandidate {
+	base: ArtifactCandidate;
+	remaining: string[];
 	candidate: ArtifactCandidate;
 	diff: LocalProjectDiff;
 	changeSet: ChangeSet;
@@ -198,7 +213,6 @@ export class LocalProjectService {
 	 * inbox、execution object）与作品-目录绑定。
 	 */
 	readonly #canon: GitCanonStore;
-	#historyCache: { head: string; revisions: ProjectRevision[] } | undefined;
 	readonly #digestCache = new Map<string, ReadonlyMap<string, string>>();
 	readonly #checkout: LocalCheckoutSynchronizer;
 	readonly #executionListeners = new Set<LocalExecutionStateListener>();
@@ -324,7 +338,7 @@ export class LocalProjectService {
 				);
 			}
 			const service = new LocalProjectService(paths, store, canon, project.id, head);
-			await service.#recoverCheckoutAfterManagedCommit();
+			await service.#checkout.recover(head);
 			service.#recoverExecutionAfterProcessRestart();
 			return service;
 		} catch (error) {
@@ -368,7 +382,7 @@ export class LocalProjectService {
 
 	async check(): Promise<LocalProjectCheck> {
 		const built = await this.#buildCheckoutCandidate();
-		const inspection = validateStoryProjectCandidate(built.candidate);
+		const inspection = validateStoryProjectCandidate(built.candidate, built.base);
 		return {
 			projectId: this.projectId,
 			baseRevisionId: built.candidate.baseRevisionId,
@@ -378,36 +392,118 @@ export class LocalProjectService {
 		};
 	}
 
-	/**
-	 * 作者、host agent 与 Agent 共用的提交路径：扫 checkout diff → Checker → 推进 canon ref → 同步 checkout。
-	 * 系统生成的 ChangeSet（导入原作、发布）走 `commitManagedChangeSet`，要求 checkout 干净。带 `command` 时
-	 * 额外写一条回执，动作结果没存上就被打断时，续跑用 `committedRevision` 查它，告诉模型这次提交其实成了。
-	 */
-	async commitCheckout(command?: ProjectCommitCommand): Promise<LocalProjectCommitResult> {
+	/** 锁内选稿、校验、推进 Canon。checkout 已经包含选中的文字，不回写，锁内扫描之后的手改留作下一稿。 */
+	async commitCheckout(
+		options: CheckoutSelection & { commandId?: string; summary?: string; telemetryContext?: TelemetryContext } = {},
+	): Promise<LocalProjectCommitResult> {
 		this.#requireOpen();
 		const lock = await LocalProjectLock.acquire(this.paths.checkoutPath, { waitMs: PROJECT_LOCK_WAIT_MS });
 		try {
 			await this.#checkout.recover(await this.refreshHead());
-			const built = await this.#buildCheckoutCandidate();
-			validateStoryProjectCandidate(built.candidate);
-			if (built.changeSet.operations.length === 0) {
+			const { candidate, changeSet, diff, remaining, base } = await this.#buildCheckoutCandidate(options);
+			const validate = (actual: ArtifactCandidate) => {
+				const check = () => validateStoryProjectCandidate(actual, base);
+				if (!options.telemetryContext) return check();
+				return options.telemetryContext.startSpan(
+					{
+						name: "suiming.checker.commit",
+						attributes: {
+							"langfuse.observation.type": "guardrail",
+							"suiming.change_count": changeSet.operations.length,
+						},
+					},
+					check,
+				);
+			};
+			if (!changeSet.operations.length || candidate.unrecognizedPaths?.length) await validate(candidate);
+			if (!changeSet.operations.length)
 				return {
 					created: false,
-					revision: await this.#canon.readProjectRevision(this.projectId, built.candidate.baseRevisionId),
-					diff: built.diff,
+					revision: await this.#canon.readProjectRevision(this.projectId, candidate.baseRevisionId),
+					diff,
+					remaining,
 				};
-			}
-			const beforeFiles = await this.#filesForRevision(built.candidate.baseRevisionId);
 			const revision = await this.#canon.commit(
 				this.projectId,
-				built.changeSet,
-				validateStoryProjectCandidate,
-				command,
+				changeSet,
+				validate,
+				options.commandId === undefined
+					? undefined
+					: { commandId: options.commandId, ...(options.summary ? { summary: options.summary } : {}) },
 			);
 			this.#head = revision.id;
-			const after = await this.#canon.snapshotForProject(this.projectId, revision.id);
-			await this.#checkout.sync(beforeFiles, this.#filesForCandidate(after), revision.id);
-			return { created: true, revision, diff: built.diff };
+			return { created: true, revision, diff, remaining };
+		} finally {
+			await lock.release();
+		}
+	}
+
+	async #planChange(change: StoryChange) {
+		if (!Value.Check(storyChangeSchema, change))
+			throw new ArtifactError("invalid_story_change", "请提供本次改稿的版本、原文与替换内容");
+		const id = change.kind === "revert" ? change.revisionId : change.baseRevisionId;
+		const history = await this.history();
+		const revision = history.find((item) => item.id === id);
+		if (!revision) throw new ArtifactError("revision_project_mismatch", `本书没有采用过版本 ${id}`);
+		const head = await this.#canon.snapshot(this.#head);
+		const base = id === head.baseRevisionId ? head : await this.#canon.snapshot(id);
+		const parent =
+			change.kind === "revert" && revision.parentId ? await this.#canon.snapshot(revision.parentId) : undefined;
+		const { files } = await readOpenStoryDirectory(this.paths.checkoutPath);
+		return { ...planStoryChange(change, base, head, files, parent), head, before: files };
+	}
+
+	/** 试写不进目录、执行库或作品版本。即使预览通过，采用时也会从当时的原文重新计算。 */
+	async previewChange(change: StoryChange): Promise<ChangePreview> {
+		const { candidate, preview, head } = await this.#planChange(change);
+		validateStoryProjectCandidate(candidate, head);
+		return preview;
+	}
+
+	/** 以不可变的作品版本或本次试写为依据。读者不共享作者对话、整份候选或其他试写。 */
+	async readPrefix(input: ReadPrefix): Promise<ReadingSample> {
+		this.#requireOpen();
+		if (input.change) {
+			if (input.revisionId !== undefined)
+				throw new ArtifactError("invalid_read_range", "试写与已采用版本只能选一份试读");
+			const { candidate, head } = await this.#planChange(input.change);
+			validateStoryProjectCandidate(candidate, head);
+			return readingSample(candidate, input);
+		}
+		const revisionId = input.revisionId ?? (await this.refreshHead());
+		if (!(await this.history()).some((revision) => revision.id === revisionId))
+			throw new ArtifactError("revision_project_mismatch", `本书没有采用过版本 ${revisionId}`);
+		return readingSample(await this.#canon.snapshot(revisionId), input);
+	}
+
+	async adoptChange(change: StoryChange, commandId: string): Promise<AdoptedChange> {
+		this.#requireOpen();
+		if (!commandId.trim()) throw new ArtifactError("invalid_command_input", "采用改稿需要操作编号");
+		const command = { commandId: changeReceiptId(commandId), fingerprint: sha256Hex(canonicalJson(change)) };
+		const lock = await LocalProjectLock.acquire(this.paths.checkoutPath, { waitMs: PROJECT_LOCK_WAIT_MS });
+		try {
+			await this.#checkout.recover(await this.refreshHead());
+			const existing = await this.#canon.receipt(this.projectId, command.commandId, command.fingerprint);
+			if (existing?.parentId) {
+				const paths = this.#revisionFileChanges(
+					await this.#filesForRevision(existing.parentId),
+					await this.#filesForRevision(existing.id),
+				).map((file) => file.path);
+				const dirty = await this.status();
+				const keptDrafts = paths.filter((path) =>
+					dirty.entries.some((entry) => entry.before?.path === path || entry.after?.path === path),
+				);
+				return { revisionId: existing.id, paths, keptDrafts, replayed: true };
+			}
+			const { before, after, changeSet, preview } = await this.#planChange(change);
+			const kept: string[] = [];
+			const revision = await this.#publishChange(changeSet, before, { command, after, kept });
+			return {
+				revisionId: revision.id,
+				paths: preview.paths,
+				keptDrafts: [...new Set([...preview.keptDrafts, ...kept])].sort(),
+				replayed: false,
+			};
 		} finally {
 			await lock.release();
 		}
@@ -423,30 +519,19 @@ export class LocalProjectService {
 			if (dirty.diff.state !== "clean") {
 				throw new ArtifactError("dirty_checkout", "作品目录里有未提交的修改；先提交或放弃它们，再做这一步");
 			}
-			const beforeFiles = await this.#filesForRevision(currentHead);
-			this.#applyChangeSet(dirty.candidate, changeSet);
-			const revision = await this.#canon.commit(this.projectId, changeSet, validateStoryProjectCandidate);
-			this.#head = revision.id;
-			const after = await this.#canon.snapshotForProject(this.projectId, revision.id);
-			await this.#checkout.sync(beforeFiles, this.#filesForCandidate(after), revision.id);
-			return revision;
+			return await this.#publishChange(changeSet, dirty.candidate.artifacts);
 		} finally {
 			await lock.release();
 		}
 	}
 
-	/**
-	 * 祖先链按 head 缓存。revision 不可变，head 一变就重读——与 `historyReader()` 同一份缓存。
-	 * `workspace.show` 每 100ms 刷一次，`readProjectStatus` 每个 turn 开场一次，都只用 `{id, parentId}`。
-	 * `ProjectRevision` 瘦身之后 git store 不再为了填清单读整棵 tree，同样的 eval-022
-	 * （121 文件 / 21 版本）从 234 ms 降到 5 ms；缓存留着是因为它仍然是每秒十次的查询。
-	 */
+	/** GitCanonStore 按当前 ref 共用历史与提交回执。这里保留最后一次实际读到的版本供 project() 使用。 */
 	async history(): Promise<ProjectRevision[]> {
 		this.#requireOpen();
-		const head = await this.refreshHead();
-		if (this.#historyCache?.head !== head)
-			this.#historyCache = { head, revisions: await this.#canon.history(this.projectId) };
-		return this.#historyCache.revisions;
+		const revisions = await this.#canon.history(this.projectId);
+		const head = revisions.at(-1);
+		if (head) this.#head = head.id;
+		return revisions;
 	}
 
 	/**
@@ -487,16 +572,10 @@ export class LocalProjectService {
 			}
 
 			const target = await this.#canon.snapshotForProject(this.projectId, targetId);
-			const revision = await this.#canon.commit(
-				this.projectId,
-				{
-					baseRevisionId: previousHeadRevisionId,
-					operations: changeOperationsBetween(current.candidate, target),
-				},
-				validateStoryProjectCandidate,
+			const revision = await this.#publishChange(
+				{ baseRevisionId: previousHeadRevisionId, operations: changeOperationsBetween(current.candidate, target) },
+				beforeFiles,
 			);
-			this.#head = revision.id;
-			await this.#checkout.sync(beforeFiles, targetFiles, revision.id);
 			return { created: true, targetRevisionId: targetId, previousHeadRevisionId, revision, changes };
 		} finally {
 			await lock.release();
@@ -613,6 +692,23 @@ export class LocalProjectService {
 		this.#emitExecutionChanges(previous, current);
 	}
 
+	inboxReceipt(message: InboxMessage): number | undefined {
+		this.#requireOpen();
+		return this.#store.inboxReceipt(message);
+	}
+
+	acceptMessage(message: InboxMessage, prepare: (current: SessionRecord | undefined) => SessionRecord | undefined) {
+		this.#requireOpen();
+		const accepted = this.#store.acceptMessage(message, prepare);
+		// idle 的对话不产生 AG-UI 运行事件。只有事务成功才通知工作台。
+		if (accepted.updated)
+			this.#emitExecutionChanges(
+				{ sessions: accepted.previous ? [accepted.previous] : [], tasks: [] },
+				{ sessions: [accepted.updated], tasks: [] },
+			);
+		return accepted;
+	}
+
 	/** 作者消息持久入队；相同命令返回原回执。 */
 	queueInbox(sessionId: string, text: string, commandId?: string, fingerprintInput?: unknown): { sequence: number } {
 		this.#requireOpen();
@@ -662,71 +758,30 @@ export class LocalProjectService {
 		return this.#canon.readCommitReceipt(this.projectId, commandId);
 	}
 
-	async #buildCheckoutCandidate(): Promise<BuiltCheckoutCandidate> {
+	async #buildCheckoutCandidate(selection: CheckoutSelection = {}): Promise<BuiltCheckoutCandidate> {
 		this.#requireOpen();
 		const baseRevisionId = await this.refreshHead();
 		const base = await this.#canon.snapshotForProject(this.projectId, baseRevisionId);
 		const scanned = await readOpenStoryDirectory(this.paths.checkoutPath);
 
-		const candidate = candidateFromStoryFiles(baseRevisionId, scanned.files, unrecognizedPaths(scanned.ignored));
-		const artifacts = candidate.artifacts;
-
-		const baseByIdentity = new Map(
-			base.artifacts.map((artifact) => [artifactIdentityKey(artifact.identity), artifact]),
-		);
-		const actualByIdentity = new Map(artifacts.map((artifact) => [artifactIdentityKey(artifact.identity), artifact]));
-		const keys = [...new Set([...baseByIdentity.keys(), ...actualByIdentity.keys()])].sort();
-		const entries: LocalProjectDiffEntry[] = [];
-		const operations: ChangeOperation[] = [];
-		for (const key of keys) {
-			const before = baseByIdentity.get(key);
-			const after = actualByIdentity.get(key);
-			if (before === undefined && after !== undefined) {
-				entries.push({
-					kind: "added",
-					identity: copyArtifactIdentity(after.identity),
-					after: this.#diffSide(after),
-				});
-				operations.push({
-					operation: "create",
-					identity: copyArtifactIdentity(after.identity),
-					path: after.path,
-					mediaType: after.mediaType,
-					bytes: copyBytes(after.bytes),
-				});
-				continue;
-			}
-			if (before !== undefined && after === undefined) {
-				entries.push({
-					kind: "deleted",
-					identity: copyArtifactIdentity(before.identity),
-					before: this.#diffSide(before),
-				});
-				operations.push({ operation: "delete", identity: copyArtifactIdentity(before.identity) });
-				continue;
-			}
-			if (before === undefined || after === undefined) continue;
-			// 路径变了也是修改：Beat 换卷时内容可以一个字没改。
-			if (
-				before.path === after.path &&
-				before.mediaType === after.mediaType &&
-				sha256(before.bytes) === sha256(after.bytes)
-			)
-				continue;
-			entries.push({
-				kind: "modified",
-				identity: copyArtifactIdentity(after.identity),
-				before: this.#diffSide(before),
-				after: this.#diffSide(after),
-			});
-			operations.push({
-				operation: "replace",
-				identity: copyArtifactIdentity(after.identity),
-				path: after.path,
-				mediaType: after.mediaType,
-				bytes: copyBytes(after.bytes),
-			});
-		}
+		const { files, unknown, remaining } = selectCheckout(base.artifacts, scanned, selection);
+		const candidate = candidateFromStoryFiles(baseRevisionId, files, unknown);
+		const operations = changeOperationsBetween(base, candidate);
+		const byIdentity = (source: ArtifactCandidate) =>
+			new Map(source.artifacts.map((file) => [artifactIdentityKey(file.identity), file]));
+		const original = byIdentity(base);
+		const selected = byIdentity(candidate);
+		const entries: LocalProjectDiffEntry[] = operations.map((operation) => {
+			const key = artifactIdentityKey(operation.identity);
+			const before = original.get(key);
+			const after = selected.get(key);
+			return {
+				kind: before === undefined ? "added" : after === undefined ? "deleted" : "modified",
+				identity: copyArtifactIdentity(operation.identity),
+				...(before ? { before: this.#diffSide(before) } : {}),
+				...(after ? { after: this.#diffSide(after) } : {}),
+			};
+		});
 		const diff: LocalProjectDiff = {
 			projectId: this.projectId,
 			baseRevisionId,
@@ -734,7 +789,7 @@ export class LocalProjectService {
 			entries,
 			ignored: scanned.ignored,
 		};
-		return { candidate, diff, changeSet: { baseRevisionId, operations } };
+		return { base, candidate, diff, remaining, changeSet: { baseRevisionId, operations } };
 	}
 
 	#diffSide(artifact: CandidateArtifact): LocalProjectDiffSide {
@@ -760,26 +815,26 @@ export class LocalProjectService {
 		return this.#filesForCandidate(await this.#canon.snapshotForProject(this.projectId, revisionId));
 	}
 
-	#applyChangeSet(candidate: ArtifactCandidate, changeSet: ChangeSet): ArtifactCandidate {
-		if (candidate.baseRevisionId !== changeSet.baseRevisionId) {
-			throw new ArtifactError(
-				"revision_conflict",
-				`Project head is ${candidate.baseRevisionId}; ChangeSet is based on ${changeSet.baseRevisionId}`,
-			);
-		}
-		return {
-			baseRevisionId: candidate.baseRevisionId,
-			artifacts: applyChangeOperations(candidate.artifacts, changeSet.operations),
-		};
-	}
-
-	#sameFiles(left: readonly OpenPackageFile[], right: readonly OpenPackageFile[]): boolean {
-		const leftByPath = new Map(left.map((file) => [file.path, `${file.mediaType}\0${sha256(file.bytes)}`]));
-		const rightByPath = new Map(right.map((file) => [file.path, `${file.mediaType}\0${sha256(file.bytes)}`]));
-		return (
-			leftByPath.size === rightByPath.size &&
-			[...leftByPath].every(([path, content]) => rightByPath.get(path) === content)
+	/** 调用者持作品锁。先确认待写入的字节，再推进唯一的版本指针，最后按原文摘要逐个同步。 */
+	async #publishChange(
+		changeSet: ChangeSet,
+		before: readonly OpenPackageFile[],
+		options: {
+			after?: readonly OpenPackageFile[];
+			command?: { commandId: string; fingerprint: string };
+			kept?: string[];
+		} = {},
+	): Promise<ProjectRevision> {
+		const revision = await this.#canon.commit(
+			this.projectId,
+			changeSet,
+			validateStoryProjectCandidate,
+			options.command,
+			(id, files) => this.#checkout.prepare(before, options.after ?? files, id, changeSet.baseRevisionId),
 		);
+		this.#head = revision.id;
+		await this.#checkout.recover(revision.id, options.kept);
+		return revision;
 	}
 
 	#revisionFileChanges(
@@ -810,20 +865,6 @@ export class LocalProjectService {
 			}
 		}
 		return changes;
-	}
-
-	async #recoverCheckoutAfterManagedCommit(): Promise<void> {
-		const headId = this.#head;
-		if (await this.#checkout.recover(headId)) return;
-		const scanned = await readOpenStoryDirectory(this.paths.checkoutPath);
-		const currentFiles = scanned.files.filter((file) => classifyOpenStoryDirectoryFile(file.path) === "story");
-		const headFiles = await this.#filesForRevision(headId);
-		if (this.#sameFiles(currentFiles, headFiles)) return;
-		const head = await this.#canon.readProjectRevision(this.projectId, headId);
-		if (head.parentId === null) return;
-		// Canon 已推进到 head，而 checkout 停在 parent：补完到 head。
-		if (!this.#sameFiles(currentFiles, await this.#filesForRevision(head.parentId))) return;
-		await this.#checkout.sync(currentFiles, headFiles, headId);
 	}
 
 	#recoverExecutionAfterProcessRestart(): void {

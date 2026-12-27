@@ -33,7 +33,7 @@ import {
 	TURN_USAGE_CHECKPOINT_TOKENS,
 	weightedUsage,
 } from "../src/index.js";
-import { assertAgUiConformance } from "./harness-fixtures.js";
+import { assertAgUiConformance, lastToolText } from "./harness-fixtures.js";
 import { sampleWorkFiles } from "./sample-work.js";
 
 const CHECKPOINT_MEDIA_TYPE = "application/vnd.suiming.harness-checkpoint+json";
@@ -140,6 +140,63 @@ test("write / edit 带 check: true：写完一并返回 Checker 结论，省掉�
 		]);
 		const outcome = await f.say("改两处");
 		assert.equal(outcome.failure, undefined);
+	} finally {
+		await f.close();
+	}
+});
+
+test("隔一轮采用试写只需预览编号，重发沿用作品回执，读版本可核对旧句", async (t) => {
+	const f = await fixture();
+	try {
+		const path = "intent/计谋的代价.md";
+		const before = await f.checkoutFile(path);
+		const baseRevisionId = f.project.project().headRevisionId;
+		const change = { kind: "revise", baseRevisionId, edits: [{ path, original: "每一步", replacement: "每一着" }] };
+		let previewId = "";
+		f.provider.setResponses([
+			call("preview_change", { change }),
+			(ctx) => {
+				const preview = JSON.parse(lastToolText(ctx));
+				previewId = preview.previewId;
+				assert.ok(previewId);
+				assert.equal(preview.passages[0].after, "每一着");
+				return reply("试改成每一着。");
+			},
+		]);
+		const read = t.mock.method(f.project, "readRevisionFile");
+		const first = await f.say("试试替换，还不要动原稿");
+		assert.equal(first.failure, undefined);
+		assert.ok(previewId);
+		assert.equal(await f.checkoutFile(path), before);
+		f.provider.setResponses([
+			call("adopt_change", { previewId: "不存在" }),
+			(ctx) => {
+				assert.match(lastToolText(ctx), /预览/u);
+				return call("adopt_change", { previewId });
+			},
+			(ctx) => {
+				assert.equal(JSON.parse(lastToolText(ctx)).replayed, false);
+				return call("adopt_change", { previewId });
+			},
+			(ctx) => {
+				assert.equal(JSON.parse(lastToolText(ctx)).replayed, true);
+				return call("read_version", { path, revisionId: baseRevisionId });
+			},
+			(ctx) => {
+				assert.match(lastToolText(ctx), /每一步/u);
+				return reply("采用了，旧句还可以查。");
+			},
+		]);
+		const next = await f.say("采用刚才那版，再给我看看旧句", first.sessionId);
+		assert.equal(next.failure, undefined);
+		assert.equal(await f.checkoutFile(path), before.replace("每一步", "每一着"));
+		assert.equal((await f.project.history()).length, 2);
+		assert.equal(next.value?.reply, "采用了，旧句还可以查。");
+		assert.deepEqual(
+			read.mock.calls.map((entry) => entry.arguments),
+			[[baseRevisionId, path]],
+			"查一句旧稿应只读指定文件",
+		);
 	} finally {
 		await f.close();
 	}
@@ -348,6 +405,7 @@ test("对账点名根 Agent 没取写作依据就整篇写入的正文；取过 
 			call("write_context", { storyBeatId: "beat-0001" }),
 			call("write", { path: "text/beat-0001.md", content: "军杖落下，周瑜就坐在帐前。" }),
 			call("write", { path: "text/beat-0002.md", content: "他把火船藏进袖中。" }),
+			call("write_context", { storyBeatId: "beat-0002" }), // 写完才读，不能抵消已经发生的遗漏
 			call("edit", { path: "text/beat-0001.md", oldText: "周瑜就坐在帐前", newText: "周瑜背过身去" }),
 			reply("两节都写了。"),
 		]);
@@ -1516,7 +1574,7 @@ test("进程重启：持有进程已死的 running session 收敛回 idle 记 pr
 	}
 });
 
-test("作者与 Agent 共用一份候选：作者未提交的修改随 Agent 的 commit 一起进版本，没有合并步骤", async () => {
+test("作者明确把手改纳入同一项修改时，Agent 可指定路径一起采用", async () => {
 	const f = await fixture();
 	try {
 		const id = (await f.harness.createSession()).id;
@@ -1531,7 +1589,10 @@ test("作者与 Agent 共用一份候选：作者未提交的修改随 Agent 的
 		f.provider.setResponses([
 			async (context) => {
 				assert.match(JSON.stringify(context.messages), /候选里未提交的文件 2 个/, "附注按同一份候选算");
-				return call("commit", { summary: "提交双方的改动" });
+				return call("commit", {
+					summary: "提交双方的改动",
+					paths: ["intent/计谋的代价.md", "world/places/赤壁.md"],
+				});
 			},
 			async (context) => {
 				const result = context.messages.at(-1);
@@ -1612,7 +1673,7 @@ test("作者与 Agent 改同一文件：edit 以 checkout 当前内容为准，�
 					newText: "不要放弃唯一证据，公开它要付出代价。",
 				});
 			},
-			call("commit", { summary: "在作者版本上继续" }),
+			call("commit", { summary: "在作者版本上继续", paths: ["intent/计谋的代价.md"] }),
 			reply("已按你的版本改并提交"),
 		]);
 		const outcome = await f.say("继续改", id);
@@ -1972,6 +2033,115 @@ test("独立审稿模型失败后交回可续做的任务编号：下一轮沿�
 		assert.equal((await readdir(join(f.root, "review"))).length, 1);
 		assert.equal((await f.project.history()).length, 2);
 		await assertAgUiConformance(f.project);
+	} finally {
+		await f.close();
+	}
+});
+
+test("默认只采用本对话写过的内容，跨轮仍记得，进入提交锁前作者新增的文件仍是草稿", async () => {
+	const f = await fixture();
+	try {
+		const id = (await f.harness.createSession()).id;
+		const original = f.project.commitCheckout.bind(f.project);
+		f.project.commitCheckout = async (...args) => {
+			await writeFile(join(f.root, "intent/作者的草稿.md"), "保留这段话。");
+			return original(...args);
+		};
+		f.provider.setResponses([
+			call("write", { path: "intent/新方向.md", content: "提前相认。" }),
+			reply("草稿已留。"),
+		]);
+		await f.say("先试试", id);
+		f.provider.setResponses([
+			call("commit", {}),
+			(context) => {
+				const message = context.messages.at(-1);
+				const item = Array.isArray(message?.content) ? message.content[0] : undefined;
+				assert.ok(item?.type === "text");
+				const data = JSON.parse(item.text);
+				assert.deepEqual(data.committed, ["intent/新方向.md"]);
+				assert.deepEqual(data.remaining, ["intent/作者的草稿.md"]);
+				return reply("只采用了新方向");
+			},
+		]);
+		const turn = await f.say("采用这项修改", id);
+		assert.equal(turn.failure, undefined);
+		assert.deepEqual(
+			(await f.project.status()).entries.map((e) => e.after?.path),
+			["intent/作者的草稿.md"],
+		);
+		assert.equal((await f.project.history()).length, 2);
+	} finally {
+		await f.close();
+	}
+});
+
+test("Agent 写入后作者又改同一文件，默认提交不能带入后来的改动", async () => {
+	const f = await fixture();
+	try {
+		const path = "intent/新方向.md";
+		f.provider.setResponses([
+			call("write", { path, content: "提前相认。" }),
+			async () => {
+				await writeFile(join(f.root, path), "作者决定仍旧晚些相认。");
+				return call("commit", { summary: "提前相认" });
+			},
+			(context) => {
+				assert.match(JSON.stringify(context.messages.at(-1)), /重新读取/u);
+				return reply("保留了你的改动。");
+			},
+		]);
+		const outcome = await f.say("调整时点");
+		assert.equal(outcome.failure, undefined);
+		assert.equal((await f.project.history()).length, 1);
+		assert.equal(await readFile(join(f.root, path), "utf8"), "作者决定仍旧晚些相认。");
+		f.provider.setResponses([
+			call("read", { path }),
+			call("commit", {}),
+			(context) => {
+				assert.match(lastToolText(context), /重新读取/u, "读取不会自动扩大采用范围");
+				return call("commit", { paths: [path] });
+			},
+			(context) => {
+				assert.deepEqual(JSON.parse(lastToolText(context)).committed, [path]);
+				return reply("现在采用你的新决定。");
+			},
+		]);
+		const confirmed = await f.say("已改好，读后把这一份也一起采用", outcome.sessionId);
+		assert.equal(confirmed.failure, undefined);
+		assert.equal((await f.project.history()).length, 2);
+	} finally {
+		await f.close();
+	}
+});
+
+test("被打断的 Reviewer 不能带着旧稿记忆接审新稿，重新委派才使用新稿", async () => {
+	const f = await fixture();
+	try {
+		const session = (await f.harness.createSession()).id;
+		f.provider.setResponses([
+			call("review", { layer: "design" }),
+			call("read", { path: "world/characters/黄盖.md" }),
+			{ ...reply(""), stopReason: "error", errorMessage: "synthetic reviewer rejected request" },
+			reply("暂停"),
+		]);
+		await f.say("审设计", session);
+		const task = f.project.loadExecutionEntities().tasks[0];
+		assert.ok(task?.checkpointRef);
+		await writeFile(join(f.root, "intent/新方向.md"), "提前相认。");
+		f.provider.setResponses([
+			call("resume_task", { taskId: task.id }),
+			(context) => {
+				assert.match(JSON.stringify(context.messages.at(-1)), /重新审稿/u);
+				return reply("需要新审。");
+			},
+		]);
+		const outcome = await f.say("继续", session);
+		assert.equal(outcome.failure, undefined);
+		assert.equal(
+			(await f.project.status()).entries.some((entry) => entry.after?.path.startsWith("review/")),
+			false,
+		);
 	} finally {
 		await f.close();
 	}

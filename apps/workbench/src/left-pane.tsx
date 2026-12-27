@@ -1,4 +1,4 @@
-import { ArrowDownWideNarrow, ChevronRight, ChevronsUpDown, Hash, LocateFixed, Search } from "lucide-react";
+import { ArrowDownWideNarrow, BookPlus, ChevronRight, ChevronsUpDown, Hash, LocateFixed, Search } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -20,6 +20,7 @@ import { focusNewSearchResult, navigateSearch } from "./search-keyboard.js";
 import { Hint, OverflowHint, PanelToolbar, reviewCurrencyLabel, reviewLayerLabel, ToolButton } from "./ui-bits.js";
 import { VersionPicker } from "./version-picker.js";
 import type { ViewState } from "./view-state.js";
+import { useWorkspace } from "./workspace-context.js";
 
 export interface PaneProps {
 	book: Book;
@@ -41,8 +42,16 @@ const List = ({ children }: { children: React.ReactNode }) => (
 	</div>
 );
 
+const Head = ({ label, note }: { label: string; note: string }) => (
+	<div className="group-head">
+		<span>{label}</span>
+		<span className="text-faint">{note}</span>
+	</div>
+);
+
 /** 大纲：卷 → Beat，每行显示正文有无、承诺锚点与 Review evidence。 */
 export function SpinePane({ book, reviews, view, page, patch, open }: PaneProps) {
+	const { setChangeRequest } = useWorkspace();
 	const volumes = book.data.volumes.length
 		? book.data.volumes
 		: [{ id: "all", title: "全部情节", beatIds: book.order }];
@@ -85,140 +94,196 @@ export function SpinePane({ book, reviews, view, page, patch, open }: PaneProps)
 				</ToolButton>
 			</Tools>
 			<List>
-				{volumes.map((volume) => {
-					const isOpen = view.openVols[volume.id] !== false;
-					const withText = volume.beatIds.filter((id) => book.text(id)).length;
-					return (
-						<div key={volume.id}>
-							<Hint side="right" content={`${volume.title} · ${withText} / ${volume.beatIds.length} 有正文`}>
+				<Button
+					size="sm"
+					variant="ghost"
+					className="mb-1 w-full justify-start text-muted-foreground"
+					onClick={() => setChangeRequest({ kind: "append", baseRevisionId: book.data.revisionId })}
+				>
+					<BookPlus />
+					写正文或接入旧稿
+				</Button>
+				{book.data.textIndexError && (
+					<p className="side-note text-amber">章节目录无法读取。{book.data.textIndexError}</p>
+				)}
+				{book.data.chapters && (
+					<>
+						<Head label="正文" note={String(book.chapters.length)} />
+						{book.chapters.map(({ id, title }, i) => {
+							const file = book.text(id);
+							return (
 								<button
 									type="button"
 									className="tree-row"
-									aria-expanded={isOpen}
-									onClick={() => patch({ openVols: { ...view.openVols, [volume.id]: !isOpen } })}
+									key={id}
+									data-page={file?.path}
+									data-on={current?.localId === id}
+									disabled={!file}
+									onClick={() => file && open(file.path)}
 								>
-									<ChevronRight
-										size={11}
-										className={`shrink-0 text-muted-foreground ${isOpen ? "rotate-90" : ""}`}
-									/>
-									<span className="min-w-0 flex-1 truncate text-[12.5px] font-semibold">{volume.title}</span>
-									<span className="text-[10.5px] text-faint tabular-nums">
-										{withText} / {volume.beatIds.length}
+									<span className="w-5 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
+										{i + 1}
 									</span>
+									<span className="min-w-0 flex-1 truncate text-left">
+										{title ?? file?.heading ?? book.beat(id)?.title ?? id}
+									</span>
+									{!file ? (
+										<span className="text-xs text-muted-foreground">缺稿</span>
+									) : file.dirty ? (
+										<span className="text-xs text-amber">未提交</span>
+									) : null}
 								</button>
-							</Hint>
-							{isOpen &&
-								volume.beatIds.map((id) => {
-									const beat = book.beat(id);
-									const text = book.text(id);
-									const marks = [
-										...book.links
-											// advance 几乎每个 Beat 都有，标出来等于没标；左栏只标 open / resolve，完整锚点看故事轴。
-											.filter(
-												(link) =>
-													link.from === beat?.path &&
-													(link.key === "contracts.open" || link.key === "contracts.resolve"),
-											)
-											.map((link) => ({
-												key: `${link.key}:${link.to}`,
-												title: `${book.title(book.byPath.get(link.to))} · ${link.key === "contracts.open" ? "建立期待" : "回应期待"}`,
-												color: CONTRACT_MARK,
-												shape: "square" as const,
-											})),
-										// 只标锚到这一个 Beat 的报告；覆盖全书的设计审稿在故事轴上以区间表示，不在每行重复。
-										...(beat
-											? reviewsFor(book, reviews, beat.path)
-													.filter(
-														(report) =>
-															new Set(report.paths.map((path) => book.byPath.get(path)?.localId))
-																.size === 1,
-													)
-													.map((report) => ({
-														key: `review:${report.id}`,
-														title: `审稿${verdictLabel(report.verdict)} · ${reviewCurrencyLabel(report.current)}`,
-														color: REVIEW_MARK,
-														shape: "tri" as const,
-													}))
-											: []),
-									];
-									const selected =
-										pageKind(page) === "artifact" && (page === beat?.path || page === text?.path);
-									const current = view.axisSelected === id;
-									return (
-										<Hint
-											side="right"
-											content={[
-												`${book.beatTitle(id)} · ${id}`,
-												!beat
-													? "故事目录里有这个情节，但找不到它的设计文件"
-													: text
-														? text.dirty
-															? "正文有未提交修改"
-															: book.currencyOf(id)?.state === "design-changed"
-																? "已有正文，设计已有更新"
-																: book.currencyOf(id)?.state === "unknown"
-																	? "已提交正文，历史或当前设计无法解析，时效无法确认"
-																	: "已提交正文"
-														: "仅设计",
-												...marks.map((mark) => mark.title),
-											].join("\n")}
-											key={id}
-										>
-											<button
-												type="button"
-												className="beat-row"
-												data-on={selected}
-												data-cur={current}
-												aria-current={current ? "location" : undefined}
-												data-page={beat?.path}
-												onClick={() => beat && open(beat.path)}
-												aria-disabled={!beat || undefined}
-											>
-												<span className={`h-4 w-0.5 rounded-[1px] ${current ? "bg-primary" : ""}`} />
-												<span
-													className={`size-[7px] rounded-full border-[1.5px] ${
-														text
+							);
+						})}
+						<button
+							type="button"
+							className="tree-row text-xs text-muted-foreground"
+							onClick={() => open("text/index.yaml")}
+						>
+							章节目录 · index.yaml
+						</button>
+						{book.order.length > 0 && <Head label="情节" note={String(book.order.length)} />}
+					</>
+				)}
+				{volumes
+					.filter((volume) => !book.data.chapters || volume.beatIds.length)
+					.map((volume) => {
+						const isOpen = view.openVols[volume.id] !== false;
+						const withText = volume.beatIds.filter((id) => book.textsForBeat(id).length).length;
+						return (
+							<div key={volume.id}>
+								<Hint side="right" content={`${volume.title} · ${withText} / ${volume.beatIds.length} 有正文`}>
+									<button
+										type="button"
+										className="tree-row"
+										aria-expanded={isOpen}
+										onClick={() => patch({ openVols: { ...view.openVols, [volume.id]: !isOpen } })}
+									>
+										<ChevronRight
+											size={11}
+											className={`shrink-0 text-muted-foreground ${isOpen ? "rotate-90" : ""}`}
+										/>
+										<span className="min-w-0 flex-1 truncate text-[12.5px] font-semibold">
+											{volume.title}
+										</span>
+										<span className="text-[10.5px] text-faint tabular-nums">
+											{withText} / {volume.beatIds.length}
+										</span>
+									</button>
+								</Hint>
+								{isOpen &&
+									volume.beatIds.map((id) => {
+										const beat = book.beat(id);
+										const text = book.proseForBeat(id);
+										const marks = [
+											...book.links
+												// advance 几乎每个 Beat 都有，标出来等于没标；左栏只标 open / resolve，完整锚点看故事轴。
+												.filter(
+													(link) =>
+														link.from === beat?.path &&
+														(link.key === "contracts.open" || link.key === "contracts.resolve"),
+												)
+												.map((link) => ({
+													key: `${link.key}:${link.to}`,
+													title: `${book.title(book.byPath.get(link.to))} · ${link.key === "contracts.open" ? "建立期待" : "回应期待"}`,
+													color: CONTRACT_MARK,
+													shape: "square" as const,
+												})),
+											// 只标锚到这一个 Beat 的报告；覆盖全书的设计审稿在故事轴上以区间表示，不在每行重复。
+											...(beat
+												? reviewsFor(book, reviews, beat.path)
+														.filter(
+															(report) =>
+																new Set(report.paths.map((path) => book.byPath.get(path)?.localId))
+																	.size === 1,
+														)
+														.map((report) => ({
+															key: `review:${report.id}`,
+															title: `审稿${verdictLabel(report.verdict)} · ${reviewCurrencyLabel(report.current)}`,
+															color: REVIEW_MARK,
+															shape: "tri" as const,
+														}))
+												: []),
+										];
+										const selected =
+											pageKind(page) === "artifact" &&
+											(page === beat?.path || (!book.independentChapters && page === text?.files[0]?.path));
+										const current = view.axisSelected === id;
+										return (
+											<Hint
+												side="right"
+												content={[
+													`${book.beatTitle(id)} · ${id}`,
+													!beat
+														? "故事目录里有这个情节，但找不到它的设计文件"
+														: text
 															? text.dirty
-																? "border-amber bg-white"
-																: book.currencyOf(id)?.state === "design-changed"
-																	? "border-amber bg-[linear-gradient(90deg,var(--amber)_50%,var(--background)_50%)]"
-																	: book.currencyOf(id)?.state === "unknown"
-																		? "border-muted-foreground bg-muted-foreground"
-																		: "border-success bg-success"
-															: "border-faint"
-													}`}
-												/>
-												<span className={`truncate text-[12.5px] ${beat ? "" : "text-faint"}`}>
-													{view.showIds ? id : book.beatTitle(id)}
-												</span>
-												<span className="flex items-center gap-[3px]">
-													{marks.map((mark) =>
-														mark.shape === "tri" ? (
-															<span
-																key={mark.key}
-																aria-hidden
-																className="tri"
-																style={{ borderBottomColor: mark.color }}
-															/>
-														) : (
-															<span
-																key={mark.key}
-																aria-hidden
-																className="block size-[7px] rounded-[2px]"
-																style={{ background: mark.color }}
-															/>
-														),
-													)}
-												</span>
-											</button>
-										</Hint>
-									);
-								})}
-						</div>
-					);
-				})}
-				{volumes.every((volume) => volume.beatIds.length === 0) && (
-					<p className="side-note">还没有情节。可以请 Agent 先做设计。</p>
+																? "正文有未提交修改"
+																: text.state === "design-changed"
+																	? "已有正文，设计已有更新"
+																	: text.state === "unknown"
+																		? "已提交正文，历史或当前设计无法解析，时效无法确认"
+																		: "已提交正文"
+															: "仅设计",
+													...marks.map((mark) => mark.title),
+												].join("\n")}
+												key={id}
+											>
+												<button
+													type="button"
+													className="beat-row"
+													data-on={selected}
+													data-cur={current}
+													aria-current={current ? "location" : undefined}
+													data-page={beat?.path}
+													onClick={() => beat && open(beat.path)}
+													aria-disabled={!beat || undefined}
+												>
+													<span className={`h-4 w-0.5 rounded-[1px] ${current ? "bg-primary" : ""}`} />
+													<span
+														className={`size-[7px] rounded-full border-[1.5px] ${
+															text
+																? text.dirty
+																	? "border-amber bg-white"
+																	: text.state === "design-changed"
+																		? "border-amber bg-[linear-gradient(90deg,var(--amber)_50%,var(--background)_50%)]"
+																		: text.state === "unknown"
+																			? "border-muted-foreground bg-muted-foreground"
+																			: "border-success bg-success"
+																: "border-faint"
+														}`}
+													/>
+													<span className={`truncate text-[12.5px] ${beat ? "" : "text-faint"}`}>
+														{view.showIds ? id : book.beatTitle(id)}
+													</span>
+													<span className="flex items-center gap-[3px]">
+														{marks.map((mark) =>
+															mark.shape === "tri" ? (
+																<span
+																	key={mark.key}
+																	aria-hidden
+																	className="tri"
+																	style={{ borderBottomColor: mark.color }}
+																/>
+															) : (
+																<span
+																	key={mark.key}
+																	aria-hidden
+																	className="block size-[7px] rounded-[2px]"
+																	style={{ background: mark.color }}
+																/>
+															),
+														)}
+													</span>
+												</button>
+											</Hint>
+										);
+									})}
+							</div>
+						);
+					})}
+				{!book.data.chapters && volumes.every((volume) => volume.beatIds.length === 0) && (
+					<p className="side-note">可以直接写正文、接入旧稿，或告诉 Agent 想写怎样的故事。</p>
 				)}
 				{book.data.derivedError && (
 					<p className="side-note text-amber">正文时效无法从版本历史派生：{book.data.derivedError}</p>
@@ -369,12 +434,7 @@ export function SourcesPane({ book, reviews, page, open }: PaneProps) {
 			</button>
 		</OverflowHint>
 	);
-	const Head = ({ label, note }: { label: string; note: string }) => (
-		<div className="group-head">
-			<span>{label}</span>
-			<span className="text-faint">{note}</span>
-		</div>
-	);
+
 	return (
 		<>
 			{/* 空工具行只为与其它侧栏对齐；创作意图就列在下面第一组，原来这里另有一个只开第一份意图的按钮。 */}

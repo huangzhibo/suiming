@@ -165,7 +165,14 @@ test("context compile 给 host 的输入按路径列出作品文件；review rec
 			review.systemPrompt.includes("不拿上面的标准把作品自己的写法判成缺陷"),
 			"作品依据优先进入 Reviewer 契约",
 		);
-		assert.deepEqual(review.review, { layer: "text", storyBeatIds: ["beat-0001"] });
+		assert.ok(review.review);
+		assert.match(review.review.inputDigest, /^[0-9a-f]{64}$/u);
+		assert.deepEqual(review.review, {
+			layer: "text",
+			textIds: ["beat-0001"],
+			storyBeatIds: ["beat-0001"],
+			inputDigest: review.review.inputDigest,
+		});
 		assert.ok(review.text.includes("# 当前 Design") && review.text.includes('"text/beat-0001.md"'));
 
 		const draft = {
@@ -184,6 +191,7 @@ test("context compile 给 host 的输入按路径列出作品文件；review rec
 			uncertainties: [],
 		};
 		const input = {
+			inputDigest: review.review.inputDigest,
 			draft,
 			layer: "text" as const,
 			scope: { kind: "selection" as const, storyBeatIds: ["beat-0001"] },
@@ -196,7 +204,7 @@ test("context compile 给 host 的输入按路径列出作品文件；review rec
 			"与 Agent 的审稿一样按 checkout 审，进版本后解析成首次提交的那一版",
 		);
 		assert.equal(composed.file.draft.verdict, "revise", "verdict 如实保留");
-		assert.deepEqual(composed.file.scope, { kind: "beats", storyBeatIds: ["beat-0001"] });
+		assert.deepEqual(composed.file.scope, { kind: "texts", textIds: ["beat-0001"] });
 
 		// 引文必须逐字出自被审文件；锚不到的路径与转述都被拒绝。
 		await assert.rejects(
@@ -437,8 +445,37 @@ test("host 自己读材料：source:read 分段 Context 带上一段笔记的位
 		);
 		await project.commitCheckout();
 		const review = await compileHostContext(project, "review:source:访谈");
-		assert.deepEqual(review.review, { layer: "source", sourceId: "访谈" });
+		assert.ok(review.review);
+		assert.match(review.review.inputDigest, /^[0-9a-f]{64}$/u);
+		assert.deepEqual(review.review, { layer: "source", sourceId: "访谈", inputDigest: review.review.inputDigest });
 		assert.ok(review.text.includes("黄盖在赤壁找到火船，先不公开。"), "Source Review 拿到 host 写的笔记");
 		assert.ok(review.text.includes("也没有听旧友的劝烧掉它"), "也拿到已提交的抽取");
+	});
+});
+
+test("host 只给编译时看过的正文和设计署名，无关修改不打断审稿", async () => {
+	await withProject(async (project, root) => {
+		await mkdir(join(root, "text"), { recursive: true });
+		const first = join(root, "text/beat-0001.md");
+		await writeFile(first, "渡船靠了岸。");
+		const reading = await compileHostContext(project, "review:text:beat-0001");
+		assert.ok(reading.review);
+		const input = {
+			layer: "text" as const,
+			scope: { kind: "selection" as const, storyBeatIds: ["beat-0001"] },
+			inputDigest: reading.review.inputDigest,
+			draft: { verdict: "pass", summary: "可读", findings: [], uncovered: [], uncertainties: [] },
+		};
+		await writeFile(join(root, "text/beat-0002.md"), "不相干的一段。");
+		await composeHostReview(project, input);
+		await assert.rejects(composeHostReview(project, { ...input, scope: { kind: "book" } }), {
+			code: "review_input_changed",
+		});
+		await writeFile(first, "换了一班船。");
+		await assert.rejects(composeHostReview(project, input), { code: "review_input_changed" });
+		await rm(first);
+		await assert.rejects(composeHostReview(project, input), { code: "review_input_changed" });
+		await writeFile(first, "渡船靠了岸。");
+		await composeHostReview(project, input);
 	});
 });

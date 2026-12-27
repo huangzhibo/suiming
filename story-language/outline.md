@@ -2,7 +2,7 @@
 
 ## 全书与顺序
 
-StoryOutline 用自然语言写出全书完整的因果设计。最后一个 StoryBeat 必须写清最终局面、主要代价和核心问题如何落地；不再维护独立结局摘要或 `book.yaml`。作者声明全书未完待续时例外，见下文 `open_ended`。
+StoryOutline 按因果与状态变化组织作者决定保留的情节。允许从原稿开始，只为需要跨章延续或检查的变化补设计。显式的章节顺序见 [StoryText](artifacts.md#阅读顺序)。规划完整故事时，最后一个 StoryBeat 要写清最终局面、主要代价和核心问题如何落地；不再维护独立结局摘要或 `book.yaml`。作者声明全书未完待续时例外，见下文 `open_ended`。
 
 `outline/story/index.yaml` 只定义 Volume 与 Beat 顺序：
 

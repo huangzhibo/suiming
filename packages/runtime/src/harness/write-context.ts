@@ -2,6 +2,7 @@ import {
 	type BoundDesign,
 	buildStateTimeline,
 	intentCoversBeat,
+	type ReadingChapter,
 	type StateAssignment,
 	type StoryBeat,
 	verifyStoryText,
@@ -9,7 +10,7 @@ import {
 import { beatDesign } from "../artifact/beat-design.js";
 import { bodyCharCount } from "../artifact/code-points.js";
 import { isTargetArtifactIdentity, targetArtifactIdentity } from "../artifact/identity.js";
-import { inspectStoryDesignCandidate } from "../artifact/story-design-validator.js";
+import { chaptersOf, inspectStoryDesignCandidate } from "../artifact/story-design-validator.js";
 import type { ArtifactCandidate, ArtifactIdentity, CandidateArtifact } from "../artifact/types.js";
 import { SuimingHarnessError } from "./errors.js";
 import { type WriterHost, writerSystemPrompt } from "./writing-methods.js";
@@ -22,7 +23,7 @@ const PRIOR_TEXT_EXPANSION = 2;
 const OUTGOING_BOUNDARY_CODE_POINTS = 600;
 
 export interface WriteContextTextSelection {
-	storyBeatId: string;
+	textId: string;
 	/** previous 连续向前扩展得到的为 continuous；refs.beat / 人物最近正文为 discontinuous。 */
 	continuity: "continuous" | "discontinuous";
 	reason: "refs.beat" | "refs.character" | "previous-expansion";
@@ -91,7 +92,7 @@ export function selectedStyleEvidence(
 	const beats = book.story.beats.filter((beat) => storyBeatIds.includes(beat.id));
 	const ids = new Set<string>();
 	for (const intent of book.intents)
-		if (beats.some((beat) => intentCoversBeat(intent, beat, ordinals)))
+		if (intent.target.kind === "book" || beats.some((beat) => intentCoversBeat(intent, beat, ordinals)))
 			for (const id of intent.styleRefs) ids.add(id);
 	return [...ids].flatMap((id) =>
 		candidate.artifacts.filter(
@@ -115,7 +116,8 @@ function refIds(beat: StoryBeat, kind: string): string[] {
  * 2026-10-19 试过在这里加前文的平均段长（动笔前给数，照篇幅的经验），留出 13 节平均段长 31 → 37 字，原作 53，仍在旧配置
  * 32–47 的波动里，按判定撤掉：段落偏短不是缺数字（写入结果早就给段长），是模型自己的写法倾向（docs/validation/2026-10-19-old-skills-audit）。
  */
-function lengthNote(text: string, beat: StoryBeat): string {
+function lengthNote(text: string, beat?: StoryBeat): string {
+	if (!beat) return `正文 ${bodyCharCount(text)} 字`;
 	return `正文 ${bodyCharCount(text)} 字，这一节的 Design ${bodyCharCount(beat.text)} 字`;
 }
 
@@ -124,54 +126,58 @@ function head(text: string, codePoints: number): string {
 	return points.length <= codePoints ? text : `${points.slice(0, codePoints).join("")}…`;
 }
 
-/**
- * 旧仓 design.md §5.3 的前文选取：先 refs.beat 对应正文，再为未覆盖的 refs.character 补最近一次更早正文，
- * 最后从 previous 向前扩展连续正文；按故事顺序去重，previous / current / next 不在其中。
- */
+/** writer 一次负责一节。交错编排时不替作者选章，也不把一节直接写成整章。 */
+function writerChapterIndex(order: readonly ReadingChapter[], id: string) {
+	const matching = order.filter((item) => item.beatIds.includes(id));
+	const chapter = matching[0];
+	if (!chapter || matching.length !== 1 || chapter.beatIds.length !== 1) {
+		throw new SuimingHarnessError(
+			"invalid_writer_scope",
+			`${id} 没有独立对应的一章。请按 text/index.yaml 中的实际章节直接试写或改稿，保留同章其他内容。`,
+		);
+	}
+	return order.indexOf(chapter);
+}
+
+/** 先找本节引用的情节、人物最近出现的原文，再补邻近前文。一律按读者看到的章序，去掉当前章与紧邻前章。 */
 function selectPriorTexts(
 	book: BoundDesign,
 	target: StoryBeat,
 	texts: ReadonlyMap<string, string>,
-	previous: StoryBeat | undefined,
+	order: readonly ReadingChapter[],
+	current: number,
 ): WriteContextTextSelection[] {
-	const beats = book.story.beats;
-	const byId = new Map(beats.map((beat) => [beat.id, beat]));
-	const excluded = new Set([target.id, previous?.id]);
+	const byId = new Map(book.story.beats.map((beat) => [beat.id, beat]));
+	const previous = order[current - 1];
+	const earlier = order.slice(0, Math.max(0, current - 1)).filter((item) => texts.has(item.id));
 	const selected = new Map<string, WriteContextTextSelection>();
-	const pick = (beat: StoryBeat | undefined, reason: WriteContextTextSelection["reason"]) => {
-		if (beat === undefined || excluded.has(beat.id) || selected.has(beat.id) || !texts.has(beat.id)) return;
-		if (beat.ordinal >= target.ordinal) return;
-		selected.set(beat.id, {
-			storyBeatId: beat.id,
+	const pick = (item: ReadingChapter, reason: WriteContextTextSelection["reason"]) => {
+		if (selected.has(item.id)) return;
+		selected.set(item.id, {
+			textId: item.id,
 			continuity: reason === "previous-expansion" ? "continuous" : "discontinuous",
 			reason,
 		});
 	};
-	for (const id of refIds(target, "beat")) pick(byId.get(id), "refs.beat");
-	const coveredCharacters = new Set<string>();
-	for (const id of selected.keys())
-		for (const character of refIds(byId.get(id) as StoryBeat, "character")) coveredCharacters.add(character);
-	if (previous !== undefined) for (const character of refIds(previous, "character")) coveredCharacters.add(character);
+	const refs = new Set(refIds(target, "beat"));
+	for (const item of earlier) if (item.beatIds.some((id) => refs.has(id))) pick(item, "refs.beat");
+	const hasCharacter = (item: ReadingChapter, character: string) =>
+		item.beatIds.some((id) => {
+			const beat = byId.get(id);
+			return beat !== undefined && refIds(beat, "character").includes(character);
+		});
 	for (const character of refIds(target, "character")) {
-		if (coveredCharacters.has(character)) continue;
-		const latest = [...beats]
-			.filter(
-				(beat) =>
-					beat.ordinal < target.ordinal && refIds(beat, "character").includes(character) && texts.has(beat.id),
-			)
-			.sort((left, right) => right.ordinal - left.ordinal)[0];
-		pick(latest, "refs.character");
+		if (previous && texts.has(previous.id) && hasCharacter(previous, character)) continue;
+		if (earlier.some((item) => selected.has(item.id) && hasCharacter(item, character))) continue;
+		const latest = earlier.findLast((item) => hasCharacter(item, character));
+		if (latest) pick(latest, "refs.character");
 	}
-	if (previous !== undefined) {
-		for (let step = 1; step <= PRIOR_TEXT_EXPANSION; step += 1) {
-			const beat = beats.find((item) => item.ordinal === previous.ordinal - step);
-			if (beat === undefined) break;
-			pick(beat, "previous-expansion");
-		}
+	for (let step = 1; step <= PRIOR_TEXT_EXPANSION; step++) {
+		const item = order[current - 1 - step];
+		if (!item || !texts.has(item.id)) break;
+		pick(item, "previous-expansion");
 	}
-	return [...selected.values()].sort(
-		(left, right) => (byId.get(left.storyBeatId)?.ordinal ?? 0) - (byId.get(right.storyBeatId)?.ordinal ?? 0),
-	);
+	return earlier.flatMap((item) => selected.get(item.id) ?? []);
 }
 
 /**
@@ -195,7 +201,8 @@ export function styleEvidenceFor(
  * 读者口径的评委用它判断「像不像这部书接着往下写」；Writer 的前文另按 refs 与人物选取，见 selectPriorTexts。
  */
 export function precedingStoryText(candidate: ArtifactCandidate, storyBeatId: string, codePoints: number): string {
-	const beats = inspectStoryDesignCandidate(candidate).design.story.beats;
+	const book = inspectStoryDesignCandidate(candidate).design;
+	const beats = book.story.beats;
 	const target = beats.find((beat) => beat.id === storyBeatId);
 	if (target === undefined)
 		throw new SuimingHarnessError(
@@ -205,8 +212,9 @@ export function precedingStoryText(candidate: ArtifactCandidate, storyBeatId: st
 	const texts = textArtifacts(candidate);
 	const parts: string[] = [];
 	let remaining = codePoints;
-	for (let ordinal = target.ordinal - 1; ordinal >= 0 && remaining > 0; ordinal -= 1) {
-		const beat = beats.find((item) => item.ordinal === ordinal);
+	const order = chaptersOf(candidate, book);
+	for (let ordinal = writerChapterIndex(order, target.id) - 1; ordinal >= 0 && remaining > 0; ordinal -= 1) {
+		const beat = order[ordinal];
 		const text = beat === undefined ? undefined : texts.get(beat.id)?.trim();
 		if (text === undefined || text.length === 0) break;
 		const points = Array.from(text);
@@ -244,8 +252,13 @@ export function compileWriteContext(
 	const read = beatDesign(book, target);
 	const volume = book.story.volumes.find((item) => item.id === target.volumeId);
 	const texts = textArtifacts(candidate);
-	const previous = beats.find((beat) => beat.ordinal === target.ordinal - 1);
-	const next = beats.find((beat) => beat.ordinal === target.ordinal + 1);
+	const order = chaptersOf(candidate, book);
+	const current = writerChapterIndex(order, target.id);
+	const textId = order[current]?.id as string;
+	const previous = order[current - 1];
+	const next = order[current + 1];
+	const singleBeat = (item?: ReadingChapter) =>
+		item?.beatIds.length === 1 ? beats.find((beat) => beat.id === item.beatIds[0]) : undefined;
 	const artifacts: ArtifactIdentity[] = [targetArtifactIdentity("story-beat", target.id)];
 	const sections: string[] = [];
 
@@ -343,14 +356,14 @@ export function compileWriteContext(
 	sections.push(intentLines.join("\n").trimEnd());
 
 	// 6. prior_story_text
-	const priorTexts = selectPriorTexts(book, target, texts, previous);
+	const priorTexts = selectPriorTexts(book, target, texts, order, current);
 	const prior: string[] = ["## prior_story_text"];
 	for (const selection of priorTexts) {
-		artifacts.push(targetArtifactIdentity("story-text", selection.storyBeatId));
-		const text = texts.get(selection.storyBeatId) ?? "";
-		const beat = beats.find((item) => item.id === selection.storyBeatId) as StoryBeat;
+		artifacts.push(targetArtifactIdentity("story-text", selection.textId));
+		const text = texts.get(selection.textId) ?? "";
+		const beat = singleBeat(order.find((item) => item.id === selection.textId));
 		prior.push(
-			`### text/${selection.storyBeatId}.md（${selection.continuity === "continuous" ? "与 previous 连续" : "非连续，只提供历史表达证据，不代表当前状态"}；来源 ${selection.reason}；${lengthNote(text, beat)}）`,
+			`### text/${selection.textId}.md（${selection.continuity === "continuous" ? "与 previous 连续" : "非连续，只提供历史表达证据，不代表当前状态"}；来源 ${selection.reason}；${lengthNote(text, beat)}）`,
 			text.trim(),
 			"",
 		);
@@ -378,45 +391,43 @@ export function compileWriteContext(
 	if (previous !== undefined && previousText !== undefined) {
 		artifacts.push(targetArtifactIdentity("story-text", previous.id));
 		immediate.push(
-			`### previous text/${previous.id}.md（直接续写表面；${lengthNote(previousText, previous)}）`,
+			`### previous text/${previous.id}.md（直接续写表面；${lengthNote(previousText, singleBeat(previous))}）`,
 			previousText.trim(),
 			"",
 		);
 	} else {
 		immediate.push(
-			previous === undefined
-				? "（这是第一个 Beat，没有 previous）"
-				: `（previous ${previous.id} 尚无正文；不阻止写作）`,
+			previous === undefined ? "（这是第一章，没有 previous）" : `（previous ${previous.id} 尚无正文；不阻止写作）`,
 			"",
 		);
 	}
-	const currentText = texts.get(target.id);
+	const currentText = texts.get(textId);
 	if (currentText !== undefined) {
-		artifacts.push(targetArtifactIdentity("story-text", target.id));
-		immediate.push(`### current text/${target.id}.md（待修正文）`, currentText.trim());
+		artifacts.push(targetArtifactIdentity("story-text", textId));
+		immediate.push(`### current text/${textId}.md（待修正文）`, currentText.trim());
 	} else {
-		immediate.push(`### current text/${target.id}.md`, "（尚无正文）");
+		immediate.push(`### current text/${textId}.md`, "（尚无正文）");
 	}
 	sections.push(immediate.join("\n").trimEnd());
 
 	return {
 		storyBeatId: target.id,
-		targetPath: `text/${target.id}.md`,
+		targetPath: `text/${textId}.md`,
 		systemPrompt: writerSystemPrompt(options.host ?? "engine"),
 		text: sections.join("\n\n"),
 		artifacts,
-		...(previous === undefined ? {} : { previousStoryBeatId: previous.id }),
-		...(next === undefined ? {} : { nextStoryBeatId: next.id }),
+		...(singleBeat(previous) ? { previousStoryBeatId: previous?.beatIds[0] as string } : {}),
+		...(singleBeat(next) ? { nextStoryBeatId: next?.beatIds[0] as string } : {}),
 		priorTexts,
 		hasCurrentText: currentText !== undefined,
 	};
 }
 
 /**
- * 单个 Beat 的确定性正文检查：文件存在且非空，Design 仍可绑定；
- * 覆盖该 Beat 的 exact Intent 在范围正文齐全时逐字核对。
+ * 单章的确定性正文检查：文件存在且非空，Design 仍可绑定；
+ * 覆盖该章 的 exact Intent 在范围正文齐全时逐字核对。
  */
-export function checkStoryText(candidate: ArtifactCandidate, storyBeatId: string): StoryTextCheck {
+export function checkStoryText(candidate: ArtifactCandidate, textId: string): StoryTextCheck {
 	let book: BoundDesign;
 	try {
 		book = inspectStoryDesignCandidate(candidate).design;
@@ -428,15 +439,15 @@ export function checkStoryText(candidate: ArtifactCandidate, storyBeatId: string
 		};
 	}
 	const texts = textArtifacts(candidate);
-	const documents = [...texts.entries()].map(([id, text]) => ({ storyBeatId: id, text }));
+	const documents = [...texts.entries()].map(([id, text]) => ({ textId: id, text }));
 	const failures: string[] = [];
-	let perBeat: ReturnType<typeof verifyStoryText>;
+	let checked: ReturnType<typeof verifyStoryText>;
 	try {
-		perBeat = verifyStoryText(book.story, book.intents, documents, storyBeatId);
+		checked = verifyStoryText(book.story, book.intents, documents, textId, chaptersOf(candidate, book));
 	} catch (error) {
 		return { passed: false, codePoints: 0, failures: [error instanceof Error ? error.message : String(error)] };
 	}
-	failures.push(...perBeat.failures.map((failure) => `${failure.code}: ${failure.message}`));
-	const codePoints = Array.from(texts.get(storyBeatId) ?? "").length;
+	failures.push(...checked.failures.map((failure) => `${failure.code}: ${failure.message}`));
+	const codePoints = Array.from(texts.get(textId) ?? "").length;
 	return { passed: failures.length === 0, codePoints, failures };
 }

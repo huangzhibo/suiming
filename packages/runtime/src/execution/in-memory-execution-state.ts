@@ -1,4 +1,4 @@
-import type { SessionGoal } from "@suiming/sdk";
+import type { GoalAction, SessionGoal } from "@suiming/sdk";
 import { canonicalJson, sha256Hex } from "@suiming/story";
 import type { ModelBindingSnapshot } from "../model/model-gateway.js";
 import { ExecutionStateError } from "./errors.js";
@@ -42,6 +42,25 @@ export interface CreateSessionInput {
 	model?: ModelBindingSnapshot;
 	discuss?: boolean;
 	baseRevisionId?: string;
+}
+
+export function initialSession(input: Omit<CreateSessionInput, "commandId">, timestamp: string): SessionRecord {
+	const id = nonempty(input.id, "session.id");
+	return {
+		id,
+		projectId: nonempty(input.projectId, "session.projectId"),
+		kind: input.kind ?? "agent",
+		status: "idle",
+		...(input.model === undefined ? {} : { model: clone(input.model) }),
+		...(input.discuss === undefined ? {} : { discuss: input.discuss }),
+		turn: 0,
+		...(input.baseRevisionId === undefined
+			? {}
+			: { baseRevisionId: nonempty(input.baseRevisionId, "session.baseRevisionId") }),
+		createdAt: timestamp,
+		updatedAt: timestamp,
+		version: 1,
+	};
 }
 
 export interface StartTurnInput {
@@ -222,22 +241,7 @@ export class InMemoryExecutionState {
 		return this.#execute(input.commandId, input, () => {
 			const id = nonempty(input.id, "session.id");
 			if (this.#sessions.has(id)) throw new ExecutionStateError("execution_conflict", `Session exists: ${id}`);
-			const timestamp = this.#timestamp();
-			const record: SessionRecord = {
-				id,
-				projectId: nonempty(input.projectId, "session.projectId"),
-				kind: input.kind ?? "agent",
-				status: "idle",
-				...(input.model === undefined ? {} : { model: clone(input.model) }),
-				...(input.discuss === undefined ? {} : { discuss: input.discuss }),
-				turn: 0,
-				...(input.baseRevisionId === undefined
-					? {}
-					: { baseRevisionId: nonempty(input.baseRevisionId, "session.baseRevisionId") }),
-				createdAt: timestamp,
-				updatedAt: timestamp,
-				version: 1,
-			};
+			const record = initialSession(input, this.#timestamp());
 			this.#remember("session", id);
 			this.#sessions.set(id, record);
 			return clone(record);
@@ -292,7 +296,7 @@ export class InMemoryExecutionState {
 		sessionId: string,
 		checkpointRef: ExecutionResultReference,
 		inboxSequence?: number,
-	): SessionRecord {
+	) {
 		return this.#execute(
 			commandId,
 			{ commandId, sessionId, checkpointRef, inboxSequence: inboxSequence ?? null },
@@ -304,7 +308,7 @@ export class InMemoryExecutionState {
 				if (inboxSequence !== undefined)
 					session.inboxSequence = nonnegative(inboxSequence, "session.inboxSequence");
 				touch(session, this.#timestamp());
-				return clone(session);
+				return { id: session.id, version: session.version };
 			},
 		);
 	}
@@ -313,47 +317,65 @@ export class InMemoryExecutionState {
 	 * 设定、改状态或清除目标（ADR-0038）。不查 session 状态：作者只在 idle 时改，跑着时只有持有 turn 的进程改
 	 * （update_goal 工具），由调用方保证；跨进程靠写入时的版本核对挡住。
 	 */
-	setSessionGoal(commandId: string, sessionId: string, goal: SessionGoal | undefined): SessionRecord {
+	setSessionGoal(commandId: string, sessionId: string, goal: SessionGoal | undefined) {
 		return this.#execute(commandId, { commandId, sessionId, goal: goal ?? null }, () => {
 			const session = this.#requireSession(sessionId);
 			if (goal === undefined) delete session.goal;
 			else session.goal = { ...goal, objective: nonempty(goal.objective, "goal.objective") };
 			touch(session, this.#timestamp());
-			return clone(session);
+			return { id: session.id, version: session.version };
 		});
 	}
 
+	/** 只有首次确认才执行变更并允许驱动续跑。指纹使用作者的动作，不包含派生出的时间和目标状态。 */
+	actOnGoal(
+		input: { commandId: string; sessionId: string; action: GoalAction },
+		change: (current: Readonly<SessionRecord>) => SessionGoal | undefined,
+	): boolean {
+		let accepted = false;
+		this.#execute(input.commandId, input, () => {
+			const session = this.#requireSession(input.sessionId);
+			const next = change(session);
+			if (next === undefined) delete session.goal;
+			else session.goal = next;
+			touch(session, this.#timestamp());
+			accepted = true;
+			return { id: session.id, version: session.version };
+		});
+		return accepted;
+	}
+
 	/** 阶段提交后推进 session 的已提交基线。 */
-	advanceSessionRevision(commandId: string, sessionId: string, expected: string, next: string): SessionRecord {
+	advanceSessionRevision(commandId: string, sessionId: string, expected: string, next: string) {
 		return this.#execute(commandId, { commandId, sessionId, expected, next }, () => {
 			const session = this.#requireSession(sessionId);
 			if (session.status !== "running" || session.baseRevisionId !== expected)
 				throw new ExecutionStateError("revision_conflict", "session 的提交基线已变化");
 			session.baseRevisionId = nonempty(next, "session.baseRevisionId");
 			touch(session, this.#timestamp());
-			return clone(session);
+			return { id: session.id, version: session.version };
 		});
 	}
 
 	/** 根 loop 的一次模型调用：只推进 session 的累计。 */
-	recordSessionUsage(input: RecordUsageInput & { sessionId: string }): SessionRecord {
+	recordSessionUsage(input: RecordUsageInput & { sessionId: string }) {
 		return this.#execute(input.commandId, input, () => {
 			const session = this.#requireSession(input.sessionId);
 			if (session.status !== "running")
 				throw new ExecutionStateError("invalid_execution_transition", `Session ${session.id} 没有在跑的 turn`);
 			session.usage = addModelUsage(session.usage, usage(input.usage));
 			touch(session, this.#timestamp());
-			return clone(session);
+			return { id: session.id, version: session.version, usage: clone(session.usage) };
 		});
 	}
 
 	/** 脚本驱动的 session（rank）的结果。 */
-	recordSessionResult(commandId: string, sessionId: string, result: ExecutionResultReference): SessionRecord {
+	recordSessionResult(commandId: string, sessionId: string, result: ExecutionResultReference) {
 		return this.#execute(commandId, { commandId, sessionId, result }, () => {
 			const session = this.#requireSession(sessionId);
 			session.result = resultReference(result);
 			touch(session, this.#timestamp());
-			return clone(session);
+			return { id: session.id, version: session.version };
 		});
 	}
 
@@ -426,19 +448,19 @@ export class InMemoryExecutionState {
 		});
 	}
 
-	recordTaskCheckpoint(commandId: string, taskId: string, checkpointRef: ExecutionResultReference): TaskRecord {
+	recordTaskCheckpoint(commandId: string, taskId: string, checkpointRef: ExecutionResultReference) {
 		return this.#execute(commandId, { commandId, taskId, checkpointRef }, () => {
 			const task = this.#requireTask(taskId);
 			if (task.status !== "running")
 				throw new ExecutionStateError("invalid_execution_transition", `Task is not running: ${task.id}`);
 			task.checkpointRef = resultReference(checkpointRef);
 			touch(task, this.#timestamp());
-			return clone(task);
+			return { id: task.id, version: task.version, sessionId: task.sessionId };
 		});
 	}
 
 	/** 子任务的一次模型调用：Task 与 session 的累计同时推进。 */
-	recordTaskUsage(input: RecordUsageInput & { taskId: string }): TaskRecord {
+	recordTaskUsage(input: RecordUsageInput & { taskId: string }) {
 		return this.#execute(input.commandId, input, () => {
 			const task = this.#requireTask(input.taskId);
 			if (task.status !== "running")
@@ -450,7 +472,7 @@ export class InMemoryExecutionState {
 			session.usage = addModelUsage(session.usage, delta);
 			touch(task, timestamp);
 			touch(session, timestamp);
-			return clone(task);
+			return { id: task.id, version: task.version, usage: clone(task.usage), sessionId: task.sessionId };
 		});
 	}
 
@@ -541,6 +563,8 @@ export class InMemoryExecutionState {
 					`Command ${commandId} was already used with different input`,
 				);
 			}
+			if (existing.result && typeof existing.result === "object" && "deletedSessionId" in existing.result)
+				throw new ExecutionStateError("execution_not_found", "这段对话已删除");
 			return clone(existing.result) as T;
 		}
 		this.#undo = new Map();

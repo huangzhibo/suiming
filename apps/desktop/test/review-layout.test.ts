@@ -30,7 +30,7 @@ test("审稿长意见：单条不重复目录，多条可预览和切换，窄�
 	for (const count of [0, 1, 12]) {
 		const review = composeReviewFile(candidate, {
 			layer: "text",
-			scope: { kind: "beats", storyBeatIds: ["beat-0001"] },
+			scope: { kind: "texts", textIds: ["beat-0001"] },
 			revision,
 			draft: {
 				verdict: count ? "revise" : "pass",

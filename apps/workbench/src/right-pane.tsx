@@ -120,7 +120,14 @@ export function EvidencePane({
 			<Tools>{null}</Tools>
 			<div className="min-h-0 flex-1 overflow-auto px-3.5 pt-4 pb-5">
 				<Cap>正文时效</Cap>
-				<p className="mb-3.5 text-xs leading-[1.7] text-ink-2">{book.currencySummary()}</p>
+				<p className="mb-1 text-xs leading-[1.7] text-ink-2">{book.currencySummary()}</p>
+				<p className="mb-3.5 text-xs leading-[1.7] text-muted-foreground">
+					{book.revisionLabel(book.data.revisionId)} ·{" "}
+					{book.data.readiness?.publishable
+						? "可生成发布稿，是否发布由你决定"
+						: (book.data.readiness?.blocker ?? book.data.derivedError ?? "发布条件尚未核对")}
+					{book.data.dirty && "。未采用的修改不计入这次核对。"}
+				</p>
 				{reports.length > 0 && (
 					<>
 						<Cap>审稿依据</Cap>

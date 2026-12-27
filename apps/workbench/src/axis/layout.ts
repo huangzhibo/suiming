@@ -119,8 +119,7 @@ export interface AxisModel {
 export function axisModel(book: Book, reviews: ReviewReport[]): AxisModel {
 	const beats: AxisBeat[] = book.order.map((id, ordinal) => {
 		const beat = book.beat(id);
-		const text = book.text(id);
-		const currency = book.currencyOf(id);
+		const text = book.proseForBeat(id);
 		return {
 			id,
 			ordinal,
@@ -128,15 +127,15 @@ export function axisModel(book: Book, reviews: ReviewReport[]): AxisModel {
 			title: book.beatTitle(id),
 			path: beat?.path ?? "",
 			text: text
-				? currency?.state === "design-changed"
+				? text.state === "design-changed"
 					? "incompatible"
 					: text.dirty
 						? "candidate"
-						: currency?.state === "unknown"
+						: text.state === "unknown"
 							? "unknown"
 							: "committed"
 				: "none",
-			textPath: text?.path,
+			textPath: text?.files.length === 1 ? text.files[0]?.path : undefined,
 			dirty: !!(beat?.dirty || text?.dirty),
 		};
 	});

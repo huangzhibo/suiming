@@ -1,3 +1,5 @@
+import { previewChangeInputSchema } from "@suiming/sdk";
+import { Value } from "typebox/value";
 import { CheckpointArchive } from "./checkpoint-archive.js";
 import type { LoopCheckpoint } from "./loop.js";
 
@@ -8,6 +10,14 @@ export interface ActionDetail {
 	output?: string;
 	isError: boolean;
 	truncated: boolean;
+}
+
+/** 作者点击和 Agent 应作者要求采用同一项试写，共用作品回执。 */
+export const proposalCommandId = (sessionId: string, actionId: string) => `${sessionId}:adopt:${actionId}`;
+
+export function checkedProposal(detail: ActionDetail | undefined) {
+	if (detail?.tool !== "preview_change" || detail.output === undefined || detail.isError) return undefined;
+	return Value.Check(previewChangeInputSchema, detail.input) ? detail.input : undefined;
 }
 
 /** 一次最多给这么多码点；斗破 120 章那次对话里最长的工具结果约 4 万字。 */
@@ -24,8 +34,8 @@ export class ActionDetailReader {
 	readonly #objects: { readExecutionObject(id: string): Promise<{ bytes: Uint8Array }> };
 	readonly #checkpoints = new Map<string, Promise<Uint8Array>>();
 
-	constructor(objects: ConstructorParameters<typeof CheckpointArchive>[0]) {
-		this.#archive = new CheckpointArchive(objects);
+	constructor(objects: ConstructorParameters<typeof CheckpointArchive>[0], archive = new CheckpointArchive(objects)) {
+		this.#archive = archive;
 		this.#objects = objects;
 	}
 

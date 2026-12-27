@@ -27,6 +27,32 @@ export interface SqliteLocalStoreOptions {
 	now?: () => Date;
 }
 
+export interface InboxMessage {
+	sessionId: string;
+	text: string;
+	commandId?: string;
+	fingerprintInput?: unknown;
+}
+export interface InboxAcceptance {
+	sequence: number;
+	replayed: boolean;
+	previous?: SessionRecord;
+	updated?: SessionRecord;
+}
+
+function inboxFingerprint(message: InboxMessage): string {
+	return sha256Buffer(
+		new TextEncoder().encode(
+			canonicalJson({
+				operation: "send",
+				sessionId: message.sessionId,
+				text: message.text,
+				input: message.fingerprintInput ?? null,
+			}),
+		),
+	);
+}
+
 export interface LocalProjectRecord {
 	id: string;
 	checkoutPath: string;
@@ -237,17 +263,21 @@ export class SqliteLocalStore {
 			const record = item.record as SessionRecord;
 			// 只拦有活着的进程来驱动的 turn。
 			if (record.status !== "running" || record.lease === undefined || !leaseHolderAlive(record.lease)) continue;
-			const rows = this.#database
-				.prepare("SELECT data_json FROM sessions WHERE project_id = ? AND status = 'running' AND id <> ?")
-				.all(record.projectId, record.id) as { data_json: string }[];
-			for (const row of rows) {
-				const other = json<SessionRecord>(row.data_json, "sessions");
-				if (other.lease === undefined || !leaseHolderAlive(other.lease)) continue;
-				throw new ArtifactError(
-					"session_running",
-					`session ${other.id} 正在跑（桌面或另一个 suim）；一个作品同时只跑一个 turn，等它结束或在那边停下`,
-				);
-			}
+			this.#assertFree(record.projectId, record.id);
+		}
+	}
+
+	#assertFree(projectId: string, sessionId: string): void {
+		const rows = this.#database
+			.prepare("SELECT data_json FROM sessions WHERE project_id = ? AND status = 'running' AND id <> ?")
+			.all(projectId, sessionId) as { data_json: string }[];
+		for (const row of rows) {
+			const other = json<SessionRecord>(row.data_json, "sessions");
+			if (other.lease === undefined || !leaseHolderAlive(other.lease)) continue;
+			throw new ArtifactError(
+				"session_running",
+				`session ${other.id} 正在跑（桌面或另一个 suim）；一个作品同时只跑一个 turn，等它结束或在那边停下`,
+			);
 		}
 	}
 
@@ -331,6 +361,11 @@ export class SqliteLocalStore {
 	}
 
 	#deleteSessionRows(id: string): void {
+		// 包括旧版会话和任务的完整回执。保留命令指纹，迟到的重发不能重新创建已删除的对话。
+		this.#database
+			.prepare(`UPDATE execution_command_receipts SET result_json = json_object('deletedSessionId', ?)
+			WHERE json_extract(result_json, '$.id') = ? OR json_extract(result_json, '$.sessionId') = ?`)
+			.run(id, id, id);
 		this.#database.prepare("DELETE FROM session_events WHERE session_id = ?").run(id);
 		this.#database.prepare("DELETE FROM session_inbox WHERE session_id = ?").run(id);
 		this.#database.prepare("DELETE FROM tasks WHERE session_id = ?").run(id);
@@ -631,28 +666,47 @@ export class SqliteLocalStore {
 	 * running 排队、idle 由调用方开 turn。
 	 */
 	queueInbox(sessionId: string, text: string, commandId?: string, fingerprintInput?: unknown): { sequence: number } {
-		const value = nonempty(text, "inbox.text");
-		// 同一 commandId 换了文本或随行输入（如模型选择）都是冲突，不能静默按原回执放行。
-		const fingerprint = sha256Buffer(
-			new TextEncoder().encode(
-				canonicalJson({ operation: "send", sessionId, text: value, input: fingerprintInput ?? null }),
-			),
-		);
+		const { sequence } = this.acceptMessage({
+			sessionId,
+			text,
+			...(commandId === undefined ? {} : { commandId }),
+			fingerprintInput,
+		});
+		return { sequence };
+	}
+
+	/** 预检和写事务使用同一指纹。重发不再依赖模型可用性、对话当前状态或本机时间。 */
+	inboxReceipt(message: InboxMessage): number | undefined {
+		if (message.commandId === undefined) return undefined;
+		const receipt = this.readCommandReceipt(message.commandId);
+		if (!receipt) return undefined;
+		if (receipt.fingerprint !== inboxFingerprint(message))
+			throw new ArtifactError("command_conflict", "同一消息的文字、目标、讨论或模型选择不一致");
+		return (receipt.result as { sequence: number }).sequence;
+	}
+
+	/** BEGIN IMMEDIATE 之后才读取目标与对话版本。prepare 只负责空闲时的变更，运行中的插话只入队。 */
+	acceptMessage(
+		message: InboxMessage,
+		prepare?: (current: SessionRecord | undefined) => SessionRecord | undefined,
+	): InboxAcceptance {
+		const { sessionId, commandId } = message;
+		const value = nonempty(message.text, "inbox.text");
 		return this.#transaction(() => {
-			if (commandId !== undefined) {
-				const receipt = this.#database
-					.prepare("SELECT fingerprint, result_json FROM execution_command_receipts WHERE command_id = ?")
-					.get(commandId) as { fingerprint: string; result_json: string } | undefined;
-				if (receipt) {
-					if (receipt.fingerprint !== fingerprint)
-						throw new ArtifactError("command_conflict", "重复命令的消息内容不一致");
-					return json<{ sequence: number }>(receipt.result_json, "send receipt");
-				}
-			}
+			const replay = this.inboxReceipt(message);
+			if (replay !== undefined) return { sequence: replay, replayed: true };
 			const row = this.#database.prepare("SELECT data_json FROM sessions WHERE id = ?").get(sessionId) as
 				| { data_json: string }
 				| undefined;
-			if (!row) throw new ArtifactError("execution_not_found", `Session not found: ${sessionId}`);
+			const previous = row === undefined ? undefined : json<SessionRecord>(row.data_json, "sessions");
+			const updated = prepare?.(previous);
+			const target = updated ?? previous;
+			if (prepare && target?.status === "idle") this.#assertFree(target.projectId, target.id);
+			if (updated) {
+				if (updated.id !== sessionId || updated.status !== "idle" || previous?.status === "running")
+					throw new ArtifactError("invalid_execution_transition", "Inbox cannot replace a running session");
+				this.#upsertEntity("session", updated, previous?.version, false);
+			} else if (!previous) throw new ArtifactError("execution_not_found", `Session not found: ${sessionId}`);
 			const last = this.#database
 				.prepare("SELECT COALESCE(MAX(sequence), 0) AS last FROM session_inbox WHERE session_id = ?")
 				.get(sessionId) as { last: number };
@@ -661,12 +715,8 @@ export class SqliteLocalStore {
 				.prepare("INSERT INTO session_inbox (session_id, sequence, text, queued_at) VALUES (?, ?, ?, ?)")
 				.run(sessionId, sequence, value, this.#timestamp());
 			if (commandId !== undefined)
-				this.#database
-					.prepare(
-						"INSERT INTO execution_command_receipts (command_id, fingerprint, result_json) VALUES (?, ?, ?)",
-					)
-					.run(commandId, fingerprint, JSON.stringify({ sequence }));
-			return { sequence };
+				this.#insertReceipt({ commandId, fingerprint: inboxFingerprint(message), result: { sequence } });
+			return { sequence, replayed: false, ...(previous ? { previous } : {}), ...(updated ? { updated } : {}) };
 		});
 	}
 

@@ -2,28 +2,29 @@ import { sha256Hex } from "./canonical.js";
 import { SuimError } from "./errors.js";
 import { normalizeExactText } from "./intent-exact.js";
 import type { CreativeIntent } from "./parse-book.js";
+import { type ReadingChapter, readingOrder } from "./reading-order.js";
 import type { StoryBeat, StoryOutline } from "./story-outline.js";
 
 export interface StoryTextDocument {
-	storyBeatId: string;
+	textId: string;
 	text: string;
 }
 
 export interface StoryTextFile {
-	storyBeatId: string;
+	textId: string;
 	sha256: string;
 	codePoints: number;
 }
 
 export interface StoryTextVerificationFailure {
-	storyBeatId: string;
+	textId: string;
 	code: "missing_text" | "empty_text" | "orphan_text" | "exact_intent_missing";
 	message: string;
 }
 
 export interface StoryTextVerificationResult {
 	passed: boolean;
-	checkedStoryBeatIds: string[];
+	checkedTextIds: string[];
 	files: StoryTextFile[];
 	failures: StoryTextVerificationFailure[];
 }
@@ -43,87 +44,89 @@ export function intentCoversBeat(
 	return from !== undefined && to !== undefined && beat.ordinal >= from && beat.ordinal <= to;
 }
 
-/**
- * exact Intent 的逐字核对：范围内的正文拼起来，每段逐字要求都要出现。`only` 给定时只核对覆盖那一节、且范围正文
- * 已经齐全的 Intent（单节检查不该因为别的节还没写而报错），失败记在那一节上。
- */
-function exactIntentFailures(
+/** 未写完时也能判断已经落过笔的逐字要求。缺章隔开前后文，不能跨缺口拼出一句话。 */
+export function* exactTextChecks(
 	story: StoryOutline,
 	intents: readonly CreativeIntent[],
-	textByStoryBeatId: ReadonlyMap<string, string>,
-	only?: StoryBeat,
-): StoryTextVerificationFailure[] {
+	texts: ReadonlyMap<string, string>,
+	order: readonly ReadingChapter[],
+) {
 	const ordinals = new Map(story.beats.map((beat) => [beat.id, beat.ordinal]));
-	const failures: StoryTextVerificationFailure[] = [];
 	for (const intent of intents) {
-		if (intent.exactFragments.length === 0) continue;
-		const range = story.beats.filter((beat) => intentCoversBeat(intent, beat, ordinals));
-		if (range.length === 0) continue;
-		if (only !== undefined) {
-			if (!range.includes(only) || !range.every((beat) => textByStoryBeatId.has(beat.id))) continue;
+		if (!intent.exactFragments.length) continue;
+		const beats = new Set(
+			story.beats.filter((beat) => intentCoversBeat(intent, beat, ordinals)).map((beat) => beat.id),
+		);
+		const range =
+			intent.target.kind === "book" ? order : order.filter((item) => item.beatIds.some((id) => beats.has(id)));
+		const segments: string[] = [""];
+		for (const item of range) {
+			const text = texts.get(item.id);
+			if (!text?.trim()) segments.push("");
+			else segments[segments.length - 1] += text;
 		}
-		const normalizedTarget = normalizeExactText(range.map((beat) => textByStoryBeatId.get(beat.id) ?? "").join(""));
+		const visible = segments.map(normalizeExactText);
 		for (const [index, fragment] of intent.exactFragments.entries()) {
-			if (normalizedTarget.includes(normalizeExactText(fragment))) continue;
-			failures.push({
-				storyBeatId: only?.id ?? (range[0] as StoryBeat).id,
-				code: "exact_intent_missing",
-				message: `${intent.id} 的第 ${index + 1} 段逐字要求没有出现在目标正文范围里`,
-			});
+			yield {
+				intentId: intent.id,
+				fragment,
+				index,
+				range,
+				complete: segments.length === 1,
+				present: visible.some((text) => text.includes(normalizeExactText(fragment))),
+			};
 		}
 	}
-	return failures;
 }
 
+/** 逐字要求按阅读顺序在覆盖到的原文核对。缺稿时不把尚未兑现误报为已违反。 */
 export function verifyStoryText(
 	story: StoryOutline,
 	intents: readonly CreativeIntent[],
 	documents: readonly StoryTextDocument[],
-	storyBeatId?: string,
+	textId?: string,
+	order: readonly ReadingChapter[] = readingOrder(story),
 ): StoryTextVerificationResult {
-	const selected = storyBeatId === undefined ? story.beats : story.beats.filter((beat) => beat.id === storyBeatId);
-	if (storyBeatId !== undefined && selected.length === 0) {
-		throw new SuimError("story_beat_not_found", `StoryBeat not found: ${storyBeatId}`);
-	}
-	const textByStoryBeatId = new Map<string, string>();
-	for (const document of documents) {
-		if (textByStoryBeatId.has(document.storyBeatId)) {
-			throw new SuimError("duplicate_story_text", `Duplicate StoryText for ${document.storyBeatId}`);
-		}
-		textByStoryBeatId.set(document.storyBeatId, document.text);
+	const selected = textId === undefined ? order : order.filter((item) => item.id === textId);
+	if (textId !== undefined && !selected.length)
+		throw new SuimError("story_text_not_found", `正文目录中没有 ${textId}`);
+	const texts = new Map<string, string>();
+	for (const doc of documents) {
+		if (texts.has(doc.textId)) throw new SuimError("duplicate_story_text", `Duplicate StoryText for ${doc.textId}`);
+		texts.set(doc.textId, doc.text);
 	}
 	const failures: StoryTextVerificationFailure[] = [];
-	for (const beat of selected) {
-		const text = textByStoryBeatId.get(beat.id);
-		if (text === undefined) {
-			failures.push({ storyBeatId: beat.id, code: "missing_text", message: `还没有正文 text/${beat.id}.md` });
-		} else if (text.trim().length === 0) {
-			failures.push({ storyBeatId: beat.id, code: "empty_text", message: `text/${beat.id}.md 是空的` });
-		}
+	for (const { id } of selected) {
+		const text = texts.get(id);
+		if (text === undefined) failures.push({ textId: id, code: "missing_text", message: `还没有正文 text/${id}.md` });
+		else if (!text.trim()) failures.push({ textId: id, code: "empty_text", message: `text/${id}.md 是空的` });
 	}
-	if (storyBeatId === undefined) {
-		const known = new Set(story.beats.map((beat) => beat.id));
-		for (const document of documents) {
-			if (known.has(document.storyBeatId)) continue;
-			failures.push({
-				storyBeatId: document.storyBeatId,
-				code: "orphan_text",
-				message: `text/${document.storyBeatId}.md 没有对应到恰好一个 StoryBeat`,
-			});
-		}
-		if (!failures.some((failure) => failure.code === "missing_text" || failure.code === "empty_text")) {
-			failures.push(...exactIntentFailures(story, intents, textByStoryBeatId));
-		}
-	} else if (failures.length === 0) {
-		failures.push(...exactIntentFailures(story, intents, textByStoryBeatId, selected[0]));
+	if (textId === undefined) {
+		const known = new Set(order.map((item) => item.id));
+		for (const doc of documents)
+			if (!known.has(doc.textId))
+				failures.push({
+					textId: doc.textId,
+					code: "orphan_text",
+					message: `text/${doc.textId}.md 不在阅读顺序里。请把它列入 text/index.yaml，或用对应的 StoryBeat 命名。`,
+				});
+	}
+	for (const { intentId, index, range, complete, present } of exactTextChecks(story, intents, texts, order)) {
+		if (!complete || present || !order[0]) continue;
+		if (textId !== undefined && !range.some((item) => item.id === textId)) continue;
+		failures.push({
+			textId: textId ?? range[0]?.id ?? order[0].id,
+			code: "exact_intent_missing",
+			message: `${intentId} 的第 ${index + 1} 段逐字要求没有出现在目标正文范围里`,
+		});
 	}
 	return {
 		passed: failures.length === 0,
-		checkedStoryBeatIds: selected.map((beat) => beat.id),
-		files: documents.map((document) => ({
-			storyBeatId: document.storyBeatId,
-			sha256: sha256Hex(document.text),
-			codePoints: [...document.text].length,
+		checkedTextIds: selected.map((item) => item.id),
+		files: documents.map((doc) => ({
+			textId: doc.textId,
+			sha256: sha256Hex(doc.text),
+			codePoints: Array.from(doc.text).length,
 		})),
 		failures,
 	};

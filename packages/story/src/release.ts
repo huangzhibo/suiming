@@ -1,4 +1,4 @@
-import { type Static, Type } from "typebox";
+import { type Static, type TProperties, Type } from "typebox";
 import { Value } from "typebox/value";
 import { stringify } from "yaml";
 import { STORY_BEAT_ID_PATTERN } from "./book-patterns.js";
@@ -6,18 +6,34 @@ import { SHA256_PATTERN } from "./book-schema.js";
 import { sha256Hex } from "./canonical.js";
 import { schemaDiagnostics } from "./diagnostics.js";
 import { formatDiagnostic, SuimError } from "./errors.js";
+import { CHAPTER_ID_PATTERN, TEXT_ID_PATTERN } from "./reading-order.js";
 import { REVIEW_ID_PATTERN } from "./review-file.js";
 
-const ReleaseSpanWireSchema = Type.Object(
-	{
-		story_beat_id: Type.String({ pattern: STORY_BEAT_ID_PATTERN }),
-		source_start: Type.Integer({ minimum: 0 }),
-		source_end: Type.Integer({ minimum: 1 }),
-		chapter_start: Type.Integer({ minimum: 0 }),
-		chapter_end: Type.Integer({ minimum: 1 }),
-	},
-	{ additionalProperties: false },
-);
+// 两种都是对实际原文文件的引用。已有的按 Beat 写成的版本保持原有寻址方式。
+function withTextRef<T extends TProperties>(fields: T) {
+	return Type.Union([
+		Type.Object(
+			{ ...fields, story_beat_id: Type.String({ pattern: STORY_BEAT_ID_PATTERN }) },
+			{ additionalProperties: false },
+		),
+		Type.Object(
+			{ ...fields, chapter_id: Type.String({ pattern: CHAPTER_ID_PATTERN }) },
+			{ additionalProperties: false },
+		),
+	]);
+}
+function textRef(textId: string) {
+	return textId.startsWith("chapter-") ? { chapter_id: textId } : { story_beat_id: textId };
+}
+function refId(ref: { chapter_id: string } | { story_beat_id: string }) {
+	return "chapter_id" in ref ? ref.chapter_id : ref.story_beat_id;
+}
+const ReleaseSpanWireSchema = withTextRef({
+	source_start: Type.Integer({ minimum: 0 }),
+	source_end: Type.Integer({ minimum: 1 }),
+	chapter_start: Type.Integer({ minimum: 0 }),
+	chapter_end: Type.Integer({ minimum: 1 }),
+});
 
 export const ReleaseManifestWireSchema = Type.Object(
 	{
@@ -26,16 +42,7 @@ export const ReleaseManifestWireSchema = Type.Object(
 		revision: Type.String({ minLength: 1 }),
 		/** 绑定的全书正文审稿：`review/<id>.md` 的 id。 */
 		story_text_review: Type.Optional(Type.String({ pattern: REVIEW_ID_PATTERN })),
-		story_text: Type.Array(
-			Type.Object(
-				{
-					story_beat_id: Type.String({ pattern: STORY_BEAT_ID_PATTERN }),
-					sha256: Type.String({ pattern: SHA256_PATTERN }),
-				},
-				{ additionalProperties: false },
-			),
-			{ minItems: 1 },
-		),
+		story_text: Type.Array(withTextRef({ sha256: Type.String({ pattern: SHA256_PATTERN }) }), { minItems: 1 }),
 		layout: Type.Object(
 			{
 				target_code_points: Type.Integer({ minimum: 1 }),
@@ -67,12 +74,12 @@ export const ReleaseManifestWireSchema = Type.Object(
 export type ReleaseManifestWire = Static<typeof ReleaseManifestWireSchema>;
 
 export interface ReleaseStoryTextEvidence {
-	storyBeatId: string;
+	textId: string;
 	sha256: string;
 }
 
 export interface ReleaseSpan {
-	storyBeatId: string;
+	textId: string;
 	sourceStart: number;
 	sourceEnd: number;
 	chapterStart: number;
@@ -101,7 +108,7 @@ export interface ReleaseManifest {
 }
 
 export interface ReleaseStoryTextInput {
-	storyBeatId: string;
+	textId: string;
 	text: string;
 }
 
@@ -120,6 +127,7 @@ export interface DeriveReleaseInput {
 	revision: string;
 	storyTextReview?: string;
 	storyText: readonly ReleaseStoryTextInput[];
+	keepChapters?: boolean;
 	targetCodePoints?: number;
 	minCodePoints?: number;
 	maxCodePoints?: number;
@@ -136,7 +144,7 @@ export interface ReleaseVerificationResult {
 }
 
 interface TextSegment {
-	storyBeatId: string;
+	textId: string;
 	sourceStart: number;
 	globalStart: number;
 	globalEnd: number;
@@ -162,7 +170,7 @@ function spansForRange(segments: readonly TextSegment[], start: number, end: num
 		if (overlapStart >= overlapEnd) return [];
 		return [
 			{
-				storyBeatId: segment.storyBeatId,
+				textId: segment.textId,
 				sourceStart: segment.sourceStart + overlapStart - segment.globalStart,
 				sourceEnd: segment.sourceStart + overlapEnd - segment.globalStart,
 				chapterStart: overlapStart - start,
@@ -222,7 +230,7 @@ function wire(manifest: ReleaseManifest): ReleaseManifestWire {
 		schema_version: 1,
 		revision: manifest.revision,
 		...(manifest.storyTextReview === undefined ? {} : { story_text_review: manifest.storyTextReview }),
-		story_text: manifest.storyText.map((item) => ({ story_beat_id: item.storyBeatId, sha256: item.sha256 })),
+		story_text: manifest.storyText.map((item) => ({ ...textRef(item.textId), sha256: item.sha256 })),
 		layout: {
 			target_code_points: manifest.layout.targetCodePoints,
 			min_code_points: manifest.layout.minCodePoints,
@@ -234,7 +242,7 @@ function wire(manifest: ReleaseManifest): ReleaseManifestWire {
 			code_points: chapter.codePoints,
 			sha256: chapter.sha256,
 			spans: chapter.spans.map((span) => ({
-				story_beat_id: span.storyBeatId,
+				...textRef(span.textId),
 				source_start: span.sourceStart,
 				source_end: span.sourceEnd,
 				chapter_start: span.chapterStart,
@@ -257,10 +265,9 @@ export function parseReleaseManifest(input: unknown): ReleaseManifest {
 	}
 	const value = input as ReleaseManifestWire;
 	assertLayout(value.layout.min_code_points, value.layout.target_code_points, value.layout.max_code_points);
-	const storyBeatIds = value.story_text.map((item) => item.story_beat_id);
-	if (new Set(storyBeatIds).size !== storyBeatIds.length)
-		invalid("Release StoryText ids must be unique", "/story_text");
-	const knownStoryBeatIds = new Set(storyBeatIds);
+	const textIds = value.story_text.map((item) => refId(item));
+	if (new Set(textIds).size !== textIds.length) invalid("Release StoryText ids must be unique", "/story_text");
+	const knownTextIds = new Set(textIds);
 	const chapters = value.chapters.map((chapter, chapterIndex): ReleaseChapter => {
 		const expectedId = `ch-${String(chapterIndex + 1).padStart(4, "0")}`;
 		if (chapter.id !== expectedId || chapter.path !== `release/chapters/${expectedId}.md`) {
@@ -269,7 +276,7 @@ export function parseReleaseManifest(input: unknown): ReleaseManifest {
 		let cursor = 0;
 		const spans = chapter.spans.map((span, spanIndex): ReleaseSpan => {
 			if (
-				!knownStoryBeatIds.has(span.story_beat_id) ||
+				!knownTextIds.has(refId(span)) ||
 				span.source_start >= span.source_end ||
 				span.chapter_start !== cursor ||
 				span.chapter_start >= span.chapter_end ||
@@ -279,7 +286,7 @@ export function parseReleaseManifest(input: unknown): ReleaseManifest {
 			}
 			cursor = span.chapter_end;
 			return {
-				storyBeatId: span.story_beat_id,
+				textId: refId(span),
 				sourceStart: span.source_start,
 				sourceEnd: span.source_end,
 				chapterStart: span.chapter_start,
@@ -301,7 +308,7 @@ export function parseReleaseManifest(input: unknown): ReleaseManifest {
 		schemaVersion: 1,
 		revision: value.revision,
 		...(value.story_text_review === undefined ? {} : { storyTextReview: value.story_text_review }),
-		storyText: value.story_text.map((item) => ({ storyBeatId: item.story_beat_id, sha256: item.sha256 })),
+		storyText: value.story_text.map((item) => ({ textId: refId(item), sha256: item.sha256 })),
 		layout: {
 			targetCodePoints: value.layout.target_code_points,
 			minCodePoints: value.layout.min_code_points,
@@ -321,12 +328,9 @@ export function deriveRelease(input: DeriveReleaseInput): DerivedRelease {
 		invalid("Invalid review id", "/story_text_review");
 	}
 	if (input.storyText.length === 0) invalid("Release requires StoryText", "/story_text");
-	const storyBeatIds = input.storyText.map((item) => item.storyBeatId);
-	if (
-		new Set(storyBeatIds).size !== storyBeatIds.length ||
-		storyBeatIds.some((id) => !new RegExp(STORY_BEAT_ID_PATTERN).test(id))
-	) {
-		invalid("Release StoryText ids must be unique valid StoryBeat ids", "/story_text");
+	const textIds = input.storyText.map((item) => item.textId);
+	if (new Set(textIds).size !== textIds.length || textIds.some((id) => !new RegExp(TEXT_ID_PATTERN).test(id))) {
+		invalid("Release StoryText ids must be unique valid text ids", "/story_text");
 	}
 	if (input.storyText.some((item) => item.text.length === 0))
 		invalid("Release StoryText must not be empty", "/story_text");
@@ -343,13 +347,13 @@ export function deriveRelease(input: DeriveReleaseInput): DerivedRelease {
 		// 不用 spread：单个 Beat 的码点数可能超过 V8 的参数上限。
 		for (const char of chars) stream.push(char);
 		segments.push({
-			storyBeatId: item.storyBeatId,
+			textId: item.textId,
 			sourceStart: 0,
 			globalStart,
 			globalEnd: stream.length,
 		});
 	}
-	const boundaries = [0];
+	const boundaries = input.keepChapters ? [0, ...segments.map((segment) => segment.globalEnd)] : [0];
 	while ((boundaries.at(-1) ?? 0) < stream.length) {
 		boundaries.push(nextBoundary(stream, boundaries.at(-1) ?? 0, minCodePoints, targetCodePoints, maxCodePoints));
 	}
@@ -374,7 +378,7 @@ export function deriveRelease(input: DeriveReleaseInput): DerivedRelease {
 		schemaVersion: 1,
 		revision: input.revision,
 		...(input.storyTextReview === undefined ? {} : { storyTextReview: input.storyTextReview }),
-		storyText: input.storyText.map((item) => ({ storyBeatId: item.storyBeatId, sha256: sha256Hex(item.text) })),
+		storyText: input.storyText.map((item) => ({ textId: item.textId, sha256: sha256Hex(item.text) })),
 		layout: { targetCodePoints, minCodePoints, maxCodePoints },
 		chapters: chapterEvidence,
 	};
@@ -387,7 +391,7 @@ export function verifyRelease(
 	storyText: readonly ReleaseStoryTextInput[],
 ): ReleaseVerificationResult {
 	const failures: ReleaseVerificationFailure[] = [];
-	const actualStoryText = storyText.map((item) => ({ storyBeatId: item.storyBeatId, sha256: sha256Hex(item.text) }));
+	const actualStoryText = storyText.map((item) => ({ textId: item.textId, sha256: sha256Hex(item.text) }));
 	if (JSON.stringify(actualStoryText) !== JSON.stringify(manifest.storyText)) {
 		failures.push({ code: "story_text_mismatch", message: "Release is not bound to the supplied StoryText" });
 	}
@@ -417,7 +421,7 @@ export function verifyRelease(
 		for (const item of storyText) {
 			const length = Array.from(item.text).length;
 			segments.push({
-				storyBeatId: item.storyBeatId,
+				textId: item.textId,
 				sourceStart: 0,
 				globalStart: storyCursor,
 				globalEnd: storyCursor + length,

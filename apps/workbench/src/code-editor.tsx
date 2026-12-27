@@ -524,7 +524,7 @@ export default function CodeEditor({
 	}, [path, diff, editable, dedicated, unified, editHistory]);
 	useEffect(() => {
 		const view = views.current?.current;
-		if (!view || !reveal || reveal.path !== path || revealed.current === reveal.id) return;
+		if (!view || !reveal || !("from" in reveal) || reveal.path !== path || revealed.current === reveal.id) return;
 		revealed.current = reveal.id;
 		const from = Math.min(reveal.from, view.state.doc.length);
 		const to = Math.min(reveal.to, view.state.doc.length);

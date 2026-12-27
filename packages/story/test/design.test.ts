@@ -6,7 +6,9 @@ import {
 	intentCoversBeat,
 	parseCharacterMarkdown,
 	parseCreativeIntent,
+	parseTextIndex,
 	projectCharacterFamily,
+	readingOrder,
 	StoryParseError,
 	verifyStoryText,
 } from "../src/index.js";
@@ -145,6 +147,45 @@ test("intentCoversBeat：全书 Intent 覆盖每一节，区间 Intent 只覆盖
 	assert.deepEqual(covered("第二节"), ["beat-0002"]);
 });
 
+test("阅读顺序与情节顺序各自独立，一章可写多个变化，一个变化也可跨章", () => {
+	const documents = twoBeatDesignDocuments();
+	documents.intents.push({
+		id: "原句",
+		path: "intent/原句.md",
+		markdown: "---\napplies_to: text\n---\n保留原话。\n\n~~~exact\n且听下回\n~~~",
+	});
+	const { story, intents } = bindDesignDocuments(documents);
+	const index = parseTextIndex({
+		chapters: [
+			{ id: "chapter-2", title: "夜查", beat_ids: ["beat-0002", "beat-0001"] },
+			{ id: "chapter-1", beat_ids: ["beat-0001"] },
+			{ id: "chapter-end" },
+		],
+	});
+	const order = readingOrder(story, index);
+	assert.deepEqual(
+		order.map((chapter) => chapter.id),
+		["chapter-2", "chapter-1", "chapter-end"],
+	);
+	const files = [
+		{ textId: "chapter-1", text: "还乡" },
+		{ textId: "chapter-2", text: "夜查" },
+		{ textId: "chapter-end", text: "且听下回" },
+	];
+	assert.equal(verifyStoryText(story, intents, files, undefined, order).passed, true);
+	const missing = verifyStoryText(story, intents, files.slice(1), undefined, order);
+	assert.deepEqual(
+		missing.failures.map((item) => [item.textId, item.code]),
+		[["chapter-1", "missing_text"]],
+	);
+	assert.throws(() => parseTextIndex({ chapters: [{ id: "chapter-x" }, { id: "chapter-x" }] }), /chapter-x/u);
+	assert.throws(
+		() => readingOrder(story, parseTextIndex({ chapters: [{ id: "chapter-x", beat_ids: ["beat-no"] }] })),
+		/beat-no/u,
+	);
+	assert.throws(() => parseTextIndex({ chapters: [{ id: "../secret" }] }));
+});
+
 test("单个 Beat 的正文检查：覆盖它的 exact Intent 在范围正文齐全时逐字核对，不齐时不报", () => {
 	const documents = twoBeatDesignDocuments();
 	documents.intents.push({
@@ -157,7 +198,7 @@ test("单个 Beat 的正文检查：覆盖它的 exact Intent 在范围正文齐
 	const partial = verifyStoryText(
 		design.story,
 		design.intents,
-		[{ storyBeatId: "beat-0001", text: "黄盖读完火船。" }],
+		[{ textId: "beat-0001", text: "黄盖读完火船。" }],
 		"beat-0001",
 	);
 	assert.equal(partial.passed, true);
@@ -165,21 +206,21 @@ test("单个 Beat 的正文检查：覆盖它的 exact Intent 在范围正文齐
 		design.story,
 		design.intents,
 		[
-			{ storyBeatId: "beat-0001", text: "黄盖读完火船。" },
-			{ storyBeatId: "beat-0002", text: "他烧掉火船，转身离开。" },
+			{ textId: "beat-0001", text: "黄盖读完火船。" },
+			{ textId: "beat-0002", text: "他烧掉火船，转身离开。" },
 		],
 		"beat-0002",
 	);
 	assert.deepEqual(
-		missing.failures.map((failure) => [failure.storyBeatId, failure.code]),
+		missing.failures.map((failure) => [failure.textId, failure.code]),
 		[["beat-0002", "exact_intent_missing"]],
 	);
 	const complete = verifyStoryText(
 		design.story,
 		design.intents,
 		[
-			{ storyBeatId: "beat-0001", text: "黄盖读完火船。" },
-			{ storyBeatId: "beat-0002", text: "他烧掉火船：此事到此为止。" },
+			{ textId: "beat-0001", text: "黄盖读完火船。" },
+			{ textId: "beat-0002", text: "他烧掉火船：此事到此为止。" },
 		],
 		"beat-0002",
 	);
@@ -194,23 +235,21 @@ test("StoryText 完整性与 exact Intent 由纯验证器检查", () => {
 		markdown: "---\napplies_to: text\n---\n结尾必须保留确认过的短句。\n\n~~~exact\n此事到此为止\n~~~",
 	});
 	const design = bindDesignDocuments(documents);
-	const incomplete = verifyStoryText(design.story, design.intents, [
-		{ storyBeatId: "beat-0001", text: "黄盖读完火船。" },
-	]);
+	const incomplete = verifyStoryText(design.story, design.intents, [{ textId: "beat-0001", text: "黄盖读完火船。" }]);
 	assert.deepEqual(
 		incomplete.failures.map((failure) => failure.code),
 		["missing_text"],
 	);
 
 	const missingExact = verifyStoryText(design.story, design.intents, [
-		{ storyBeatId: "beat-0001", text: "黄盖读完火船。" },
-		{ storyBeatId: "beat-0002", text: "他烧掉火船，转身离开。" },
+		{ textId: "beat-0001", text: "黄盖读完火船。" },
+		{ textId: "beat-0002", text: "他烧掉火船，转身离开。" },
 	]);
 	assert.equal(missingExact.failures[0]?.code, "exact_intent_missing");
 
 	const complete = verifyStoryText(design.story, design.intents, [
-		{ storyBeatId: "beat-0001", text: "黄盖读完火船。" },
-		{ storyBeatId: "beat-0002", text: "他烧掉火船：此事到此为止。" },
+		{ textId: "beat-0001", text: "黄盖读完火船。" },
+		{ textId: "beat-0002", text: "他烧掉火船：此事到此为止。" },
 	]);
 	assert.equal(complete.passed, true);
 });

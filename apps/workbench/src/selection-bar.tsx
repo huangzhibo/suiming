@@ -1,9 +1,10 @@
-import { ArrowUp, MessageSquarePlus, X } from "lucide-react";
+import { ArrowUp, BookOpen, MessageSquarePlus, PencilLine, X } from "lucide-react";
 import { type ComponentProps, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Popover, PopoverContent, PopoverTitle } from "@/components/ui/popover";
+import { invoke } from "./bridge.js";
 import {
 	type ComposerAttachment,
 	type ComposerDraft,
@@ -63,7 +64,7 @@ export function SelectionBar({
 	showAgent: (prefillText?: string) => void;
 	refresh: () => void;
 }) {
-	const { composerActions } = useWorkspace();
+	const { composerActions, setChangeRequest, setError } = useWorkspace();
 	const { updateComposer, onSubmitted, isCurrentProject } = composerActions;
 	const quote = (label: string) =>
 		`作品引用：${path}\nrevision: ${revisionId}\ncontentSHA: ${contentSHA ?? ""}\n${label}：\n${selectedText}`;
@@ -73,6 +74,28 @@ export function SelectionBar({
 		setSelPara(-1);
 		window.getSelection()?.removeAllRanges();
 	};
+	const trySelection = () => {
+		setChangeRequest({ kind: "revise", baseRevisionId: revisionId, path, quote: selectedText });
+		clearSelection();
+	};
+	const requestFirstRead = async () => {
+		try {
+			const file = await invoke("workspace.file.read", { path, revisionId });
+			const offset = file.content.indexOf(selectedText);
+			if (offset < 0 || file.content.indexOf(selectedText, offset + 1) !== -1)
+				throw new Error("无法在已采用稿里唯一定位这一段。请先采用修改，或多选几句。");
+			if (!isCurrentProject()) return;
+			const through = path.slice(5, -3);
+			const end = Array.from(file.content.slice(0, offset + selectedText.length)).length;
+			showAgent(
+				`请用 first_read 隔离试读已采用稿，从开头到选段末尾。通过 revisionId ${revisionId}、through ${through}、codePoints ${end} 定位。只转述初读反应和可见范围，不带后文解释。`,
+			);
+			clearSelection();
+		} catch (error) {
+			setError(error instanceof Error ? error.message : String(error));
+		}
+	};
+	const isProse = path.startsWith("text/") && path.endsWith(".md");
 	const referenceSelection = (prefillText?: string) => {
 		addReference(quote(selPara >= 0 ? `第 ${selPara + 1} 段选段` : "选段"));
 		showAgent(prefillText);
@@ -186,6 +209,20 @@ export function SelectionBar({
 							</Hint>
 						</InputGroupAddon>
 						<InputGroupAddon align="inline-end">
+							{isProse && (
+								<>
+									<Hint content="试改选段">
+										<InputGroupButton size="icon-xs" aria-label="试改选段" onClick={trySelection}>
+											<PencilLine aria-hidden="true" />
+										</InputGroupButton>
+									</Hint>
+									<Hint content="让 Agent 试读到这里">
+										<InputGroupButton size="icon-xs" aria-label="试读到这里" onClick={requestFirstRead}>
+											<BookOpen aria-hidden="true" />
+										</InputGroupButton>
+									</Hint>
+								</>
+							)}
 							<InputGroupButton
 								size="icon-xs"
 								aria-label="发送修改要求"
@@ -206,6 +243,11 @@ export function SelectionBar({
 			</span>
 			<Input placeholder="说明要怎么改，回车发送" className="h-8 min-w-0 flex-1" {...requestInput} />
 			<div className="flex shrink-0 items-center gap-1">
+				{isProse && (
+					<Button size="xs" variant="outline" onClick={trySelection}>
+						试改选段
+					</Button>
+				)}
 				<Button size="xs" disabled={sendDisabled} onClick={requestEdit}>
 					修改
 				</Button>

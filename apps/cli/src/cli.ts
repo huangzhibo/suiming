@@ -52,6 +52,7 @@ import {
 	GOAL_ACTIONS,
 	type GoalAction,
 	retryableErrorCode,
+	type StoryChange,
 	SUIM_CLI_COMMAND_DATA,
 	SUIM_CLI_PROTOCOL_VERSION,
 	type SuimCliCommand,
@@ -59,6 +60,7 @@ import {
 	type SuimCliEvent,
 	type SuimCliSuccess,
 	type SuimErrorCategory,
+	storyChangeSchema,
 } from "@suiming/sdk";
 import {
 	canonicalJson,
@@ -439,6 +441,53 @@ function projectPath(program: Command, explicit?: string): string {
 	return resolve(explicit ?? options.project ?? process.cwd());
 }
 
+interface ChangeOptions {
+	revert?: string;
+	manuscript?: string[];
+	base?: string;
+	commandId?: string;
+}
+async function readStoryChange(
+	cwd: string,
+	file: string | undefined,
+	options: ChangeOptions,
+	head: string,
+): Promise<StoryChange> {
+	const { revert, manuscript, base } = options;
+	if ([file, revert, manuscript].filter(Boolean).length !== 1 || (base && !manuscript))
+		throw new ArtifactError(
+			"invalid_cli_usage",
+			"改稿 JSON 文件、--manuscript 原稿和 --revert 版本请只选一种。--base 用于指定接入原稿的版本。",
+		);
+	if (manuscript) {
+		const chapters = [];
+		for (const name of manuscript) {
+			let text: string;
+			try {
+				text = new TextDecoder("utf-8", { fatal: true }).decode(await readFile(resolve(cwd, name)));
+			} catch {
+				throw new ArtifactError("invalid_story_text", `无法读取原稿 ${name}，请检查路径和 UTF-8 编码`);
+			}
+			chapters.push({ title: basename(name).replace(/\.(?:txt|md)$/iu, "") || name, text });
+		}
+		return { kind: "append", baseRevisionId: base ?? head, chapters };
+	}
+	if (revert) return { kind: "revert", revisionId: revert };
+	if (!file) throw new ArtifactError("invalid_cli_usage", "缺少改稿文件");
+	let value: unknown;
+	try {
+		value = JSON.parse(await readFile(resolve(cwd, file), "utf8"));
+	} catch (error) {
+		throw new ArtifactError(
+			"invalid_story_change",
+			`无法读取改稿文件 ${file}，请检查路径和 JSON 格式。\n${String(error)}`,
+		);
+	}
+	if (!Value.Check(storyChangeSchema, value))
+		throw new ArtifactError("invalid_story_change", "请提供本次改稿的版本、原文与替换内容");
+	return value;
+}
+
 async function readSourceInput(path: string): Promise<Uint8Array> {
 	try {
 		return await readFile(path);
@@ -614,12 +663,66 @@ export async function runSuimCli(argv: readonly string[], io: SuimCliIo): Promis
 
 	program
 		.command("commit")
-		.description("检查并提交 checkout 的实际差异")
-		.action(async () => {
+		.description("检查并采用选中的工作稿，省略路径时采用全部差异")
+		.option("--path <paths...>", "只采用指定的作品相对路径，包括已删除的文件")
+		.action(async (options: { path?: string[] }) => {
 			await execute("project.commit", () =>
 				withProject(projectPath(program), async (service) => {
-					return commitResult(await service.commitCheckout());
+					return commitResult(await service.commitCheckout(options.path ? { paths: options.path } : {}));
 				}),
+			);
+		});
+
+	program
+		.command("read")
+		.description("按作品阅读顺序取原文")
+		.command("prefix")
+		.description("从第一章读取到指定位置，返回覆盖范围与缺稿")
+		.argument("<text-id>", "截止这一章或这一节")
+		.option("--revision <id>", "默认当前采用稿")
+		.option("--code-points <n>", "最后一章只读前 n 个 Unicode 码点", (value) => Number(value))
+		.action(async (through: string, options: { revision?: string; codePoints?: number }) => {
+			await execute("read.prefix", () =>
+				withProject(projectPath(program), (service) =>
+					service.readPrefix({
+						through,
+						...(options.revision ? { revisionId: options.revision } : {}),
+						...(options.codePoints === undefined ? {} : { codePoints: options.codePoints }),
+					}),
+				),
+			);
+		});
+	const change = program.command("change").description("按原文试写、采用或撤回一项改稿");
+	change
+		.command("preview")
+		.description("试写并检查，显示改动的片段，保留工作稿原样")
+		.argument("[file]", "改稿 JSON 文件")
+		.option("--manuscript <paths...>", "依次接入原稿，每份 UTF-8 文本作为一章")
+		.option("--base <revision-id>", "接入原稿的基线，预览与重试请沿用第一次的版本 id")
+		.option("--revert <revision-id>", "预览撤回这一个版本的改动")
+		.action(async (file: string | undefined, options: ChangeOptions) => {
+			await execute("change.preview", () =>
+				withProject(projectPath(program), async (service) =>
+					service.previewChange(await readStoryChange(io.cwd(), file, options, service.project().headRevisionId)),
+				),
+			);
+		});
+	change
+		.command("adopt")
+		.description("核对原文并一次采用，保留无关的修改")
+		.argument("[file]", "改稿 JSON 文件")
+		.option("--manuscript <paths...>", "依次接入原稿，每份 UTF-8 文本作为一章")
+		.option("--base <revision-id>", "接入原稿的基线，预览与重试请沿用第一次的版本 id")
+		.option("--revert <revision-id>", "撤回这一个版本的改动")
+		.option("--command-id <id>", "同一项操作重试时沿用此编号")
+		.action(async (file: string | undefined, options: ChangeOptions) => {
+			await execute("change.adopt", () =>
+				withProject(projectPath(program), async (service) =>
+					service.adoptChange(
+						await readStoryChange(io.cwd(), file, options, service.project().headRevisionId),
+						options.commandId ?? randomUUID(),
+					),
+				),
 			);
 		});
 
@@ -724,7 +827,7 @@ export async function runSuimCli(argv: readonly string[], io: SuimCliIo): Promis
 	context
 		.command("compile")
 		.description(
-			"为一次任务编译按需裁剪的 Context（write:<beat-id>、design、design:state:<beat-id>:before|changes|after[:character|resource|contract:<id>]、design:character:<id>[:at:<beat-id>]、design:family:<id>、design:volume:<id>、source:read:<source-id>[:<start>:<end>]、review:design、review:text[:<beat-id>,...]、review:source:<source-id>）；读作品目录（含未提交的修改，与 Agent 拿到的同一份），输入按路径引用作品文件",
+			"为一次任务编译按需裁剪的 Context（write:<beat-id>、design、design:state:<beat-id>:before|changes|after[:character|resource|contract:<id>]、design:character:<id>[:at:<beat-id>]、design:family:<id>、design:volume:<id>、source:read:<source-id>[:<start>:<end>]、review:design、review:text[:<chapter-id>,...|:<beat-id>,...]、review:source:<source-id>）；读作品目录（含未提交的修改，与 Agent 拿到的同一份），输入按路径引用作品文件",
 		)
 		.argument("<task>")
 		.option("--output <path>", "同时把输入文本写到这个文件")
@@ -763,18 +866,18 @@ export async function runSuimCli(argv: readonly string[], io: SuimCliIo): Promis
 	const text = program.command("text").description("对当前 checkout 里的 StoryText 做确定性检查");
 	text
 		.command("check")
-		.description("在 checkout 上跑单个 Beat 的 StoryText 检查（文件在不在、Design 绑没绑、Intent 片段是否逐字出现）")
-		.argument("<beat-id>")
-		.action(async (storyBeatId: string) => {
+		.description("按正文目录检查一章工作稿（文件在不在、Design 绑没绑、Intent 片段是否逐字出现）")
+		.argument("<text-id>")
+		.action(async (textId: string) => {
 			await execute("text.check", () =>
 				withProject(projectPath(program), async (service) => {
 					const status = await service.status();
-					const check = checkStoryText(await service.checkoutCandidate(), storyBeatId);
+					const check = checkStoryText(await service.checkoutCandidate(), textId);
 					return {
 						projectId: service.projectId,
 						baseRevisionId: status.baseRevisionId,
 						state: status.state,
-						storyBeatId,
+						textId,
 						passed: check.passed,
 						codePoints: check.codePoints,
 						failures: check.failures,
@@ -910,35 +1013,49 @@ export async function runSuimCli(argv: readonly string[], io: SuimCliIo): Promis
 		)
 		.argument("<draft-file>", "存放 ReviewDraft 的 JSON 文件")
 		.requiredOption("--layer <layer>", "design、source 或 text")
+		.requiredOption("--input-digest <digest>", "编译审稿上下文时返回的 review.inputDigest")
 		.option("--source <source-id>", "--layer source 时指定的 Source id")
-		.option("--beat <id...>", "把 text 审稿限定到这些 StoryBeat")
-		.action(async (draftFile: string, options: { layer: string; source?: string; beat?: string[] }) => {
-			await execute("review.record", () =>
-				withProject(projectPath(program), async (service) => {
-					if (options.layer !== "design" && options.layer !== "source" && options.layer !== "text") {
-						throw new ArtifactError("invalid_review_subject", "--layer 只能是 design、source 或 text");
-					}
-					const draft = JSON.parse(await readFile(resolve(io.cwd(), draftFile), "utf8")) as unknown;
-					const composed = await composeHostReview(service, {
-						draft,
-						layer: options.layer,
-						...(options.source === undefined ? {} : { sourceId: options.source }),
-						...(options.beat === undefined ? {} : { scope: { kind: "selection", storyBeatIds: options.beat } }),
-					});
-					const target = resolve(service.project().checkoutPath, composed.path);
-					await mkdir(dirname(target), { recursive: true });
-					await writeFile(target, composed.content, { flag: "wx" });
-					return {
-						projectId: service.projectId,
-						revisionId: service.project().headRevisionId,
-						review: reviewSummary(
-							{ id: composed.id, path: composed.path, file: composed.file },
-							{ state: "current", changed: [] },
-						),
-					};
-				}),
-			);
-		});
+		.option("--beat <id...>", "审查所选情节关联的全部章节")
+		.option("--text <id...>", "按正文 id 选择章节，与 --beat 二选一")
+		.action(
+			async (
+				draftFile: string,
+				options: { layer: string; inputDigest: string; source?: string; beat?: string[]; text?: string[] },
+			) => {
+				await execute("review.record", () =>
+					withProject(projectPath(program), async (service) => {
+						if (options.layer !== "design" && options.layer !== "source" && options.layer !== "text") {
+							throw new ArtifactError("invalid_review_subject", "--layer 只能是 design、source 或 text");
+						}
+						const draft = JSON.parse(await readFile(resolve(io.cwd(), draftFile), "utf8")) as unknown;
+						if (options.text && options.beat)
+							throw new ArtifactError("invalid_review_subject", "--text 与 --beat 只能选择一个");
+						const composed = await composeHostReview(service, {
+							inputDigest: options.inputDigest,
+							draft,
+							layer: options.layer,
+							...(options.source === undefined ? {} : { sourceId: options.source }),
+							...(options.text
+								? { scope: { kind: "chapters" as const, textIds: options.text } }
+								: options.beat === undefined
+									? {}
+									: { scope: { kind: "selection", storyBeatIds: options.beat } }),
+						});
+						const target = resolve(service.project().checkoutPath, composed.path);
+						await mkdir(dirname(target), { recursive: true });
+						await writeFile(target, composed.content, { flag: "wx" });
+						return {
+							projectId: service.projectId,
+							revisionId: service.project().headRevisionId,
+							review: reviewSummary(
+								{ id: composed.id, path: composed.path, file: composed.file },
+								{ state: "current", changed: [] },
+							),
+						};
+					}),
+				);
+			},
+		);
 
 	const release = program.command("release").description("查看与发布确定性的 Release artifact");
 	release

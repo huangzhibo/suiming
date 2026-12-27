@@ -19,6 +19,24 @@ import {
 } from "./run-presentation.js";
 import { Hint } from "./ui-bits.js";
 import { useConversation } from "./use-conversation.js";
+import { useWorkspace } from "./workspace-context.js";
+
+function OpenProposal({ sessionId, actionId }: { sessionId: string; actionId: string }) {
+	const { setChangeRequest } = useWorkspace();
+	return (
+		<Button
+			size="xs"
+			variant="link"
+			onClick={(event) => {
+				event.preventDefault();
+				event.stopPropagation();
+				setChangeRequest({ kind: "proposal", sessionId, actionId });
+			}}
+		>
+			查看试写
+		</Button>
+	);
+}
 
 function MessageActions({ text, onReference }: { text: string; onReference(): void }) {
 	const [copied, setCopied] = useState(false);
@@ -70,6 +88,10 @@ const actionLabels: Record<string, string> = {
 	list: "浏览目录",
 	search: "检索作品",
 	commit: "提交作品",
+	preview_change: "试写",
+	adopt_change: "采用改稿",
+	read_version: "查阅原稿",
+	first_read: "初读反应（模型假设）",
 	delete: "删除文件",
 	check: "检查作品",
 	frame: "查看硬状态",
@@ -303,6 +325,10 @@ function ActionRow({
 					{target && !compact ? " · " : ""}
 					<ActivityTarget target={target} titles={titles} open={open} />
 				</span>
+				{activity.label === "preview_change" && activity.status === "completed" && !taskId && (
+					<OpenProposal sessionId={sessionId} actionId={activity.id} />
+				)}
+
 				{activity.status === "running" && (
 					<span className="shrink-0 text-muted-foreground" role="status">
 						执行中

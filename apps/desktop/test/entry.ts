@@ -199,6 +199,38 @@ provider.setResponses([
 	fauxAssistantMessage(fauxToolCall("commit", { summary: "保留独立审稿意见，交作者裁决" })),
 	fauxAssistantMessage("首场正文与独立审稿已提交，取信动作的意见留给作者裁决。"),
 ]);
+if (process.argv.includes("--proposal-test")) {
+	provider.setResponses([
+		fauxAssistantMessage(fauxToolCall("project_status", {})),
+		(ctx) => {
+			const last = ctx.messages.at(-1);
+			assert.ok(last?.role === "toolResult");
+			const text = last.content.find((part) => part.type === "text");
+			assert.ok(text?.type === "text");
+			const { headRevisionId } = JSON.parse(text.text);
+			assert.ok(headRevisionId);
+			return fauxAssistantMessage(
+				fauxToolCall("preview_change", {
+					change: {
+						kind: "revise",
+						baseRevisionId: headRevisionId,
+						edits: [
+							{
+								path: "text/chapter-0001.md",
+								original: "他递过两文。",
+								replacement: "钱在船沿上搁着，字朝下。",
+							},
+						],
+					},
+				}),
+			);
+		},
+		(ctx) => {
+			assert.match(JSON.stringify(ctx.messages.at(-1)), /previewId/);
+			return fauxAssistantMessage("试写好了，原稿还在。");
+		},
+	]);
+}
 if (process.argv.includes("--concurrent-file-test")) {
 	provider.setResponses([
 		fauxAssistantMessage(fauxToolCall("read", { path: "甲.md" })),
@@ -376,9 +408,9 @@ if (process.argv.includes("--discuss-test")) {
 				fauxToolCall("write", { path: "world/core.md", content: "赤壁之战的天下，作者的草稿，按方案压短\n" }),
 			);
 		},
-		fauxAssistantMessage(fauxToolCall("commit", { summary: "照方案压短核心设定" })),
+		fauxAssistantMessage(fauxToolCall("commit", { summary: "照方案压短核心设定", paths: ["world/core.md"] })),
 		async (context) => {
-			assert.doesNotMatch(last(context), /unknown_tool/, "关上讨论就有 commit");
+			assert.match(last(context), /committed/u, "关上讨论后，连同作者指定的草稿一同提交");
 			return fauxAssistantMessage("改好了，已经提交。");
 		},
 	]);

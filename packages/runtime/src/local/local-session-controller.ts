@@ -1,11 +1,12 @@
 import type { TelemetryContext } from "@earendil-works/pi-telemetry";
 import type { EditorFileHandler, GoalAction, ModelChoice, SessionGoal, WorkbenchHandler } from "@suiming/sdk";
 import { ArtifactError } from "../artifact/errors.js";
+import { initialSession } from "../execution/in-memory-execution-state.js";
 import type { ExecutionStateEvent, SessionRecord } from "../execution/types.js";
 import { agentTurn } from "../harness/agent.js";
 import type { SessionEventListener } from "../harness/events.js";
 import { SuimingHarness, type TurnOutcome, type UsageWindow } from "../harness/suiming-harness.js";
-import type { ModelBindingSnapshot, ModelGateway } from "../model/model-gateway.js";
+import type { ModelGateway } from "../model/model-gateway.js";
 import type { LocalProjectService } from "./local-project-service.js";
 
 export interface LocalSessionControllerOptions {
@@ -48,7 +49,6 @@ export interface SendInput {
 	sessionId?: string;
 	/** 新 session 的模型，或在 turn 边界换绑。 */
 	model?: ModelChoice;
-	binding?: ModelBindingSnapshot;
 	/** 讨论开关（ADR-0039）：新 session 的初始设置，或从这一轮起打开、关上；对正在跑的对话切换会被拒绝。 */
 	discuss?: boolean;
 	/** 把这句话设为对话的目标（ADR-0038）；对正在跑的对话会被拒绝。 */
@@ -127,66 +127,77 @@ export class LocalSessionController {
 	}
 
 	/** 作者说一句话：入 inbox；idle 就开 turn，running 就等下一边界注入。 */
-	async send(input: SendInput): Promise<{ sessionId: string; sequence: number }> {
+	async send(input: SendInput, models = this.#models): Promise<{ sessionId: string; sequence: number }> {
 		const harness = this.harness();
-		let sessionId = input.sessionId;
-		if (sessionId === undefined) {
-			// 新 session 一定要开 turn；先确认本进程没在跑别的，免得留下一个没人驱动的空 session。
-			// 重发的命令对应已有 session，走下面的回执路径。
-			if (!harness.hasSession(harness.sessionIdForCommand(input.commandId))) this.#requireFree("");
-			const created = await harness.createSession({
-				commandId: input.commandId,
-				...(input.model === undefined ? {} : { model: input.model }),
-				...(input.binding === undefined ? {} : { binding: input.binding }),
-				...(input.discuss === undefined ? {} : { discuss: input.discuss }),
-			});
-			sessionId = created.id;
-		} else {
-			const current = harness.session(sessionId);
-			// 讨论与模型一样只在 turn 边界切换：排进正在跑的对话就会悄悄失效，所以明确拒绝（本进程和别的进程在跑都算）。
-			if (
-				input.discuss !== undefined &&
-				current.status === "running" &&
-				(current.discuss === true) !== input.discuss
-			)
-				throw new ArtifactError(
-					"session_running",
-					"对话正在进行，开关讨论要从下一轮起生效：等它停下或先停止，再发这句话",
-				);
-			if (input.goal === true && current.status === "running")
-				throw new ArtifactError("session_running", "对话正在进行：先停止当前回复，再设目标");
-			// 目标停在「需要作者拍板」时，作者回的这句话就是答复：目标回到进行中，这一轮之后照常续跑。
-			if (input.goal !== true && current.status === "idle" && current.goal?.status === "blocked")
-				this.#writeGoal(`${input.commandId}:goal:answer`, sessionId, {
-					...current.goal,
-					status: "active",
-					updatedAt: this.#timestamp(),
-				});
-		}
-		if (input.goal === true) {
-			const now = this.#timestamp();
-			this.#writeGoal(`${input.commandId}:goal`, sessionId, {
-				objective: input.text,
-				status: "active",
-				autoTurns: 0,
-				setAt: now,
-				updatedAt: now,
-			});
-		}
-		const queued = this.#project.queueInbox(sessionId, input.text, `${input.commandId}:send`, {
-			model: input.model ?? null,
-		});
-		const record = harness.session(sessionId);
-		// 重发的命令只拿回原回执：消息早已进消息列表，不再开一个什么都不做的 turn。
-		if (record.status === "idle" && !this.#active.has(sessionId) && harness.pendingInbox(sessionId) > 0) {
+		const sessionId = input.sessionId ?? harness.sessionIdForCommand(input.commandId);
+		const message = {
+			sessionId,
+			text: input.text,
+			commandId: `${input.commandId}:send`,
+			fingerprintInput: {
+				newSession: input.sessionId === undefined,
+				model: input.model ?? null,
+				discuss: input.discuss ?? null,
+				goal: input.goal ?? false,
+			},
+		};
+		const replay = this.#project.inboxReceipt(message);
+		if (replay !== undefined) return { sessionId, sequence: replay };
+
+		// 绑定可能要访问凭据。锁外先做，锁内重新核对命令和最新对话，失败不留空对话。
+		const binding =
+			input.sessionId === undefined || input.model !== undefined
+				? (await models.bind("main", input.model)).snapshot
+				: undefined;
+		const baseRevisionId = input.sessionId === undefined ? await this.#project.refreshHead() : undefined;
+		const accepted = this.#project.acceptMessage(message, (current) => {
+			if (!current && input.sessionId !== undefined)
+				throw new ArtifactError("session_not_found", `找不到对话：${sessionId}`);
+			if (current?.status === "running") {
+				if (input.discuss !== undefined && (current.discuss === true) !== input.discuss)
+					throw new ArtifactError(
+						"session_running",
+						"对话正在进行，开关讨论要从下一轮起生效：等它停下或先停止，再发这句话",
+					);
+				if (input.goal === true)
+					throw new ArtifactError("session_running", "对话正在进行：先停止当前回复，再设目标");
+				if (
+					binding &&
+					(current.model?.provider !== binding.provider ||
+						current.model.model !== binding.model ||
+						current.model.thinking !== binding.thinking)
+				)
+					throw new ArtifactError("session_running", "对话正在进行，等它停下或先停止，再切换模型");
+				return undefined;
+			}
 			this.#requireFree(sessionId);
-			this.#drive(harness, sessionId, {
-				...(input.binding === undefined ? {} : { model: input.binding }),
-				...(input.discuss === undefined ? {} : { discuss: input.discuss }),
-				...(input.onEvent === undefined ? {} : { onEvent: input.onEvent }),
-			});
+			if (current && !binding && input.discuss === undefined && !input.goal && current.goal?.status !== "blocked")
+				return undefined;
+			const now = this.#timestamp();
+			const record = current
+				? { ...current, version: current.version + 1, updatedAt: now }
+				: initialSession(
+						{
+							id: sessionId,
+							projectId: this.#project.projectId,
+							...(baseRevisionId === undefined ? {} : { baseRevisionId }),
+						},
+						now,
+					);
+			if (binding) record.model = binding;
+			if (input.discuss !== undefined) record.discuss = input.discuss;
+			if (input.goal)
+				record.goal = { objective: input.text.trim(), status: "active", autoTurns: 0, setAt: now, updatedAt: now };
+			else if (record.goal?.status === "blocked") {
+				const { reason: _reason, ...goal } = record.goal;
+				record.goal = { ...goal, status: "active", updatedAt: now };
+			}
+			return record;
+		});
+		if (!accepted.replayed && accepted.previous?.status !== "running" && !this.#active.has(sessionId)) {
+			this.#drive(harness, sessionId, input.onEvent ? { onEvent: input.onEvent } : {});
 		}
-		return { sessionId, sequence: queued.sequence };
+		return { sessionId, sequence: accepted.sequence };
 	}
 
 	/**
@@ -198,24 +209,33 @@ export class LocalSessionController {
 		sessionId: string;
 		action: GoalAction;
 	}): Promise<{ sessionId: string }> {
-		const harness = this.harness();
-		const current = harness.session(input.sessionId);
-		if (current.status === "running" || this.#active.has(input.sessionId))
-			throw new ArtifactError("session_running", "对话正在进行：先停止当前回复，再改目标");
-		const goal = current.goal;
-		if (goal === undefined) throw new ArtifactError("goal_not_found", "这段对话没有目标");
-		if (input.action === "resume") this.#requireFree(input.sessionId);
-		if (input.action === "clear") this.#writeGoal(`${input.commandId}:goal`, input.sessionId, undefined);
-		else {
-			const { reason: _reason, ...rest } = goal;
-			this.#writeGoal(`${input.commandId}:goal`, input.sessionId, {
-				...(input.action === "pause" ? goal : rest),
-				status: input.action === "pause" ? "paused" : "active",
-				updatedAt: this.#timestamp(),
-			});
+		const execution = this.#project.createExecutionState(this.#now ? { now: this.#now } : {});
+		const { sessionId, action } = input;
+		let accepted: boolean;
+		try {
+			accepted = execution.actOnGoal(
+				{ commandId: `${input.commandId}:goal-action`, sessionId, action },
+				(current) => {
+					if (current.status === "running" || this.#active.has(sessionId))
+						throw new ArtifactError("session_running", "对话正在进行：先停止当前回复，再改目标");
+					if (!current.goal) throw new ArtifactError("goal_not_found", "这段对话没有目标");
+					if (action === "clear") return undefined;
+					if (action === "resume") this.#requireFree(sessionId);
+					const { reason: _reason, ...rest } = current.goal;
+					return {
+						...(action === "pause" ? current.goal : rest),
+						status: action === "pause" ? "paused" : "active",
+						updatedAt: this.#timestamp(),
+					};
+				},
+			);
+		} catch (error) {
+			if ((error as { code?: string }).code === "duplicate_command_conflict")
+				throw new ArtifactError("command_conflict", "同一条命令不能改变目标操作");
+			throw error;
 		}
-		if (input.action === "resume") this.#drive(harness, input.sessionId, { continueGoal: true });
-		return { sessionId: input.sessionId };
+		if (accepted && action === "resume") this.#drive(this.harness(), sessionId, { continueGoal: true });
+		return { sessionId };
 	}
 
 	#timestamp(): string {
@@ -270,8 +290,6 @@ export class LocalSessionController {
 		harness: SuimingHarness,
 		sessionId: string,
 		options: {
-			model?: ModelBindingSnapshot;
-			discuss?: boolean;
 			onEvent?: SessionEventListener;
 			/** 第一轮就是目标的续跑（作者 resume）。 */
 			continueGoal?: boolean;
@@ -280,7 +298,6 @@ export class LocalSessionController {
 		const controller = new AbortController();
 		const completion = (async () => {
 			try {
-				let first = true;
 				// 目标续跑（ADR-0038）：作者开的那一轮与它自动续的轮次共用一个用量检查点窗口。
 				let continuing = options.continueGoal === true;
 				let carried: UsageWindow | undefined;
@@ -289,15 +306,12 @@ export class LocalSessionController {
 						sessionId,
 						{
 							signal: controller.signal,
-							...(first && options.model !== undefined ? { model: options.model } : {}),
-							...(first && options.discuss !== undefined ? { discuss: options.discuss } : {}),
 							...(options.onEvent === undefined ? {} : { onEvent: options.onEvent }),
 							...(continuing ? { continueGoal: true } : {}),
 							...(carried === undefined ? {} : { usageCarried: carried }),
 						},
 						(session) => agentTurn(session),
 					);
-					first = false;
 					if (controller.signal.aborted) {
 						// 作者停止（或应用退出）：目标暂停，等作者 resume，不在下一次打开时自己续跑。
 						this.#pauseGoal(sessionId, outcome.session);

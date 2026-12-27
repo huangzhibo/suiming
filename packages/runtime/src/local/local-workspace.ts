@@ -15,20 +15,21 @@ import {
 	compareCodeUnits,
 	parseMarkdownDocument,
 	parseStoryIndexYaml,
+	parseTextIndex,
 	parseYaml,
 	sha256Hex,
-	TARGET_DESIGN_KINDS,
 } from "@suiming/story";
 import { Value } from "typebox/value";
 import { codePointCount } from "../artifact/code-points.js";
-import { type TextCurrency, textCurrencies } from "../artifact/derived.js";
+import { releaseReadiness, releaseSummary, type TextCurrency } from "../artifact/derived.js";
 import { ArtifactError } from "../artifact/errors.js";
 import type { OpenPackageFile } from "../artifact/open-package.js";
 import { OpenStoryDirectoryCache, readOpenStoryDirectory } from "../artifact/open-story-directory.js";
 import { commitResult, rollbackResult } from "../artifact/revision-summary.js";
+import { changeReceiptId } from "../artifact/story-change.js";
 import { storyPackageCodec } from "../artifact/story-package-codec.js";
 import { sessionSummaries, taskSummaries } from "../execution/session-summary.js";
-import { ActionDetailReader } from "../harness/action-detail.js";
+import { ActionDetailReader, checkedProposal, proposalCommandId } from "../harness/action-detail.js";
 import { compileDesignViewContext } from "../harness/design-view-context.js";
 import { productEventSnapshot } from "../harness/event-snapshot.js";
 import { parseHostContextTask } from "../harness/host-context.js";
@@ -56,7 +57,11 @@ const decode = (bytes: Uint8Array) => new TextDecoder("utf-8", { fatal: true }).
 /** 目录投影与 diff 把哪些 mediaType 当文本：Markdown、YAML、JSON 都是作者可读的作品文件。 */
 const textual = (mediaType: string) => mediaType.startsWith("text/") || /yaml|json/u.test(mediaType);
 const STORY_INDEX_PATH = "outline/story/index.yaml";
-type TextProjection = { storyText: TextCurrency[]; derivedError?: string };
+type TextProjection = {
+	storyText: TextCurrency[];
+	readiness?: ReturnType<typeof releaseSummary>;
+	derivedError?: string;
+};
 
 /** 两侧 blob id 不同的作品文件，按路径排序；只比摘要，不读正文。 */
 function changedFiles(
@@ -85,6 +90,8 @@ interface FileProjection {
 	blobId: string;
 	file: Omit<ShownFile, "dirty">;
 	index?: StoryIndexView;
+	chapters?: LocalCommandOutput<"workspace.show">["chapters"];
+	textIndexError?: string;
 }
 
 /** 目录投影尽力解析：编码或 frontmatter 坏了仍列出文件，由 Checker 在检查 / 提交时给出准确诊断。 */
@@ -107,6 +114,18 @@ function projectStoryFile(file: OpenPackageFile): FileProjection {
 			heading = /^#[ \t]+(.+?)[ \t#]*$/mu.exec(document.body)?.[1];
 		} catch {
 			frontmatter = {};
+		}
+	}
+	let chapters: FileProjection["chapters"];
+	let textIndexError: string | undefined;
+	if (file.path === "text/index.yaml") {
+		try {
+			chapters = parseTextIndex(parseYaml(text ?? "", file.path)).map((chapter) => ({
+				...chapter,
+				beatIds: [...chapter.beatIds],
+			}));
+		} catch (error) {
+			textIndexError = error instanceof Error ? error.message : String(error);
 		}
 	}
 	let index: StoryIndexView | undefined;
@@ -140,6 +159,8 @@ function projectStoryFile(file: OpenPackageFile): FileProjection {
 			frontmatter,
 		},
 		...(index === undefined ? {} : { index }),
+		...(chapters ? { chapters } : {}),
+		...(textIndexError ? { textIndexError } : {}),
 	};
 }
 
@@ -153,7 +174,6 @@ export class LocalWorkspace implements LocalCommandClient {
 	#unsubscribeExecution: (() => void) | undefined;
 	#modelsChanged = false;
 	/** 与 #sessions 同一次初始化得到的 gateway；启动预检用它，不再另开一次模型初始化。 */
-	#gateway: ModelGateway | undefined;
 	#loadingController: Promise<LocalSessionController> | undefined;
 	readonly #pending = new Map<string, { fingerprint: string; result: Promise<unknown> }>();
 	/** 正文时效投影只随已提交版本变化；按 head 缓存，避免每次 show 都从 git 历史重新派生。 */
@@ -204,13 +224,11 @@ export class LocalWorkspace implements LocalCommandClient {
 			this.#unsubscribeExecution?.();
 			this.#unsubscribeExecution = undefined;
 			this.#sessions = undefined;
-			this.#gateway = undefined;
 			this.#modelsChanged = false;
 		}
 		if (this.#sessions) return this.#sessions;
 		this.#loadingController ??= this.#models()
 			.then((models) => {
-				this.#gateway = models;
 				this.#sessions = new LocalSessionController({
 					project: this.project,
 					models,
@@ -250,7 +268,7 @@ export class LocalWorkspace implements LocalCommandClient {
 	}
 	async #execute(command: LocalCommandName, input: unknown): Promise<unknown> {
 		const project = this.project;
-		if (command === "workspace.file.read" || command === "workspace.file.save") {
+		if (command === "workspace.file.read" || command === "workspace.file.save" || command === "project.commit") {
 			const { expectedProjectId } = input as LocalCommandInput<"workspace.file.read">;
 			if (expectedProjectId !== undefined && expectedProjectId !== project.projectId)
 				throw new ArtifactError("workspace_project_mismatch", "作品已切换，原作品的文件操作没有执行");
@@ -333,10 +351,14 @@ export class LocalWorkspace implements LocalCommandClient {
 					readOpenStoryDirectory(project.paths.checkoutPath, this.#directoryCache),
 					project.historyReader().fileDigests(record.headRevisionId),
 				]);
+				let chapters: FileProjection["chapters"];
+				let textIndexError: string | undefined;
 				let index: StoryIndexView = { volumes: [], openEnded: false };
 				const files = directory.files.map((file) => {
 					const projection = this.#projection(file);
 					if (projection.index) index = projection.index;
+					if (projection.chapters) chapters = projection.chapters;
+					if (projection.textIndexError) textIndexError = projection.textIndexError;
 					return { ...projection.file, dirty: before.get(file.path) !== projection.blobId };
 				});
 				const derived = await this.#textProjectionFor(record.headRevisionId);
@@ -349,13 +371,14 @@ export class LocalWorkspace implements LocalCommandClient {
 						[...before.keys()].some((path) => !directory.files.some((current) => current.path === path)),
 					files,
 					volumes: "error" in index ? [] : index.volumes,
+					...(chapters ? { chapters } : {}),
+					...(textIndexError ? { textIndexError } : {}),
 					...("error" in index
 						? { storyIndexError: index.error }
 						: index.openEnded
 							? { openEnded: true as const }
 							: {}),
-					storyText: derived.storyText,
-					...(derived.derivedError === undefined ? {} : { derivedError: derived.derivedError }),
+					...derived,
 					revisions: (await project.history()).map((revision) => ({
 						id: revision.id,
 						parentId: revision.parentId,
@@ -365,8 +388,19 @@ export class LocalWorkspace implements LocalCommandClient {
 			case "project.check":
 				// 检查本身抛错时和其它命令一样抛出去：渲染层的 act() 会显示原因，不必在带内多一个字段。
 				return checkSummary(await project.check());
+			case "read.prefix":
+				return project.readPrefix(input as LocalCommandInput<"read.prefix">);
+			case "change.preview":
+				return project.previewChange((input as LocalCommandInput<"change.preview">).change);
+			case "change.adopt": {
+				const { change, commandId } = input as LocalCommandInput<"change.adopt">;
+				const result = await project.adoptChange(change, commandId);
+				this.#changed();
+				return result;
+			}
 			case "project.commit": {
-				const result = await project.commitCheckout();
+				const args = input as LocalCommandInput<"project.commit">;
+				const result = await project.commitCheckout(args);
 				this.#changed();
 				return commitResult(result);
 			}
@@ -430,31 +464,15 @@ export class LocalWorkspace implements LocalCommandClient {
 			}
 			case "workspace.reviews": {
 				const { candidate, reviews } = await committedReviews(project);
-				const designKinds = new Set<string>(TARGET_DESIGN_KINDS);
-				const designPaths = new Set(
-					candidate.artifacts
-						.filter((artifact) => designKinds.has(artifact.identity.kind))
-						.map((artifact) => artifact.path),
-				);
+				const present = new Set(candidate.artifacts.map((item) => item.path));
 				const result: LocalCommandOutput<"workspace.reviews"> = [];
 				for (const { review, summary } of reviews) {
-					const scope = review.file.scope;
-					const paths =
-						scope.kind === "beats"
-							? scope.storyBeatIds.map((id) => `text/${id}.md`)
-							: scope.kind === "source"
-								? candidate.artifacts
-										.filter(
-											(artifact) =>
-												artifact.identity.namespace.kind === "source" &&
-												artifact.identity.namespace.sourceId === scope.sourceId,
-										)
-										.map((artifact) => artifact.path)
-								: review.file.layer === "text"
-									? candidate.artifacts
-											.filter((artifact) => artifact.identity.kind === "story-text")
-											.map((artifact) => artifact.path)
-									: [...designPaths];
+					// 归属以实际审过的文件为准。目录改编后，旧意见不能挂到新章或漏掉同一情节的另一章。
+					const paths = [...review.file.subjects.keys()].filter(
+						(path) =>
+							present.has(path) &&
+							(review.file.layer !== "text" || (path.startsWith("text/") && path.endsWith(".md"))),
+					);
 					result.push({
 						...summary,
 						paths: paths.sort(),
@@ -483,21 +501,18 @@ export class LocalWorkspace implements LocalCommandClient {
 				return this.#once(args.commandId, { command, args }, async () => {
 					// 先预检模型与凭据，再建 session：配置问题在创建前就以 profile 名报出，不留下一条空 session。
 					const controller = await this.#controller();
-					const gateway = this.#modelsChanged ? await this.#models() : this.#gateway;
-					const binding =
-						args.sessionId === undefined || args.model !== undefined
-							? (await gateway?.bind("main", args.model))?.snapshot
-							: undefined;
-					const result = await controller.send({
-						commandId: args.commandId,
-						text: args.text,
-						...(args.sessionId === undefined ? {} : { sessionId: args.sessionId }),
-						...(args.model === undefined ? {} : { model: args.model }),
-						...(binding === undefined ? {} : { binding }),
-						...(args.discuss === undefined ? {} : { discuss: args.discuss }),
-						...(args.goal === true ? { goal: true } : {}),
-						onEvent: () => this.#changed("stream"),
-					});
+					const result = await controller.send(
+						{
+							commandId: args.commandId,
+							text: args.text,
+							...(args.sessionId === undefined ? {} : { sessionId: args.sessionId }),
+							...(args.model === undefined ? {} : { model: args.model }),
+							...(args.discuss === undefined ? {} : { discuss: args.discuss }),
+							...(args.goal === true ? { goal: true } : {}),
+							onEvent: () => this.#changed("stream"),
+						},
+						this.#modelsChanged ? await this.#models() : undefined,
+					);
 					this.#changed();
 					void controller
 						.completion(result.sessionId)
@@ -566,6 +581,11 @@ export class LocalWorkspace implements LocalCommandClient {
 				this.#actions ??= new ActionDetailReader(project);
 				const detail = ref === undefined ? undefined : await this.#actions.read(ref.id, args.actionId);
 				if (detail === undefined) throw new ArtifactError("action_not_found", "这一步的原始记录没有保存");
+				if (!task && checkedProposal(detail)) {
+					const commandId = proposalCommandId(session.id, args.actionId);
+					const revision = await project.committedRevision(changeReceiptId(commandId));
+					return { ...detail, proposal: { commandId, ...(revision ? { revisionId: revision.id } : {}) } };
+				}
 				return detail;
 			}
 			case "session.attach": {
@@ -592,7 +612,8 @@ export class LocalWorkspace implements LocalCommandClient {
 		const value = (async (): Promise<TextProjection> => {
 			try {
 				const reader = this.project.historyReader();
-				return { storyText: await textCurrencies(reader, revisionId, await reader.snapshot(revisionId)) };
+				const result = await releaseReadiness(reader, revisionId, await reader.snapshot(revisionId));
+				return { storyText: result.texts, readiness: releaseSummary(result) };
 			} catch (error) {
 				// 派生坏了不该让目录列表也消失；标出原因，让 Checker / 命令行给准确诊断。
 				return { storyText: [], derivedError: error instanceof Error ? error.message : String(error) };

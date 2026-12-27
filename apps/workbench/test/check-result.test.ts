@@ -109,7 +109,7 @@ test("绑定期失败是检查的答案：带诊断的命令错误收进结果�
 
 test("检查提示：通过且无诊断不给详情，有警告、未通过或绑定失败给详情；missing_text 不算正文问题", () => {
 	const snapshot = { at: 0, revisionId: "r1", dirtyFiles: 0, basis: "" };
-	const missing = [{ storyBeatId: "beat-0002", code: "missing_text", message: "还没有正文" }];
+	const missing = [{ textId: "beat-0002", code: "missing_text", message: "还没有正文" }];
 	assert.deepEqual(
 		checkNotice({
 			...snapshot,
@@ -129,7 +129,7 @@ test("检查提示：通过且无诊断不给详情，有警告、未通过或�
 				passed: false,
 				designPassed: false,
 				storyTextPassed: false,
-				storyTextFailures: [...missing, { storyBeatId: "beat-0001", code: "empty_text", message: "正文为空" }],
+				storyTextFailures: [...missing, { textId: "beat-0001", code: "empty_text", message: "正文为空" }],
 				diagnostics: [error("c.md", "作品声明完结，但没有回应记录"), warning("a.md", "提到了黄盖")],
 			}),
 		}),

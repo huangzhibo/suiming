@@ -17,6 +17,8 @@ interface CheckoutWriteJournal {
 	schemaVersion: 1;
 	transactionId: string;
 	targetRevisionId: string;
+	/** 版本指针移动前先暂存。重开仍在此版本说明没有生效，不能落盘。 */
+	baseRevisionId?: string;
 	operations: CheckoutWriteOperation[];
 }
 
@@ -44,6 +46,10 @@ function parseJournal(value: unknown): CheckoutWriteJournal {
 		!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u.test(journal.transactionId) ||
 		typeof journal.targetRevisionId !== "string" ||
 		journal.targetRevisionId.length === 0 ||
+		(journal.baseRevisionId !== undefined &&
+			(typeof journal.baseRevisionId !== "string" ||
+				!journal.baseRevisionId ||
+				journal.baseRevisionId === journal.targetRevisionId)) ||
 		!Array.isArray(journal.operations)
 	) {
 		throw new ArtifactError("checkout_journal_corrupt", "Checkout write journal header is invalid");
@@ -89,7 +95,7 @@ export class LocalCheckoutSynchronizer {
 		this.#stagingRoot = join(this.#privatePath, "checkout-staging");
 	}
 
-	async recover(expectedRevisionId: string): Promise<boolean> {
+	async recover(expectedRevisionId: string, kept: string[] = []): Promise<boolean> {
 		await confinedPath(this.checkoutPath, this.#journalPath);
 		await confinedPath(this.checkoutPath, this.#stagingRoot);
 		let journal: CheckoutWriteJournal;
@@ -106,13 +112,18 @@ export class LocalCheckoutSynchronizer {
 				`Cannot read checkout write journal: ${(error as Error).message}`,
 			);
 		}
+		if (journal.baseRevisionId === expectedRevisionId) {
+			await rm(this.#journalPath);
+			await rm(this.#stagingRoot, { recursive: true, force: true });
+			return false;
+		}
 		if (journal.targetRevisionId !== expectedRevisionId) {
 			throw new ArtifactError(
 				"checkout_journal_revision_mismatch",
 				`Checkout journal targets ${journal.targetRevisionId}, but Project head is ${expectedRevisionId}`,
 			);
 		}
-		await this.#apply(journal);
+		await this.#apply(journal, kept);
 		return true;
 	}
 
@@ -122,6 +133,19 @@ export class LocalCheckoutSynchronizer {
 		targetRevisionId: string,
 	): Promise<void> {
 		await this.recover(targetRevisionId);
+		await this.prepare(beforeFiles, afterFiles, targetRevisionId);
+		await this.recover(targetRevisionId);
+	}
+
+	/** 写前日志在移动 ref 之前落盘。暂存目录只含需要改变的文件。 */
+	async prepare(
+		beforeFiles: readonly OpenPackageFile[],
+		afterFiles: readonly OpenPackageFile[],
+		targetRevisionId: string,
+		baseRevisionId?: string,
+	): Promise<void> {
+		await confinedPath(this.checkoutPath, this.#journalPath);
+		await confinedPath(this.checkoutPath, this.#stagingRoot);
 		const before = filesByPath(beforeFiles);
 		const after = filesByPath(afterFiles);
 		const paths = [...new Set([...before.keys(), ...after.keys()])].sort();
@@ -137,7 +161,12 @@ export class LocalCheckoutSynchronizer {
 		const transactionId = randomUUID();
 		const stagingPath = join(this.#stagingRoot, transactionId);
 		for (const operation of operations) {
-			await confinedPath(this.checkoutPath, join(this.checkoutPath, operation.path));
+			const target = await confinedPath(this.checkoutPath, operation.path);
+			if (baseRevisionId && (await fileHash(target)) !== operation.beforeSha256)
+				throw new ArtifactError(
+					"checkout_selection_changed",
+					`${operation.path} 在准备改稿时发生变化，请重新读取后再采用`,
+				);
 			const file = after.get(operation.path);
 			if (file === undefined) continue;
 			const path = join(stagingPath, operation.path);
@@ -150,6 +179,7 @@ export class LocalCheckoutSynchronizer {
 			schemaVersion: 1,
 			transactionId,
 			targetRevisionId,
+			...(baseRevisionId ? { baseRevisionId } : {}),
 			operations,
 		};
 		await mkdir(this.#privatePath, { recursive: true, mode: 0o700 });
@@ -161,10 +191,9 @@ export class LocalCheckoutSynchronizer {
 			await rm(temporaryJournal, { force: true }).catch(() => undefined);
 			throw error;
 		}
-		await this.#apply(journal);
 	}
 
-	async #apply(journal: CheckoutWriteJournal): Promise<void> {
+	async #apply(journal: CheckoutWriteJournal, kept: string[]): Promise<void> {
 		const stagingPath = join(this.#stagingRoot, journal.transactionId);
 		await confinedPath(this.checkoutPath, stagingPath);
 		for (const operation of journal.operations) {
@@ -172,6 +201,11 @@ export class LocalCheckoutSynchronizer {
 			const currentHash = await fileHash(targetPath);
 			if (currentHash === operation.afterSha256) continue;
 			if (currentHash !== operation.beforeSha256) {
+				// Canon 已确认。作者在进程中断时改过同一文件，保留为当前草稿，继续补完其他文件。
+				if (journal.baseRevisionId !== undefined) {
+					kept.push(operation.path);
+					continue;
+				}
 				throw new ArtifactError(
 					"checkout_write_conflict",
 					`Checkout changed while materializing ${operation.path}`,
@@ -192,6 +226,10 @@ export class LocalCheckoutSynchronizer {
 			await mkdir(dirname(targetPath), { recursive: true });
 			await confinedPath(this.checkoutPath, targetPath);
 			await confinedPath(this.checkoutPath, stagedPath);
+			if (journal.baseRevisionId !== undefined && (await fileHash(targetPath)) !== operation.beforeSha256) {
+				kept.push(operation.path);
+				continue;
+			}
 			await rename(stagedPath, targetPath);
 		}
 		await rm(stagingPath, { recursive: true, force: true });

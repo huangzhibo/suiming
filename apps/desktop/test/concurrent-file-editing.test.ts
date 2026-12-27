@@ -31,6 +31,12 @@ test("持续 Agent 写入与多文件草稿：手动保存迟到回执与自动�
 	const errors = collectPageErrors(page);
 	const button = (name: string) => page.getByRole("button", { name, exact: true });
 	const editor = page.getByLabel("编辑文件内容", { exact: true });
+	// CodeMirror 管理自己的选区。按真实编辑方式全选并输入，等编辑器确认后再切页或保存。
+	const replaceDraft = async (text: string) => {
+		await editor.press("Meta+a");
+		await page.keyboard.insertText(text);
+		await eventually(async () => (await editor.innerText()) === text, `写入${text}`);
+	};
 	const waitGate = (name: string) =>
 		eventually(() => app.evaluate((_, name) => (globalThis as Callbacks).testGateReached(name), name), name);
 	try {
@@ -41,7 +47,7 @@ test("持续 Agent 写入与多文件草稿：手动保存迟到回执与自动�
 			await page.getByRole("textbox", { name: "搜索对象或文件", exact: true }).fill(`${name}.md`);
 			await page.keyboard.press("Enter");
 			await button("切换到编辑视图").click();
-			await editor.fill(`${name}的草稿`);
+			await replaceDraft(`${name}的草稿`);
 			tabs.push((await page.locator('.tab-btn[data-active="true"]').getAttribute("data-tab-id")) ?? "");
 		}
 		const activate = (index: number) => page.locator(`[data-tab-id="${tabs[index]}"]`).click();
@@ -50,7 +56,7 @@ test("持续 Agent 写入与多文件草稿：手动保存迟到回执与自动�
 		await input.press("Meta+Enter");
 		await waitGate("agent-stale-write");
 		await activate(0);
-		await editor.fill("甲的草稿，手动保存");
+		await replaceDraft("甲的草稿，手动保存");
 		await app.evaluate(() => {
 			(globalThis as Callbacks).workspaceTestCallbacks.command = "workspace.file.save";
 		});
@@ -60,7 +66,7 @@ test("持续 Agent 写入与多文件草稿：手动保存迟到回执与自动�
 			"作者保存落盘，回执暂扣",
 		);
 		assert.equal(await readFile(join(root, "甲.md"), "utf8"), "甲的草稿，手动保存");
-		await editor.fill("甲的草稿，手动保存，作者继续写");
+		await replaceDraft("甲的草稿，手动保存，作者继续写");
 		await activate(1);
 		await editor.focus();
 		await openGate(app, "agent-stale-write");

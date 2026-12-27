@@ -46,3 +46,31 @@ for (const mutation of ["create", "replace", "delete"] as const) {
 		}
 	});
 }
+
+test("写前日志只在目标版本生效后补写，保留停机期间的手改，其他文件照常补齐", async () => {
+	const root = await mkdtemp(join(tmpdir(), "suiming-stage-"));
+	try {
+		await mkdir(join(root, "intent"));
+		const files = (text: string) =>
+			["a", "b"].map((name) => ({
+				path: `intent/${name}.md`,
+				mediaType: "text/markdown",
+				bytes: Buffer.from(text),
+			}));
+		for (const f of files("old")) await writeFile(join(root, f.path), f.bytes);
+		const sync = new LocalCheckoutSynchronizer(root);
+		await sync.prepare(files("old"), files("new"), "after", "before");
+		await new LocalCheckoutSynchronizer(root).recover("before");
+		assert.equal(await readFile(join(root, "intent/b.md"), "utf8"), "old");
+		await sync.prepare(files("old"), files("new"), "after", "before");
+		await writeFile(join(root, "intent/a.md"), "作者的新稿");
+		const kept: string[] = [];
+		assert.equal(await new LocalCheckoutSynchronizer(root).recover("after", kept), true);
+		assert.deepEqual(kept, ["intent/a.md"]);
+		assert.equal(await readFile(join(root, "intent/a.md"), "utf8"), "作者的新稿");
+		assert.equal(await readFile(join(root, "intent/b.md"), "utf8"), "new");
+		assert.equal(await sync.recover("after"), false);
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});

@@ -58,7 +58,7 @@ test("讨论：/讨论 打开后只读不碰草稿，点标记关上后照方案
 
 		await toggle.click();
 		await toggle.waitFor({ state: "detached" });
-		await input.fill("照方案改");
+		await input.fill("照方案改，连同我在核心设定里的草稿一起提交。");
 		await page.getByRole("button", { name: "发送", exact: true }).click();
 		await page.getByText("改好了，已经提交。", { exact: true }).waitFor();
 		await eventually(async () => !(await discuss()), "对话记下讨论关上");

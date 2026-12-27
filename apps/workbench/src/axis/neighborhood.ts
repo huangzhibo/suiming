@@ -71,12 +71,12 @@ export function neighborhoodFor(book: Book, path: string): Neighborhood {
 		}
 	}
 	if (file?.kind === "story-beat") {
-		const text = book.text(file.localId);
-		if (text) down.push({ path: text.path, title: book.title(text), kind: text.kind, key: "text/ 同 id 实现" });
+		for (const text of book.textsForBeat(file.localId))
+			down.push({ path: text.path, title: book.title(text), kind: text.kind, key: "对应正文" });
 	}
 	if (file?.kind === "story-text") {
-		const beat = book.beat(file.localId);
-		if (beat) up.push({ path: beat.path, title: book.title(beat), kind: beat.kind, key: "这篇正文的情节设计" });
+		for (const beat of book.beatsForText(file.localId))
+			up.push({ path: beat.path, title: book.title(beat), kind: beat.kind, key: "这篇正文的情节设计" });
 	}
 	return { up: grouped(book, up), down: grouped(book, down) };
 }

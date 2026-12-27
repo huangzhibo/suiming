@@ -165,9 +165,9 @@ export function CheckPage({
 		...(outcome.failure?.diagnostics ?? result?.diagnostics ?? []),
 		...blocking.map((failure) => ({
 			severity: "error" as const,
-			path: textPathFor(failure.storyBeatId),
+			path: textPathFor(failure.textId),
 			detail: failure.message,
-			message: `${failure.storyBeatId}:${failure.code}:${failure.message}`,
+			message: `${failure.textId}:${failure.code}:${failure.message}`,
 		})),
 	];
 	const search = filter.query.trim().toLocaleLowerCase();

@@ -2,6 +2,7 @@ import { CircleAlert, MessageSquarePlus, Save, X } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverDescription, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
+import { paragraphSpans } from "./anchors.js";
 import { StoryAxis } from "./axis/StoryAxis.js";
 import { invoke } from "./bridge.js";
 import { CheckPage } from "./check-page.js";
@@ -209,6 +210,23 @@ export function DocumentGroup({ groupId, first, last }: { groupId: string; first
 		});
 		return () => cancelAnimationFrame(frame);
 	}, [restoreKey, kind, primary.isLoading, isBeat, secondary.isLoading, directory.isLoading, view.scrolls]);
+	// 已采用的文字可能比章节查询先到。等目标原句在当前稿中唯一出现后，再走阅读态原有的段落定位。
+	useEffect(() => {
+		const reveal = view.reveal;
+		if (!reveal || !("quote" in reveal) || view.edit !== "read" || editPath !== reveal.path || !reveal.quote) return;
+		const body = stripFrontmatter(buffer);
+		const start = body.indexOf(reveal.quote);
+		if (start < 0 || start !== body.lastIndexOf(reveal.quote)) return;
+		const span = paragraphSpans(body).find((p) => p.end >= start + reveal.offset);
+		if (!span) return;
+		const frame = requestAnimationFrame(() => {
+			const paragraph = bodyRef.current?.querySelector<HTMLElement>(`.prose-text p[data-index="${span.index}"]`);
+			if (!paragraph) return;
+			paragraph.scrollIntoView({ block: "center" });
+			patch({ selPara: span.index, reveal: null });
+		});
+		return () => cancelAnimationFrame(frame);
+	}, [view.reveal, view.edit, editPath, buffer, patch]);
 	const selectReadingText = useCallback(
 		(selection: Selection, focusInput = false) => {
 			const body = bodyRef.current;
@@ -371,7 +389,7 @@ export function DocumentGroup({ groupId, first, last }: { groupId: string; first
 	const report = reviews.find((item) =>
 		kind === "issue" ? item.id === pageTarget(page) : reviewFile && item.path === rawPath,
 	);
-	const textCount = book.order.filter((id) => book.text(id)).length;
+	const textCount = book.chapters.filter(({ id }) => book.text(id)).length;
 	const dirtyCount = data.files.filter((item) => item.dirty).length;
 	const feedback =
 		groupId === layout.activeGroup && !closeRequest
@@ -981,7 +999,7 @@ export function DocumentGroup({ groupId, first, last }: { groupId: string; first
 					)}
 				</span>
 				<span className="document-progress shrink-0">
-					正文 {textCount} / {book.order.length}
+					正文 {textCount} / {book.chapters.length}
 				</span>
 			</div>
 		</main>

@@ -6,7 +6,7 @@ import { type HarnessTool, ToolRejection } from "./tool.js";
 const Parameters = Type.Object(
 	{
 		action: Type.Union([Type.Literal("context"), Type.Literal("open"), Type.Literal("diff")]),
-		path: Type.Optional(Type.String({ description: "作品内文件路径；打开正文用 text/<beat>.md" })),
+		path: Type.Optional(Type.String({ description: "作品内文件路径；打开正文用 text/<text-id>.md" })),
 		expectedLocation: Type.Optional(
 			Type.String({ description: "先查询 context，使用返回的 location；作者切页后不抢回旧页面" }),
 		),

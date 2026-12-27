@@ -38,6 +38,7 @@ export const pageTarget = (page: string) => page.slice(page.indexOf(":") + 1);
 export const KIND_LABEL: Record<string, string> = {
 	"story-beat": "情节",
 	"story-text": "正文",
+	"text-index": "章节目录",
 	"story-contract": "读者期待",
 	character: "人物",
 	place: "地点",
@@ -64,14 +65,17 @@ export const KIND_COLOR: Record<string, string> = {
 	world: "var(--muted-foreground)",
 	intent: "var(--purple)",
 };
-export const textPathFor = (beatId: string) => `text/${beatId}.md`;
+export const textPathFor = (textId: string) => `text/${textId}.md`;
 
 export class Book {
 	readonly data: WorkspaceData;
 	readonly byPath: Map<string, FileEntry>;
 	readonly order: string[];
+	readonly chapters: NonNullable<WorkspaceData["chapters"]>;
 	readonly links: Link[];
 	readonly #byKindId: Map<string, FileEntry>;
+	readonly #textsByBeat = new Map<string, string[]>();
+	readonly #beatsByText = new Map<string, string[]>();
 	constructor(data: WorkspaceData) {
 		this.data = data;
 		this.byPath = new Map(data.files.map((file) => [file.path, file]));
@@ -86,6 +90,15 @@ export class Book {
 			.map((file) => file.localId)
 			.sort();
 		this.order = [...declared, ...undeclared];
+		this.chapters = data.chapters ?? this.order.map((id) => ({ id, beatIds: [id] }));
+		for (const chapter of this.chapters) {
+			this.#beatsByText.set(chapter.id, chapter.beatIds);
+			for (const id of chapter.beatIds) {
+				const items = this.#textsByBeat.get(id) ?? [];
+				items.push(chapter.id);
+				this.#textsByBeat.set(id, items);
+			}
+		}
 		this.links = deriveLinks(this);
 	}
 	file(kind: string, localId: string): FileEntry | undefined {
@@ -94,8 +107,30 @@ export class Book {
 	beat(beatId: string): FileEntry | undefined {
 		return this.file("story-beat", beatId);
 	}
-	text(beatId: string): FileEntry | undefined {
-		return this.file("story-text", beatId);
+	text(textId: string): FileEntry | undefined {
+		return this.file("story-text", textId);
+	}
+	get independentChapters() {
+		return !!this.data.chapters || !!this.data.textIndexError;
+	}
+	textsForBeat(beatId: string) {
+		return (this.#textsByBeat.get(beatId) ?? []).flatMap((id) => this.text(id) ?? []);
+	}
+	beatsForText(textId: string) {
+		return (this.#beatsByText.get(textId) ?? []).flatMap((id) => this.beat(id) ?? []);
+	}
+	/** 跨章时采用最需要作者注意的状态，精确定位仍分别走各章链接。 */
+	proseForBeat(beatId: string) {
+		const files = this.textsForBeat(beatId);
+		const changed = files.some((item) => this.currencyOf(item.localId)?.state === "design-changed");
+		const unknown = files.some((item) => this.currencyOf(item.localId)?.state === "unknown");
+		return files.length === 0
+			? undefined
+			: {
+					files,
+					dirty: files.some((f) => f.dirty),
+					state: changed ? "design-changed" : unknown ? "unknown" : "current",
+				};
 	}
 	volumeOf(beatId: string) {
 		return this.data.volumes.find((volume) => volume.beatIds.includes(beatId));
@@ -106,8 +141,8 @@ export class Book {
 	title(file: FileEntry | undefined): string {
 		if (!file) return "";
 		if (file.kind === "story-text") {
-			const beat = this.beat(file.localId);
-			return `${beat?.title ?? file.localId} · 正文`;
+			const beat = this.beatsForText(file.localId)[0];
+			return `${this.chapters.find((item) => item.id === file.localId)?.title ?? beat?.title ?? file.heading ?? file.localId} · 正文`;
 		}
 		if (file.kind === "story-index") return "目录 · index.yaml";
 		const name = file.frontmatter.name;
@@ -157,7 +192,7 @@ export class Book {
 	}
 	/** 一篇正文相对 Design 的时效（从版本历史派生）；没有正文时为 undefined。 */
 	currencyOf(beatId: string) {
-		const entry = this.data.storyText.find((item) => item.storyBeatId === beatId);
+		const entry = this.data.storyText.find((item) => item.textId === beatId);
 		return entry === undefined || entry.state === "missing" ? undefined : entry;
 	}
 	currencyLabel(beatId: string): { text: string; tone: "green" | "amber" | "gray" } | undefined {
@@ -289,8 +324,7 @@ export function backlinksFor(book: Book, path: string): BacklinkGroup[] {
 		});
 	}
 	if (file?.kind === "story-beat") {
-		const text = book.text(file.localId);
-		if (text)
+		for (const text of book.textsForBeat(file.localId))
 			push("这一节的正文", {
 				path: text.path,
 				title: book.title(text),
@@ -298,8 +332,8 @@ export function backlinksFor(book: Book, path: string): BacklinkGroup[] {
 			});
 	}
 	if (file?.kind === "story-text") {
-		const beat = book.beat(file.localId);
-		if (beat) push("这篇正文的情节设计", { path: beat.path, title: book.title(beat), meta: beat.localId });
+		for (const beat of book.beatsForText(file.localId))
+			push("这篇正文的情节设计", { path: beat.path, title: book.title(beat), meta: beat.localId });
 	}
 	return [...groups.values()];
 }
@@ -319,11 +353,11 @@ export const paragraphs = (content: string) =>
 export const shortId = (id: string) => (id.length > 14 ? `${id.slice(0, 10)}…` : id);
 export const codePoints = (text: string) => [...text].length;
 
-/** 审稿报告挂到 artifact：以被审路径为准；StoryBeat 也算上同 id 正文的报告。 */
+/** 审稿报告挂到 artifact：按阅读目录关联情节与被审章节。 */
 export function reviewsFor(book: Book, reviews: ReviewReport[], path: string): ReviewReport[] {
 	const file = book.byPath.get(path);
 	const paths = new Set([path]);
-	if (file?.kind === "story-beat") paths.add(textPathFor(file.localId));
-	if (file?.kind === "story-text") paths.add(book.beat(file.localId)?.path ?? "");
+	if (file?.kind === "story-beat") for (const text of book.textsForBeat(file.localId)) paths.add(text.path);
+	if (file?.kind === "story-text") for (const beat of book.beatsForText(file.localId)) paths.add(beat.path);
 	return reviews.filter((report) => report.paths.some((subject) => paths.has(subject)));
 }

@@ -72,7 +72,8 @@ export function DocumentToolbar({
 	const kind = pageKind(view.page);
 	const raw =
 		kind === "file" || kind === "diff" ? pageTarget(view.page) : kind === "artifact" ? view.page : file?.path;
-	const beat = kind === "artifact" && file?.kind === "story-beat" && file.namespace === "target";
+	const beat =
+		!book.independentChapters && kind === "artifact" && file?.kind === "story-beat" && file.namespace === "target";
 	const textPath = beat && file ? textPathFor(file.localId) : "";
 	const current =
 		(view.edit !== "read" || !file) && view.targetPath

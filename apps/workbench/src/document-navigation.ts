@@ -10,14 +10,43 @@ import {
 	type WorkbenchState,
 } from "./view-state.js";
 
+/** 新标签搜索按匹配强度分组。组内沿用作品和文件树顺序，显示条数由视图决定。 */
+export function searchDocumentPages(book: Book, files: readonly string[], query: string): string[] {
+	const search = query.trim().toLowerCase();
+	if (!search) return [];
+	const exact: string[] = [];
+	const prefix: string[] = [];
+	const partial: string[] = [];
+	const paths: string[] = [];
+	const collect = (page: string) => {
+		const title = book.pageTitle(page).toLowerCase();
+		const path = (pageKind(page) === "file" ? pageTarget(page) : page).toLowerCase();
+		if (title === search || path === search) exact.push(page);
+		else if (title.startsWith(search)) prefix.push(page);
+		else if (title.includes(search)) partial.push(page);
+		else if (path.includes(search)) paths.push(page);
+	};
+	for (const file of book.data.files) {
+		if (file.kind !== "story-text") collect(documentTarget(book, file.path).page);
+	}
+	for (const path of files) {
+		const file = book.byPath.get(path);
+		if (!file || file.kind === "story-text") collect(filePage(path));
+	}
+	return exact.concat(prefix, partial, paths);
+}
+
 /** 文件树描述物理位置；已识别的文件仍打开同一作品页，并明确设计 / 正文。 */
 export function documentTarget(book: Book | undefined, requested: string) {
 	const fromFile = pageKind(requested) === "file";
 	const path = fromFile ? pageTarget(requested) : requested;
 	const file = book?.byPath.get(path);
-	const beat = file?.kind === "story-text" && file.namespace === "target" ? book?.beat(file.localId) : undefined;
+	const beat =
+		!book?.independentChapters && file?.kind === "story-text" && file.namespace === "target"
+			? book?.beat(file.localId)
+			: undefined;
 	const object = beat ?? file;
-	const isBeat = object?.kind === "story-beat" && object.namespace === "target";
+	const isBeat = !book?.independentChapters && object?.kind === "story-beat" && object.namespace === "target";
 	return {
 		// 对象页面渲染 Markdown 文档；索引与配置仍以文件展示，保留 YAML 缩进。
 		page: beat?.path ?? (file ? (path.endsWith(".md") ? path : filePage(path)) : requested),
@@ -81,7 +110,10 @@ export function documentPaths(book: Book | undefined, location: PageState): stri
 		...new Set([
 			path,
 			location.targetPath,
-			...(pageKind(location.page) === "artifact" && object?.kind === "story-beat" && object.namespace === "target"
+			...(!book?.independentChapters &&
+			pageKind(location.page) === "artifact" &&
+			object?.kind === "story-beat" &&
+			object.namespace === "target"
 				? [textPathFor(object.localId)]
 				: []),
 		]),
@@ -101,7 +133,8 @@ export function documentLocation(view: ViewState, book: Book | undefined) {
 	const kind = pageKind(page);
 	const rawPath = kind === "file" || kind === "diff" ? pageTarget(page) : page;
 	const file = kind === "artifact" || kind === "file" || kind === "diff" ? book?.byPath.get(rawPath) : undefined;
-	const isBeat = kind === "artifact" && file?.kind === "story-beat" && file.namespace === "target";
+	const isBeat =
+		!book?.independentChapters && kind === "artifact" && file?.kind === "story-beat" && file.namespace === "target";
 	const textPath = isBeat && file ? textPathFor(file.localId) : "";
 	const editPath =
 		view.targetPath && (view.edit !== "read" || (!file && !!view.documents[view.targetPath]))

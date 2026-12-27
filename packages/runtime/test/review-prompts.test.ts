@@ -43,7 +43,7 @@ test("正文审稿带上范围前一节与后一节的开头，可读但不计�
 		/# 范围前一节的正文（只查衔接，不在审查范围内）\n\n## text\/beat-0001\.md\n\n# beat-0001\n\nbeat-0001 的正文。/u,
 	);
 	assert.ok(second.readable?.("text/beat-0001.md"), "邻节可读");
-	assert.deepEqual(second.subject, { kind: "beats", storyBeatIds: ["beat-0002"] }, "邻节不进审稿主体");
+	assert.deepEqual(second.subject, { kind: "texts", textIds: ["beat-0002"] }, "邻节不进审稿主体");
 	const first = compileReviewContext({
 		candidate,
 		layer: "text",

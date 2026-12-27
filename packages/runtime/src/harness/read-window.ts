@@ -2,6 +2,16 @@ import { ToolRejection } from "./tool.js";
 
 const MAX_READ_BYTES = 50 * 1024;
 
+const utf8 = new TextDecoder("utf-8", { fatal: true });
+/** 对照两个版本时也不能用替代符把二进制内容伪装成可编辑的文字。 */
+export function readableText(bytes: Uint8Array) {
+	try {
+		return utf8.decode(bytes);
+	} catch {
+		return undefined;
+	}
+}
+
 /** 行号与列号均从 1 开始，列按 Unicode 码点计；长段落也能准确接着读。 */
 export function readWindow(content: string, params: { offset?: number; column?: number; limit?: number }) {
 	const lines = content.split("\n");

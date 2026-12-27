@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import {
@@ -234,6 +235,43 @@ test("后台回收发现缺失或失败会输出诊断，不把完成的 turn �
 				.sessions.every((session) => session.status === "idle" && session.lastFailure === undefined),
 		);
 	} finally {
+		project.close();
+		await rm(checkoutPath, { recursive: true, force: true });
+	}
+});
+
+test("作者消息、目标、模型与讨论、首次建对话在同一事务确认，失败不留半项", async () => {
+	const checkoutPath = await fixture();
+	const project = await LocalProjectService.init({ checkoutPath });
+	const db = new DatabaseSync(project.paths.databasePath);
+	try {
+		const provider = fauxProvider({
+			provider: "send-fail",
+			models: [{ id: "agent-model" }, { id: "reviewer-model" }],
+		});
+		provider.setResponses([fauxAssistantMessage("读完了")]);
+		const controller = new LocalSessionController({ project, models: gateway(provider) });
+		const fail = () =>
+			db.exec(
+				"CREATE TRIGGER fail_message BEFORE INSERT ON session_inbox BEGIN SELECT RAISE(ABORT,'injected'); END",
+			);
+		const request = { commandId: "new", text: "读第一卷" };
+		fail();
+		await assert.rejects(controller.send(request), /injected/);
+		assert.equal(project.loadExecutionEntities().sessions.length, 0);
+		db.exec("DROP TRIGGER fail_message");
+		const { sessionId } = await controller.send(request);
+		await controller.completion(sessionId);
+		const previous = project.loadExecutionEntities();
+		fail();
+		await assert.rejects(
+			controller.send({ sessionId, commandId: "edit", text: "修改这句", goal: true, discuss: true }),
+			/injected/,
+		);
+		assert.deepEqual(project.loadExecutionEntities(), previous);
+		assert.equal(project.readInbox(sessionId).length, 1);
+	} finally {
+		db.close();
 		project.close();
 		await rm(checkoutPath, { recursive: true, force: true });
 	}

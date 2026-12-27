@@ -30,14 +30,16 @@ export const CANON_REF = "refs/suiming/canon";
 const COMMAND_TRAILER = "Suiming-Command-Id";
 const FINGERPRINT_TRAILER = "Suiming-Fingerprint";
 
-/** 回执只在最近这些提交里找。进程崩溃后要核对的是刚发生的那一次，不是全部历史。 */
-const RECEIPT_SCAN_DEPTH = 64;
-
 const author = { name: "Suiming", email: "suiming@localhost" };
 
 interface CommitReceipt {
 	commandId: string;
 	fingerprint: string;
+}
+
+interface HistoryEntry {
+	revision: ProjectRevision;
+	receipt: CommitReceipt | undefined;
 }
 
 function trailers(message: string): CommitReceipt | undefined {
@@ -56,7 +58,7 @@ function commitFingerprint(changeSet: ChangeSet): string {
 		...changeSet.operations.map((operation) =>
 			operation.operation === "delete"
 				? `delete\u0000${artifactIdentityKey(operation.identity)}`
-				: `${operation.operation}\u0000${artifactIdentityKey(operation.identity)}\u0000${sha256Buffer(operation.bytes)}`,
+				: `${operation.operation}\u0000${artifactIdentityKey(operation.identity)}\u0000${operation.path}\u0000${operation.mediaType}\u0000${sha256Buffer(operation.bytes)}`,
 		),
 	];
 	return `sha256:${sha256Hex(parts.join("\u0001"))}`;
@@ -76,6 +78,8 @@ export interface GitCanonStoreOptions {
 export class GitCanonStore implements CanonStore {
 	readonly #dir: string;
 	readonly #now: () => Date;
+	/** 同一次读取即可得到历史和操作回执。只保留这一条已采用的祖先链，每次先核对 ref。 */
+	#log: { head: string; entries: HistoryEntry[] } | undefined;
 
 	constructor(options: GitCanonStoreOptions) {
 		this.#dir = options.dir;
@@ -126,10 +130,7 @@ export class GitCanonStore implements CanonStore {
 	}
 
 	async history(projectId: string): Promise<ProjectRevision[]> {
-		const oids = await this.#ancestors(projectId);
-		const revisions: ProjectRevision[] = [];
-		for (const oid of oids) revisions.push(await this.#revision(oid));
-		return revisions;
+		return (await this.#entries(projectId)).map(({ revision }) => ({ ...revision }));
 	}
 
 	async readProjectRevision(_projectId: string, revisionId: string): Promise<ProjectRevision> {
@@ -206,9 +207,10 @@ export class GitCanonStore implements CanonStore {
 		projectId: string,
 		changeSet: ChangeSet,
 		validate: ArtifactCandidateValidator,
-		command?: { commandId: string },
+		command?: { commandId: string; summary?: string; fingerprint?: string },
+		beforePromote?: (id: string, files: readonly OpenPackageFile[]) => Promise<void>,
 	): Promise<ProjectRevision> {
-		const fingerprint = commitFingerprint(changeSet);
+		const fingerprint = command?.fingerprint ?? commitFingerprint(changeSet);
 		if (command !== undefined) {
 			const previous = await this.receipt(projectId, command.commandId, fingerprint);
 			if (previous !== undefined) return previous;
@@ -223,7 +225,7 @@ export class GitCanonStore implements CanonStore {
 		const base = await this.snapshot(head);
 		const artifacts = applyChangeOperations(base.artifacts, changeSet.operations);
 		const candidate: ArtifactCandidate = { baseRevisionId: head, artifacts };
-		validate(candidate);
+		await validate(candidate, base);
 
 		const story: OpenPackageFile[] = artifacts.map((artifact) => ({
 			path: artifact.path,
@@ -233,21 +235,23 @@ export class GitCanonStore implements CanonStore {
 		const message =
 			command === undefined
 				? "提交"
-				: `提交\n\n${COMMAND_TRAILER}: ${command.commandId}\n${FINGERPRINT_TRAILER}: ${fingerprint}`;
-		const oid = await this.#writeCommit(head, story, message, undefined);
+				: `修改 ${
+						command.summary
+							?.split(/[\n\r\0]/u)[0]
+							?.trim()
+							.slice(0, 200) || "提交"
+					}\n\n${COMMAND_TRAILER}: ${command.commandId}\n${FINGERPRINT_TRAILER}: ${fingerprint}`;
+		const oid = await this.#writeCommit(head, story, message, beforePromote);
 		return this.#revision(oid);
 	}
 
-	/** 崩溃后核对：提交可能已落盘但回执没发出。只扫最近的提交。 */
+	/** 从已采用的祖先查回执，重发旧命令也不能把后来修改过的原文再改一次。 */
 	async receipt(projectId: string, commandId: string, fingerprint?: string): Promise<ProjectRevision | undefined> {
-		for (const oid of (await this.#ancestors(projectId)).slice(-RECEIPT_SCAN_DEPTH).reverse()) {
-			const { commit } = await git.readCommit({ fs, dir: this.#dir, oid });
-			const found = trailers(commit.message);
-			if (found?.commandId !== commandId) continue;
-			if (fingerprint !== undefined && found.fingerprint !== fingerprint) return undefined;
-			return this.#revision(oid);
-		}
-		return undefined;
+		const entry = (await this.#entries(projectId)).findLast((item) => item.receipt?.commandId === commandId);
+		if (!entry) return undefined;
+		if (fingerprint !== undefined && entry.receipt?.fingerprint !== fingerprint)
+			throw new ArtifactError("command_conflict", "这个操作编号已经用于另一项修改，请检查原来的操作");
+		return { ...entry.revision };
 	}
 
 	// --- 内部 ---
@@ -261,10 +265,16 @@ export class GitCanonStore implements CanonStore {
 		}
 	}
 
-	async #ancestors(projectId: string): Promise<string[]> {
+	async #entries(projectId: string): Promise<HistoryEntry[]> {
 		const head = await this.headRevisionId(projectId);
+		if (this.#log?.head === head) return this.#log.entries;
 		const log = await git.log({ fs, dir: this.#dir, ref: head });
-		return log.map((entry) => entry.oid).reverse();
+		const entries = log.reverse().map(({ oid, commit }) => ({
+			revision: { id: oid, parentId: commit.parent[0] ?? null },
+			receipt: trailers(commit.message),
+		}));
+		this.#log = { head, entries };
+		return entries;
 	}
 
 	/** 只读 commit 头。版本内容就是它的 tree，要内容用 `snapshot()`，不要在这里预先展开。 */
@@ -300,7 +310,7 @@ export class GitCanonStore implements CanonStore {
 		parent: string | undefined,
 		files: readonly OpenPackageFile[],
 		message: string,
-		_unused: undefined,
+		beforePromote: ((id: string, files: readonly OpenPackageFile[]) => Promise<void>) | undefined,
 	): Promise<string> {
 		// 先把内容写成 blob 与 tree，再写 commit，最后移 ref：任何一步失败都不会留下一个
 		// 指向半个版本的 Canon。
@@ -317,7 +327,13 @@ export class GitCanonStore implements CanonStore {
 				committer: { ...author, timestamp, timezoneOffset: 0 },
 			},
 		});
+		await beforePromote?.(oid, files);
 		await git.writeRef({ fs, dir: this.#dir, ref: CANON_REF, value: oid, force: true });
+		// 只有本实例确实推进了此前读过的那条链，才能增量补这一条。其他进程推进时以新 ref 重读。
+		if (this.#log && this.#log.head === parent) {
+			const entry = { revision: { id: oid, parentId: parent }, receipt: trailers(message) };
+			this.#log = { head: oid, entries: [...this.#log.entries, entry] };
+		}
 		return oid;
 	}
 

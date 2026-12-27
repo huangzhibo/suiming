@@ -5,9 +5,13 @@ import {
 	type DesignCheckResult,
 	type DesignDocuments,
 	type Diagnostic,
+	exactTextChecks,
 	parseReviewFile,
+	parseTextIndex,
 	parseYaml,
+	type ReadingChapter,
 	type ReviewFile,
+	readingOrder,
 	type StoryTextDocument,
 	type StoryTextVerificationResult,
 	verifyStoryText,
@@ -107,6 +111,9 @@ export function inspectStoryDesignCandidate(candidate: ArtifactCandidate): Inspe
 		}
 	}
 
+	// 一部只有章节的旧稿无需先补情节。没有显式正文目录时，仍由原故事目录确定顺序。
+	if (storyIndex === undefined && candidate.artifacts.some((item) => item.path === "text/index.yaml") && !beats.length)
+		storyIndex = { schema_version: 2, volumes: [{ id: "vol-0001", title: "第一卷", beat_ids: [] }] };
 	if (storyIndex === undefined) {
 		throw new ArtifactError("story_index_not_found", "作品缺少 outline/story/index.yaml");
 	}
@@ -123,25 +130,75 @@ export function inspectStoryDesignCandidate(candidate: ArtifactCandidate): Inspe
 	};
 	const design = bindDesignDocuments(documents);
 	const check = checkDesign(design);
-	const beatIds = new Set(design.story.beats.map((beat) => beat.id));
-	for (const review of reviews) {
-		if (review.file.scope.kind !== "beats") continue;
-		const unknown = review.file.scope.storyBeatIds.filter((id) => !beatIds.has(id));
-		if (unknown.length > 0)
-			throw new ArtifactError("review_scope_unknown_beat", `${review.path} 审的 Beat 不存在：${unknown.join("、")}`);
+	if (reviews.length) {
+		const ids = new Set(chaptersOf(candidate, design).map((item) => item.id));
+		for (const review of reviews) {
+			const { scope, subjects } = review.file;
+			if (scope.kind !== "texts") continue;
+			// 已经审过、后来删掉的章节在历史上仍有依据。审稿会标为过时，不强迫作者删意见。
+			const unknown = scope.textIds.filter((id) => !ids.has(id) && !subjects.has(`text/${id}.md`));
+			if (unknown.length)
+				throw new ArtifactError(
+					"review_scope_unknown_text",
+					`${review.path} 指向未列入目录、也无审稿依据的正文 ${unknown.join("、")}`,
+				);
+		}
 	}
 	return { design, check };
 }
 
-export function inspectStoryProjectCandidate(candidate: ArtifactCandidate): InspectedStoryProject {
-	const inspected = inspectStoryDesignCandidate(candidate);
-	const storyTextDocuments: StoryTextDocument[] = candidate.artifacts
+/** 正文目录只有这一种解释。显式目录优先，未另编排的作品沿用 Beat 的顺序。 */
+const orders = new WeakMap<ArtifactCandidate, readonly ReadingChapter[]>();
+export function chaptersOf(candidate: ArtifactCandidate, design?: BoundDesign): readonly ReadingChapter[] {
+	const cached = orders.get(candidate);
+	if (cached) return cached;
+	const file = candidate.artifacts.find((item) => item.path === "text/index.yaml");
+	const index = file ? parseTextIndex(parseYaml(text(file, file.path), file.path)) : undefined;
+	const order = readingOrder((design ?? inspectStoryDesignCandidate(candidate).design).story, index);
+	orders.set(candidate, order);
+	return order;
+}
+
+function proseDocuments(candidate: ArtifactCandidate): StoryTextDocument[] {
+	return candidate.artifacts
 		.filter((artifact) => isTargetArtifactIdentity(artifact.identity) && artifact.identity.kind === "story-text")
 		.map((artifact) => {
 			const path = artifact.path;
-			return { storyBeatId: artifact.identity.localId, text: text(artifact, path) };
+			return { textId: artifact.identity.localId, text: text(artifact, path) };
 		});
-	const storyText = verifyStoryText(inspected.design.story, inspected.design.intents, storyTextDocuments);
+}
+
+function exactChecks(candidate: ArtifactCandidate, design: BoundDesign) {
+	const texts = new Map(proseDocuments(candidate).map((doc) => [doc.textId, doc.text]));
+	return exactTextChecks(design.story, design.intents, texts, chaptersOf(candidate, design));
+}
+
+/** 可逐步兑现新的要求。已经出现在作品里的原句，只要作者仍然要求保留，就不能因普通修改消失。 */
+function protectExactText(before: ArtifactCandidate, candidate: ArtifactCandidate, design: BoundDesign) {
+	if (!design.intents.some((intent) => intent.exactFragments.length)) return;
+	const missing = [...exactChecks(candidate, design)].filter((item) => !item.present);
+	if (!missing.length) return;
+	for (const old of exactChecks(before, inspectStoryDesignCandidate(before).design)) {
+		if (!old.present) continue;
+		const lost = missing.find((item) => item.intentId === old.intentId && item.fragment === old.fragment);
+		if (lost)
+			throw new ArtifactError(
+				"protected_text_changed",
+				`${lost.intentId} 的第 ${lost.index + 1} 段逐字要求曾经兑现，本次修改会移除「${lost.fragment}」。请保留原句，或在作者确认改意后同步修改要求。`,
+			);
+	}
+}
+
+export function inspectStoryProjectCandidate(candidate: ArtifactCandidate): InspectedStoryProject {
+	const inspected = inspectStoryDesignCandidate(candidate);
+	const storyTextDocuments = proseDocuments(candidate);
+	const storyText = verifyStoryText(
+		inspected.design.story,
+		inspected.design.intents,
+		storyTextDocuments,
+		undefined,
+		chaptersOf(candidate, inspected.design),
+	);
 	const sources = inspectStorySourcesCandidate(candidate);
 	return { ...inspected, storyText, sources };
 }
@@ -154,7 +211,10 @@ function validateDesignState(inspected: InspectedStoryDesign): void {
 	);
 }
 
-export function validateStoryProjectCandidate(candidate: ArtifactCandidate): InspectedStoryProject {
+export function validateStoryProjectCandidate(
+	candidate: ArtifactCandidate,
+	before?: ArtifactCandidate,
+): InspectedStoryProject {
 	if (candidate.unrecognizedPaths !== undefined && candidate.unrecognizedPaths.length > 0)
 		throw unrecognizedStoryPathsError(candidate.unrecognizedPaths);
 	const validated = inspectStoryProjectCandidate(candidate);
@@ -174,6 +234,7 @@ export function validateStoryProjectCandidate(candidate: ArtifactCandidate): Ins
 				`Source ${invalidSourceState.sourceId} hard-state check failed`,
 		);
 	}
+	if (before) protectExactText(before, candidate, validated.design);
 	return validated;
 }
 

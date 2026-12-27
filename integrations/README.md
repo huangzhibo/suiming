@@ -1,6 +1,6 @@
 # Coding-agent integrations
 
-Codex、Claude Code 和 Grok Build integrations 共用 [`shared/suiming/SKILL.md`](shared/suiming/SKILL.md)。这份 Skill 是 host-native 创作方法论：host 的主 agent 承担 Agent 职责，按设计、正文、审稿、Source 四个循环工作，隔离的 Writer / Reviewer 子 agent 用 `suim --json context compile` 拿到与 Suiming Agent 共用的 Context 与角色契约，结果经 `text check` / `review record` / `commit` 回到同一套 Checker 与 ProjectRevision。它不包含 Story Language 字段表、Runtime 实现或模型凭据。
+Codex、Claude Code 和 Grok Build integrations 共用 [`shared/suiming/SKILL.md`](shared/suiming/SKILL.md)。这份 Skill 是 host-native 创作方法论：host 的主 agent 承担 Agent 职责，按需读原文、试写、初读、采用、委派与审稿，隔离的 Writer / Reviewer 子 agent 用 `suim --json context compile` 拿到与 Suiming Agent 共用的 Context 与角色契约，结果经 `text check` / `review record` / `commit` 回到同一套 Checker 与 ProjectRevision。它不包含 Story Language 字段表、Runtime 实现或模型凭据。
 
 按使用的 host 选择安装说明：
 

@@ -13,7 +13,11 @@ import { codePointCount } from "./code-points.js";
 import { ArtifactError } from "./errors.js";
 import { isSourceArtifactIdentity, isTargetArtifactIdentity } from "./identity.js";
 import { sourceMaterialFromCandidate } from "./source-material.js";
-import { inspectStoryDesignCandidate, validateCompleteStoryTextCandidate } from "./story-design-validator.js";
+import {
+	chaptersOf,
+	inspectStoryDesignCandidate,
+	validateCompleteStoryTextCandidate,
+} from "./story-design-validator.js";
 import type { ArtifactCandidate, ProjectRevision } from "./types.js";
 
 /**
@@ -92,8 +96,21 @@ function boundDesignOf(candidate: ArtifactCandidate): BoundDesign | undefined {
 	return design ?? undefined;
 }
 
+/** 正文引用的情节决定硬依赖。没有情节映射的纯原稿只受全书写作要求约束。 */
+function mappedBeats(candidate: ArtifactCandidate, textId: string) {
+	return chaptersOf(candidate, boundDesignOf(candidate)).find((item) => item.id === textId)?.beatIds ?? [];
+}
+function textDesignPaths(candidate: ArtifactCandidate, textId: string) {
+	const ids = mappedBeats(candidate, textId);
+	if (ids.length) return [...new Set(ids.flatMap((id) => designClosurePaths(candidate, id)))];
+	return (
+		boundDesignOf(candidate)
+			?.intents.filter((intent) => intent.target.kind === "book")
+			.map((intent) => intent.path) ?? []
+	);
+}
 export interface TextCurrency {
-	storyBeatId: string;
+	textId: string;
 	/** current：写成之后 Design 闭包没变，或变了但已复核（见 `reviewedIn`）；design-changed：变了，`changed` 列出哪些；unknown：历史或当前 Design 无法解析，时效不能确认；uncommitted：候选里还没提交。 */
 	state: "current" | "design-changed" | "unknown" | "uncommitted" | "missing";
 	writtenAt?: string;
@@ -178,38 +195,38 @@ export async function textCurrency(
 	reader: RevisionHistoryReader,
 	head: string,
 	candidate: ArtifactCandidate,
-	storyBeatId: string,
+	textId: string,
 	cache?: DerivedCache,
 ): Promise<TextCurrency> {
 	const shared = await cacheFor(reader, head, cache);
-	const path = `text/${storyBeatId}.md`;
+	const path = `text/${textId}.md`;
 	const present = candidate.artifacts.some(
 		(artifact) =>
 			isTargetArtifactIdentity(artifact.identity) &&
 			artifact.identity.kind === "story-text" &&
-			artifact.identity.localId === storyBeatId,
+			artifact.identity.localId === textId,
 	);
-	if (!present) return { storyBeatId, state: "missing", changed: [] };
+	if (!present) return { textId, state: "missing", changed: [] };
 	const writtenAt = shared.written.get(path);
-	if (writtenAt === undefined) return { storyBeatId, state: "uncommitted", changed: [] };
+	if (writtenAt === undefined) return { textId, state: "uncommitted", changed: [] };
 	const then = await snapshotOf(reader, shared, writtenAt);
-	if (!boundDesignOf(then) || !boundDesignOf(candidate))
-		return { storyBeatId, state: "unknown", writtenAt, changed: [] };
-	const closure = new Set([...designClosurePaths(candidate, storyBeatId), ...designClosurePaths(then, storyBeatId)]);
+	if (!boundDesignOf(then) || !boundDesignOf(candidate)) return { textId, state: "unknown", writtenAt, changed: [] };
+	const closure = new Set([...textDesignPaths(candidate, textId), ...textDesignPaths(then, textId)]);
 	let changed = await changedBetween(reader, shared, writtenAt, head, closure);
+	const ids = mappedBeats(candidate, textId);
+	if (JSON.stringify(ids) !== JSON.stringify(mappedBeats(then, textId))) changed.push("text/index.yaml");
 	const indexPath = candidate.artifacts.find(
 		(artifact) => isTargetArtifactIdentity(artifact.identity) && artifact.identity.kind === "story-index",
 	)?.path;
 	if (indexPath !== undefined && changed.includes(indexPath)) {
-		const before = indexEntry(then, storyBeatId);
-		if (before !== undefined && before === indexEntry(candidate, storyBeatId))
+		if (ids.every((id) => indexEntry(then, id) !== undefined && indexEntry(then, id) === indexEntry(candidate, id)))
 			changed = changed.filter((path) => path !== indexPath);
 	}
 	if (changed.length > 0) {
-		const reviewedIn = await confirmingReview(reader, shared, candidate, storyBeatId, indexPath);
-		if (reviewedIn !== undefined) return { storyBeatId, state: "current", writtenAt, changed: [], reviewedIn };
+		const reviewedIn = await confirmingReview(reader, shared, candidate, textId, indexPath);
+		if (reviewedIn !== undefined) return { textId, state: "current", writtenAt, changed: [], reviewedIn };
 	}
-	return { storyBeatId, state: changed.length === 0 ? "current" : "design-changed", writtenAt, changed };
+	return { textId, state: changed.length === 0 ? "current" : "design-changed", writtenAt, changed };
 }
 
 /**
@@ -223,18 +240,24 @@ async function confirmingReview(
 	reader: RevisionHistoryReader,
 	cache: DerivedCache,
 	candidate: ArtifactCandidate,
-	storyBeatId: string,
+	textId: string,
 	indexPath: string | undefined,
 ): Promise<string | undefined> {
-	const textPath = `text/${storyBeatId}.md`;
-	const closure = designClosurePaths(candidate, storyBeatId);
+	const textPath = `text/${textId}.md`;
+	const closure = textDesignPaths(candidate, textId);
+	if (candidate.artifacts.some((item) => item.path === "text/index.yaml")) closure.push("text/index.yaml");
 	const now = subjectDigests(candidate, [textPath, ...closure]);
-	const beatPath = candidate.artifacts.find(
-		(artifact) =>
-			isTargetArtifactIdentity(artifact.identity) &&
-			artifact.identity.kind === "story-beat" &&
-			artifact.identity.localId === storyBeatId,
-	)?.path;
+	const related = new Set(mappedBeats(candidate, textId));
+	const beatPaths = new Set(
+		candidate.artifacts
+			.filter(
+				(item) =>
+					isTargetArtifactIdentity(item.identity) &&
+					item.identity.kind === "story-beat" &&
+					related.has(item.identity.localId),
+			)
+			.map((item) => item.path),
+	);
 	const reviews = candidate.artifacts
 		.filter((artifact) => isTargetArtifactIdentity(artifact.identity) && artifact.identity.kind === "review")
 		.sort((left, right) => right.path.localeCompare(left.path));
@@ -251,7 +274,7 @@ async function confirmingReview(
 			file.draft.findings.some(
 				(finding) =>
 					finding.anchor.kind === "artifact" &&
-					(finding.anchor.path === textPath || finding.anchor.path === beatPath),
+					(finding.anchor.path === textPath || beatPaths.has(finding.anchor.path)),
 			)
 		)
 			continue;
@@ -260,8 +283,13 @@ async function confirmingReview(
 		if (mismatched.length > 1 || mismatched[0] !== indexPath) continue;
 		const committedAt = cache.written.get(review.path);
 		if (committedAt === undefined) continue;
-		const entry = indexEntry(await snapshotOf(reader, cache, committedAt), storyBeatId);
-		if (entry !== undefined && entry === indexEntry(candidate, storyBeatId)) return review.id;
+		const checked = await snapshotOf(reader, cache, committedAt);
+		if (
+			[...related].every(
+				(id) => indexEntry(checked, id) !== undefined && indexEntry(checked, id) === indexEntry(candidate, id),
+			)
+		)
+			return review.id;
 	}
 	return undefined;
 }
@@ -271,11 +299,12 @@ export async function textCurrencies(
 	reader: RevisionHistoryReader,
 	head: string,
 	candidate: ArtifactCandidate,
+	shared?: DerivedCache,
 ): Promise<TextCurrency[]> {
-	const cache = await cacheFor(reader, head);
-	const beats = inspectStoryDesignCandidate(candidate).design.story.beats.map((beat) => beat.id);
+	const cache = await cacheFor(reader, head, shared);
 	const result: TextCurrency[] = [];
-	for (const beat of beats) result.push(await textCurrency(reader, head, candidate, beat, cache));
+	for (const { id } of chaptersOf(candidate, boundDesignOf(candidate)))
+		result.push(await textCurrency(reader, head, candidate, id, cache));
 	return result;
 }
 
@@ -321,7 +350,7 @@ function sourcePaths(candidate: ArtifactCandidate, sourceId: string): string[] {
 }
 
 /**
- * 一份审稿的主体路径：正文层是范围内每个 Beat 的正文加它的 Design 闭包，design 层是整个 Design，
+ * 一份审稿的主体路径：正文层是阅读目录、实际受审章节与关联情节的 Design 闭包，design 层是整个 Design，
  * source 层是那个 Source 的抽取文件。写审稿时用它算摘要，判时效时用它算当前摘要，两边同一个函数。
  */
 export function reviewSubjectPaths(
@@ -336,13 +365,12 @@ export function reviewSubjectPaths(
 		if (scope.kind !== "source") throw new ArtifactError("invalid_review_subject", "source 审稿没有 sourceId");
 		for (const path of sourcePaths(candidate, scope.sourceId)) subject.add(path);
 	} else {
-		const beats =
-			scope.kind === "beats"
-				? scope.storyBeatIds
-				: inspectStoryDesignCandidate(candidate).design.story.beats.map((beat) => beat.id);
-		for (const beat of beats) {
-			subject.add(`text/${beat}.md`);
-			for (const path of designClosurePaths(candidate, beat)) subject.add(path);
+		const requested = scope.kind === "texts" ? new Set(scope.textIds) : undefined;
+		if (candidate.artifacts.some((item) => item.path === "text/index.yaml")) subject.add("text/index.yaml");
+		for (const chapter of chaptersOf(candidate, boundDesignOf(candidate))) {
+			if (requested && !requested.has(chapter.id)) continue;
+			subject.add(`text/${chapter.id}.md`);
+			for (const path of textDesignPaths(candidate, chapter.id)) subject.add(path);
 		}
 	}
 	return [...subject].sort();
@@ -381,11 +409,14 @@ export async function reviewCurrency(
 	const shared = await cacheFor(reader, head, cache);
 	const revision = file.revision === CANDIDATE_REVISION ? shared.written.get(review.path) : file.revision;
 	const label = revision === undefined ? {} : { revision };
+	return { ...reviewContentCurrency(candidate, file), ...label };
+}
+
+export function reviewContentCurrency(candidate: ArtifactCandidate, file: ReviewFile): ReviewCurrency {
 	const { changed, reason } = reviewChanges(candidate, file);
 	return {
 		state: changed.length === 0 && reason === undefined ? "current" : "stale",
 		changed,
-		...label,
 		...(reason === undefined ? {} : { reason }),
 	};
 }
@@ -505,11 +536,17 @@ export interface ReleaseReadiness {
 	publishable: boolean;
 	blockers: string[];
 	texts: TextCurrency[];
-	/** 最近一份 current 的全书正文审稿；没有就发不了。 */
+	/** 最近一份 current 的全书正文审稿，供作者选用。 */
 	review?: { id: string; verdict: ReviewFile["draft"]["verdict"] };
 }
 
-/** 可发布 = 每个 Beat 都有正文、每份正文 current、存在一份 current 的全书正文审稿。verdict 不参与，原样带出。 */
+/** 已采用版本的确定性发布条件。只给第一处待办，完整列表留给发布检查。 */
+export function releaseSummary(readiness: ReleaseReadiness) {
+	const { publishable, blockers, review } = readiness;
+	return { publishable, ...(blockers[0] ? { blocker: blockers[0] } : {}), ...(review ? { review } : {}) };
+}
+
+/** 可发布要求正文完整且 current。可选审稿由发布者显式选择，不按 verdict 决定。 */
 export async function releaseReadiness(
 	reader: RevisionHistoryReader,
 	head: string,
@@ -522,14 +559,11 @@ export async function releaseReadiness(
 		blockers.push(error instanceof Error ? error.message : String(error));
 	}
 	const cache = await cacheFor(reader, head);
-	const beats = inspectStoryDesignCandidate(candidate).design.story.beats.map((beat) => beat.id);
-	const texts: TextCurrency[] = [];
-	for (const beat of beats) texts.push(await textCurrency(reader, head, candidate, beat, cache));
+	const texts = await textCurrencies(reader, head, candidate, cache);
+	if (!texts.length) blockers.push("还没有可以发布的正文");
 	for (const text of texts)
 		if (text.state !== "current")
-			blockers.push(
-				`正文 ${text.storyBeatId} ${text.state}${text.changed.length ? `：${text.changed.join("、")}` : ""}`,
-			);
+			blockers.push(`正文 ${text.textId} ${text.state}${text.changed.length ? `：${text.changed.join("、")}` : ""}`);
 	let review: ReleaseReadiness["review"];
 	const wholeBook = reviewsIn(candidate).filter(
 		(item) => item.file.layer === "text" && item.file.scope.kind === "book",
@@ -541,13 +575,12 @@ export async function releaseReadiness(
 		return revisionOrder(rightAt, cache) - revisionOrder(leftAt, cache) || left.id.localeCompare(right.id);
 	});
 	for (const item of wholeBook) {
-		const currency = await reviewCurrency(reader, head, candidate, item, cache);
+		const currency = reviewContentCurrency(candidate, item.file);
 		if (currency.state === "current") {
 			review = { id: item.id, verdict: item.file.draft.verdict };
 			break;
 		}
 	}
-	if (review === undefined) blockers.push("没有 current 的全书正文审稿");
 	return { publishable: blockers.length === 0, blockers, texts, ...(review === undefined ? {} : { review }) };
 }
 

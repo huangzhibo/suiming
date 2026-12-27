@@ -3,6 +3,7 @@ import {
 	checkDiagnosticSchema,
 	checkSummarySchema,
 	commitResultSchema,
+	releaseSummarySchema,
 	reviewLayerSchema,
 	reviewSummarySchema,
 	reviewVerdictSchema,
@@ -11,7 +12,9 @@ import {
 	sessionSummarySchema,
 	taskSummarySchema,
 } from "./domain-schema.js";
+import { readingSampleSchema } from "./reading.js";
 import { type SessionEvent, SessionEventSchema } from "./run-event.js";
+import { adoptedChangeSchema, changePreviewSchema } from "./story-change.js";
 
 export const SUIM_CLI_PROTOCOL_VERSION = "suim.cli.v1" as const;
 
@@ -22,6 +25,9 @@ export const SUIM_CLI_COMMANDS = [
 	"project.diff",
 	"project.check",
 	"project.commit",
+	"read.prefix",
+	"change.preview",
+	"change.adopt",
 	"project.history",
 	"project.rollback",
 	"project.export",
@@ -170,6 +176,7 @@ export const SuimCliProjectStatusDataSchema = Type.Object(
 		committedRevisionCount: Type.Integer({ minimum: 0 }),
 		state: Type.Union([Type.Literal("clean"), Type.Literal("dirty")]),
 		committed: storyCountsSchema,
+		readiness: Type.Optional(releaseSummarySchema),
 		candidate: Type.Object(
 			{
 				baseRevisionId: Type.String({ minLength: 1 }),
@@ -178,7 +185,7 @@ export const SuimCliProjectStatusDataSchema = Type.Object(
 			},
 			{ additionalProperties: false },
 		),
-		/** 过时的正文（写成之后 Design 闭包改过，Beat id）与审稿（主体已变，审稿 id）；ids 最多 30 个，count 是全数。 */
+		/** 过时的正文（写成之后 Design 闭包改过，正文 id）与审稿（主体已变，审稿 id）；ids 最多 30 个，count 是全数。 */
 		stale: Type.Object(
 			{
 				texts: staleIdsSchema,
@@ -397,7 +404,9 @@ export const SuimCliContextCompileDataSchema = Type.Object(
 			Type.Object(
 				{
 					layer: reviewLayerSchema,
+					inputDigest: Type.String({ pattern: "^[a-f0-9]{64}$" }),
 					storyBeatIds: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
+					textIds: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
 					sourceId: Type.Optional(Type.String({ minLength: 1 })),
 				},
 				{ additionalProperties: false },
@@ -451,13 +460,13 @@ export const SuimCliContextCompileDataSchema = Type.Object(
 	{ additionalProperties: false },
 );
 
-/** `text check <beat-id>`：在当前 checkout（可 dirty）上跑单 Beat 的确定性检查。 */
+/** `text check <text-id>`：按正文目录核对一篇工作稿。 */
 export const SuimCliTextCheckDataSchema = Type.Object(
 	{
 		projectId: Type.String({ minLength: 1 }),
 		baseRevisionId: Type.String({ minLength: 1 }),
 		state: Type.Union([Type.Literal("clean"), Type.Literal("dirty")]),
-		storyBeatId: Type.String({ minLength: 1 }),
+		textId: Type.String({ minLength: 1 }),
 		passed: Type.Boolean(),
 		codePoints: Type.Integer({ minimum: 0 }),
 		failures: Type.Array(Type.String({ minLength: 1 })),
@@ -669,6 +678,9 @@ export const SUIM_CLI_COMMAND_DATA = {
 	"project.diff": SuimCliDiffDataSchema,
 	"project.check": SuimCliCheckDataSchema,
 	"project.commit": SuimCliCommitDataSchema,
+	"read.prefix": readingSampleSchema,
+	"change.preview": changePreviewSchema,
+	"change.adopt": adoptedChangeSchema,
 	"project.history": SuimCliHistoryDataSchema,
 	"project.rollback": SuimCliRollbackDataSchema,
 	"project.export": SuimCliExportDataSchema,

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { documentTarget, hasDocumentDraft, openDocument } from "../src/document-navigation.js";
+import { documentTarget, hasDocumentDraft, openDocument, searchDocumentPages } from "../src/document-navigation.js";
 import { Book, type FileEntry, filePage, type WorkspaceData } from "../src/model.js";
 import { activeView, createTab, DEFAULT_VIEW, editDocument, pageState, patchView } from "../src/view-state.js";
 import {
@@ -35,6 +35,23 @@ const book = new Book({
 	volumes: [],
 } as unknown as WorkspaceData);
 const initial = () => ({ ...DEFAULT_VIEW, tabs: [createTab(pageState(design))] });
+
+test("新标签搜索完整列出同名线索，标题精确命中优先，普通文件和正文各出现一次", () => {
+	const character = "world/characters/黄盖.md";
+	const clues = Array.from({ length: 80 }, (_, i) => ({
+		...file(`intent/准备${i}.md`, "intent"),
+		heading: `黄盖的准备${i}`,
+	}));
+	const catalog = new Book({
+		...book.data,
+		files: [...clues, { ...file(character, "character"), frontmatter: { name: "黄盖" } }, ...book.data.files],
+	});
+	const paths = [...catalog.byPath.keys(), "notes/Log.md"];
+	assert.deepEqual(searchDocumentPages(catalog, paths, " 黄盖 "), [character, ...clues.map((clue) => clue.path)]);
+	assert.deepEqual(searchDocumentPages(catalog, paths, "notes/log.md"), [filePage("notes/Log.md")]);
+	assert.deepEqual(searchDocumentPages(catalog, paths, prose), [filePage(prose)]);
+	assert.deepEqual(searchDocumentPages(catalog, paths, "缺席"), []);
+});
 
 test("正文选区只属于当前文件，换到设计时不带过去", () => {
 	const state = patchView(initial(), {
@@ -162,4 +179,33 @@ test("关闭标签按真实草稿路径确认：设计与正文、比较页及�
 	const missing = { ...pageState(design), targetPath: prose };
 	assert.equal(hasDocumentDraft(undefined, missing, state), true, "对象已删除仍认原编辑目标");
 	assert.equal(hasDocumentDraft(book, pageState(source), state), false, "Source 的同名情节不持有 Target 草稿");
+});
+test("显式章节与设计各自打开，交错映射不生成虚假的同名正文路径", () => {
+	const first = "chapter-one";
+	const second = "chapter-two";
+	const design2 = design.replace("beat-0001", "beat-0002");
+	const mapped = new Book({
+		...book.data,
+		files: [
+			file(design, "story-beat"),
+			{ ...file(design2, "story-beat"), localId: "beat-0002" },
+			...[first, second].map((localId) => ({ ...file(`text/${localId}.md`, "story-text"), localId })),
+		],
+		chapters: [
+			{ id: first, beatIds: ["beat-0001", "beat-0002"] },
+			{ id: second, beatIds: ["beat-0002"] },
+		],
+		storyText: [],
+	});
+	assert.equal(documentTarget(mapped, design2).textPath, "");
+	assert.equal(documentTarget(mapped, "text/chapter-one.md").page, "text/chapter-one.md");
+	assert.deepEqual(
+		mapped.textsForBeat("beat-0002").map((entry) => entry.localId),
+		[first, second],
+	);
+	assert.deepEqual(
+		mapped.beatsForText(first).map((entry) => entry.path),
+		[design, design2],
+	);
+	assert.equal(mapped.textsForBeat("beat-0001")[0]?.path, "text/chapter-one.md");
 });

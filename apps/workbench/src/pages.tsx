@@ -43,6 +43,7 @@ import {
 } from "./ui-bits.js";
 import { VersionPicker } from "./version-picker.js";
 import type { OpenPage, PageState } from "./view-state.js";
+import { useWorkspace } from "./workspace-context.js";
 
 const CodeEditor = lazy(() => import("./code-editor.js"));
 
@@ -163,8 +164,10 @@ export function ArtifactPage(props: ArtifactPageProps) {
 	const compactObject = file.kind === "place" || file.kind === "resource";
 	const isBeat = file.kind === "story-beat";
 	const isText = file.kind === "story-text";
-	const beatId = isBeat || isText ? file.localId : undefined;
-	const showText = isText || (isBeat && view === "text");
+	const paired = isBeat && !book.independentChapters;
+	const beatId = paired || isText ? file.localId : undefined;
+	const showText = isText || (paired && view === "text");
+	const linked = book.independentChapters && isBeat ? book.textsForBeat(file.localId) : [];
 	const displayFile = showText ? (isText ? file : text?.file) : file;
 	const textContent = isText ? content : (text?.content ?? "");
 	const hasText = stripFrontmatter(textContent).trim().length > 0;
@@ -173,7 +176,7 @@ export function ArtifactPage(props: ArtifactPageProps) {
 	const textPath = beatId ? `text/${beatId}.md` : file.path;
 	const marks = useMemo(() => findingMarks(reports, textPath, textContent), [reports, textPath, textContent]);
 	const bound = beatId ? book.currencyLabel(beatId) : undefined;
-	const lineage = isBeat || isText ? (hasText ? (bound?.text ?? "") : "尚无正文") : "";
+	const lineage = paired || isText ? (hasText ? (bound?.text ?? "") : "尚无正文") : "";
 	// 局部事件视图与全局故事轴共用同一份投影。
 	const axis = useMemo(() => axisModel(book, reviews), [book, reviews]);
 	const contractLane =
@@ -239,7 +242,11 @@ export function ArtifactPage(props: ArtifactPageProps) {
 				className={cn(contractLane && "flex flex-wrap items-center gap-x-3 gap-y-1", hasMetadata ? "mb-1" : "mb-3")}
 			>
 				<h1 className="text-[26px] leading-[1.4] font-semibold tracking-[.5px]">
-					{isText ? book.beatTitle(file.localId) : book.title(file)}
+					{isText
+						? (book.chapters.find((item) => item.id === file.localId)?.title ??
+							file.heading ??
+							book.beatTitle(file.localId))
+						: book.title(file)}
 				</h1>
 				{contractLane && <ContractStatus model={axis} lane={contractLane} />}
 			</div>
@@ -263,6 +270,22 @@ export function ArtifactPage(props: ArtifactPageProps) {
 				</div>
 			)}
 
+			{linked.length > 0 && (
+				<nav aria-label="关联正文" className="mb-4 flex flex-wrap items-center gap-2 text-sm">
+					<span className="text-muted-foreground">正文</span>
+					{linked.map((item) => (
+						<button
+							type="button"
+							key={item.path}
+							className="navigation-link"
+							data-page={item.path}
+							onClick={() => open(item.path)}
+						>
+							{book.title(item)}
+						</button>
+					))}
+				</nav>
+			)}
 			{!showText && file.kind !== "character" && (
 				<Props key={file.path} plain={isBeat || !!contractLane || compactObject} rows={rows} open={open} />
 			)}
@@ -679,6 +702,8 @@ export function VersionPage({
 	positionChange(path: string, position: PageState["editors"][string]): void;
 }) {
 	// 版本页有两种目标：具体 revision，或 checkout 里尚未提交的候选（作者与 Agent 共用同一份）。
+	const { setChangeRequest, setNotice, composerActions } = useWorkspace();
+	const [picked, setPicked] = useState<{ path: string; sha256: string | null }[]>([]);
 	const candidate = revisionId === "candidate";
 	const [filesOpen, setFilesOpen] = useState(false);
 	const [confirming, setConfirming] = useState(false);
@@ -721,17 +746,47 @@ export function VersionPage({
 			const path = entry?.path ?? "";
 			const side = async (read: Promise<LocalCommandOutput<"workspace.file.read">>) => {
 				const view = await read;
-				return view.textual ? view.content : `[二进制文件 ${view.size} bytes · ${view.sha256 ?? ""}]`;
+				return {
+					value: view.textual ? view.content : `[二进制文件 ${view.size} bytes · ${view.sha256 ?? ""}]`,
+					sha256: view.sha256,
+					selectable: view.size === 0 || view.sha256 !== null,
+				};
 			};
 			const [before, after] = await Promise.all([
-				beforeRevision === null ? "" : side(invoke("workspace.file.read", { path, revisionId: beforeRevision })),
+				beforeRevision === null ? null : side(invoke("workspace.file.read", { path, revisionId: beforeRevision })),
 				side(invoke("workspace.file.read", candidate ? { path } : { path, revisionId })),
 			]);
-			return { path, before, after };
+			return {
+				path,
+				before: before?.value ?? "",
+				after: after.value,
+				sha256: after.sha256,
+				selectable: after.selectable,
+			};
 		},
 		enabled: !!entry,
 		retry: false,
 	});
+	const submitPicked = async () => {
+		if (!picked.length || rolling) return;
+		setRolling(true);
+		setRollbackNote(null);
+		try {
+			const result = await invoke("project.commit", { selected: picked, expectedProjectId: book.data.projectId });
+			if (!composerActions.isCurrentProject()) return;
+			setPicked([]);
+			if (result.created) {
+				open(versionPage(result.revision.id));
+				setNotice(`已采用选中的 ${picked.length} 份文件`);
+			} else setRollbackNote({ text: "选中的文件没有新改动。", failed: false });
+		} catch (error) {
+			setRollbackNote({ text: error instanceof Error ? error.message : String(error), failed: true });
+			setPicked([]);
+			await sides.refetch();
+		} finally {
+			setRolling(false);
+		}
+	};
 	const onStatus = comparison.onStatus;
 	useEffect(() => {
 		if (!entry || sides.error || sides.data?.path !== entry.path) onStatus(null);
@@ -791,6 +846,9 @@ export function VersionPage({
 												{item.kind === "added" ? "新增" : item.kind === "deleted" ? "删除" : "修改"}
 											</span>
 											<span className="min-w-0 break-all">{item.path}</span>
+											{picked.some((file) => file.path === item.path) && (
+												<span className="shrink-0 text-success">已选</span>
+											)}
 											{entry?.path === item.path && <span className="ml-auto shrink-0">当前</span>}
 										</CommandItem>
 									))}
@@ -844,6 +902,41 @@ export function VersionPage({
 							)}
 						</PopoverContent>
 					</Popover>
+					{candidate && entry && sides.data?.path === entry.path && (
+						<label className="flex shrink-0 items-center gap-1">
+							<input
+								type="checkbox"
+								aria-label="选中本文件"
+								checked={picked.some((item) => item.path === entry.path)}
+								disabled={rolling || !sides.data.selectable}
+								onChange={(event) => {
+									const current = sides.data;
+									if (!current) return;
+									setPicked(
+										event.target.checked
+											? [...picked, { path: current.path, sha256: current.sha256 }]
+											: picked.filter((item) => item.path !== entry.path),
+									);
+								}}
+							/>
+							选中本文件
+						</label>
+					)}
+					{candidate && picked.length > 0 && (
+						<Button size="xs" disabled={rolling} onClick={submitPicked}>
+							采用选中（{picked.length}）
+						</Button>
+					)}
+					{!candidate && revision?.parentId && !confirming && (
+						<Button
+							size="xs"
+							variant="outline"
+							disabled={rolling}
+							onClick={() => setChangeRequest({ kind: "revert", revisionId })}
+						>
+							撤回这次改稿
+						</Button>
+					)}
 					{!candidate && !isHead && !confirming && (
 						<ActionButton
 							variant="outline"

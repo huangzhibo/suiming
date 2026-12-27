@@ -28,6 +28,9 @@ test("统一文档：文件树准确切换设计与正文，草稿分别保存�
 	const errors = collectPageErrors(page);
 	try {
 		await page.getByRole("heading", { name: "beat-0001", exact: true }).waitFor();
+		await page.getByRole("radio", { name: "正文", checked: true, exact: true }).waitFor();
+		await page.getByText("原来的正文。", { exact: true }).waitFor();
+		await page.getByRole("radio", { name: "设计", exact: true }).click();
 		await page.getByRole("button", { name: "更多", exact: true }).click();
 		await page.getByRole("menuitem", { name: "在文件树中定位", exact: true }).click();
 		await page.locator('[data-file-path="outline/story/index.yaml"]').click();
@@ -128,6 +131,8 @@ test("内容意图与通用分屏：空正文回退、独立导航、共享草�
 	const selectBeat = async (id: string) => page.locator(`.beat-row[data-page$="${id}.md"]`).click();
 	try {
 		await pane().getByRole("heading", { name: "beat-0001", exact: true }).waitFor();
+		await pane().locator("[data-prose]").waitFor();
+		await mode(pane(), "设计");
 		assert.equal(await pane().getByRole("radio", { name: "设计", exact: true }).getAttribute("aria-checked"), "true");
 		await pane().locator("[data-relations]").waitFor();
 		await pane().locator("[data-properties]").waitFor();

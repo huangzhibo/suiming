@@ -66,4 +66,4 @@ export interface ChangeSet {
 	operations: ChangeOperation[];
 }
 
-export type ArtifactCandidateValidator = (candidate: ArtifactCandidate) => void;
+export type ArtifactCandidateValidator = (candidate: ArtifactCandidate, before: ArtifactCandidate) => void;

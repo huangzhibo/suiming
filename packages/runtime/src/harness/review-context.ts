@@ -1,7 +1,8 @@
+import type { ReviewScope as ReviewSubject } from "@suiming/story";
 import { designContextSelections, renderArtifacts, renderDesign } from "../artifact/design-frame.js";
 import { ArtifactError } from "../artifact/errors.js";
 import { isTargetArtifactIdentity } from "../artifact/identity.js";
-import { inspectStoryDesignCandidate } from "../artifact/story-design-validator.js";
+import { chaptersOf, inspectStoryDesignCandidate } from "../artifact/story-design-validator.js";
 import type { ArtifactCandidate, ArtifactIdentity } from "../artifact/types.js";
 import { renderSourceNotes, type SourceMaterialText, sourceMaterialText } from "./material.js";
 import { withConstitution } from "./prompts.js";
@@ -17,13 +18,11 @@ export type ReviewLayer = "design" | "source" | "text";
 /** Reviewer 契约的运行位置：引擎里的 Reviewer 有 read / search / frame / check / submit_review 工具，host 子 agent 用自己的只读工具与 JSON 回复。 */
 export type ReviewerHost = "engine" | "host";
 
-export type ReviewScope = { kind: "book" } | { kind: "selection"; storyBeatIds: readonly string[] };
-
-/** 审稿文件 frontmatter 里的 scope（[Story Language artifacts](../../../../story-language/artifacts.md)）。 */
-export type ReviewSubject =
+export type ReviewScope =
 	| { kind: "book" }
-	| { kind: "beats"; storyBeatIds: string[] }
-	| { kind: "source"; sourceId: string };
+	| { kind: "selection"; storyBeatIds: readonly string[] }
+	| { kind: "chapters"; textIds: readonly string[] };
+export type { ReviewSubject };
 
 /**
  * 设计审稿的清单 2026-10-19 从旧仓 suim-review 的 whole-book 要点补回（docs/validation/2026-10-19-old-skills-audit）。此前只有
@@ -73,17 +72,35 @@ export function reviewerSystemPrompt(layer: ReviewLayer, host: ReviewerHost = "e
 	return withConstitution(text);
 }
 
-export function resolveTextScope(candidate: ArtifactCandidate, scope: ReviewScope): string[] {
-	const ordered = inspectStoryDesignCandidate(candidate).design.story.beats.map((beat) => beat.id);
-	if (scope.kind === "book") return ordered;
-	const requested = new Set(scope.storyBeatIds);
-	const unknown = [...requested].filter((id) => !ordered.includes(id));
-	if (unknown.length > 0) throw new ArtifactError("story_beat_not_found", `Unknown StoryBeat: ${unknown.join(", ")}`);
-	const selected = ordered.filter((id) => requested.has(id));
-	if (selected.length === 0) {
-		throw new ArtifactError("invalid_review_subject", "selection Review needs at least one StoryBeat");
+function resolveTextScope(candidate: ArtifactCandidate, scope: ReviewScope) {
+	const design = inspectStoryDesignCandidate(candidate).design;
+	const chapters = chaptersOf(candidate, design);
+	let selected = chapters;
+	if (scope.kind === "selection") {
+		const requested = new Set(scope.storyBeatIds);
+		const known = new Set(design.story.beats.map((beat) => beat.id));
+		const unknown = [...requested].filter((id) => !known.has(id));
+		if (unknown.length) throw new ArtifactError("story_beat_not_found", `Unknown StoryBeat: ${unknown.join(", ")}`);
+		selected = chapters.filter((item) => item.beatIds.some((id) => requested.has(id)));
+		const covered = new Set(selected.flatMap((item) => item.beatIds));
+		const absent = [...requested].filter((id) => !covered.has(id));
+		if (absent.length)
+			throw new ArtifactError(
+				"invalid_review_subject",
+				`这些情节尚未关联正文，请指定实际章节：${absent.join("、")}`,
+			);
+	} else if (scope.kind === "chapters") {
+		const ids = new Set(scope.textIds);
+		selected = chapters.filter((item) => ids.has(item.id));
+		const absent = [...ids].filter((id) => !selected.some((item) => item.id === id));
+		if (absent.length) throw new ArtifactError("story_text_not_found", `阅读目录中没有 ${absent.join("、")}`);
 	}
-	return selected;
+	if (scope.kind !== "book" && !selected.length)
+		throw new ArtifactError("invalid_review_subject", "请至少选择一章正文");
+	return {
+		textIds: selected.map((item) => item.id),
+		storyBeatIds: [...new Set(selected.flatMap((item) => item.beatIds))],
+	};
 }
 
 /** 邻节只给后一节的开头这么多码点：查衔接够了，不把整节搬进来。 */
@@ -97,10 +114,10 @@ const NEXT_OPENING_CODE_POINTS = 600;
  */
 type Neighbor = { id: string; role: "previous" | "next"; text?: string };
 
-function textNeighbors(candidate: ArtifactCandidate, storyBeatIds: readonly string[]): Neighbor[] {
-	const ordered = inspectStoryDesignCandidate(candidate).design.story.beats.map((beat) => beat.id);
+function textNeighbors(candidate: ArtifactCandidate, textIds: readonly string[]): Neighbor[] {
+	const ordered = chaptersOf(candidate).map((item) => item.id);
 	const texts = textArtifacts(candidate);
-	const inScope = new Set(storyBeatIds);
+	const inScope = new Set(textIds);
 	// 范围可以不连续（2026-10-21 原创长篇把第一卷五章与第二卷六章放在一起审）：每一段连续的都给它的前一节与后一节，
 	// 只给整个范围的两头时，Reviewer 去读中间缺的几章，撞了五次 permission_denied。夹在两段之间的一节既是后一段的前一节
 	// 也是前一段的后一节，给全文。
@@ -134,8 +151,8 @@ function renderNeighbors(neighbors: readonly Neighbor[]): string {
 		.join("");
 }
 
-function renderTexts(candidate: ArtifactCandidate, storyBeatIds: readonly string[]): string {
-	return storyBeatIds
+function renderTexts(candidate: ArtifactCandidate, textIds: readonly string[]): string {
+	return textIds
 		.map((id) => {
 			const artifact = candidate.artifacts.find(
 				(item) =>
@@ -176,12 +193,15 @@ export interface CompiledReviewContext {
 	readable?: (logicalPath: string) => boolean;
 	/** source 层：材料全文，给 read_material 工具。 */
 	material?: SourceMaterialText;
-	/** text 层：实际审查的 Beat（book 时为全部）。 */
+	/** text 层：选中的原文和它们关联的全部情节。 */
+	textIds?: string[];
 	storyBeatIds?: string[];
 }
 
 export function compileReviewContext(input: ReviewContextInput): CompiledReviewContext {
 	const { candidate } = input;
+	if (input.layer !== "text" && input.scope && input.scope.kind !== "book")
+		throw new ArtifactError("invalid_review_subject", "只有正文审稿可以选择章节");
 
 	if (input.layer === "design") {
 		return {
@@ -229,31 +249,34 @@ export function compileReviewContext(input: ReviewContextInput): CompiledReviewC
 	}
 
 	const scope = input.scope ?? { kind: "book" };
-	const storyBeatIds = resolveTextScope(candidate, scope);
-	const neighbors = textNeighbors(candidate, storyBeatIds);
+	const { storyBeatIds, textIds } = resolveTextScope(candidate, scope);
+	const neighbors = textNeighbors(candidate, textIds);
 	// 邻节可读：审衔接要看（斗破留出两次共 7 次 permission_denied，都是 Reviewer 想看范围外的邻节）
+	const order = candidate.artifacts.find((artifact) => artifact.path === "text/index.yaml");
 	const textPaths = new Set(
-		[...storyBeatIds, ...neighbors.filter((item) => item.text !== undefined).map((item) => item.id)].map(
+		[...textIds, ...neighbors.filter((item) => item.text !== undefined).map((item) => item.id)].map(
 			(id) => `text/${id}.md`,
 		),
 	);
+	textPaths.add("text/index.yaml");
 	const styles = (scanned: ArtifactCandidate) =>
 		selectedStyleEvidence(scanned, inspectStoryDesignCandidate(scanned).design, storyBeatIds);
 	const styleEvidence = styles(candidate);
 	return {
 		layer: "text",
-		subject: scope.kind === "book" ? { kind: "book" } : { kind: "beats", storyBeatIds: [...storyBeatIds] },
+		subject: scope.kind === "book" ? { kind: "book" } : { kind: "texts", textIds },
 		systemPrompt: reviewerSystemPrompt("text", input.host),
-		prompt: `审查范围：${scope.kind}\nStoryBeat：${storyBeatIds.join(", ")}\n\n# 当前 Design\n\n${renderDesign(candidate)}${styleEvidence.length === 0 ? "" : `\n\n# Intent 选中的风格证据（表达证据，不是作品事实）\n\n${renderArtifacts(styleEvidence)}`}\n\n# 范围内正文（按故事顺序）\n\n${renderTexts(candidate, storyBeatIds)}${renderNeighbors(neighbors)}`,
+		prompt: `审查范围：${scope.kind}\n正文：${textIds.join(", ")}\nStoryBeat：${storyBeatIds.join(", ")}\n\n# 当前 Design\n\n${renderDesign(candidate)}${styleEvidence.length === 0 ? "" : `\n\n# Intent 选中的风格证据（表达证据，不是作品事实）\n\n${renderArtifacts(styleEvidence)}`}${order === undefined ? "" : `\n\n# 阅读目录\n\n${renderArtifacts([order])}`}\n\n# 范围内正文（按阅读顺序）\n\n${renderTexts(candidate, textIds)}${renderNeighbors(neighbors)}`,
 		artifacts: (scanned) => [
 			...designContextSelections(scanned),
 			...styles(scanned).map((artifact) => ({ identity: artifact.identity })),
 			...scanned.artifacts
 				.filter(
 					(artifact) =>
-						isTargetArtifactIdentity(artifact.identity) &&
-						artifact.identity.kind === "story-text" &&
-						storyBeatIds.includes(artifact.identity.localId),
+						artifact.path === "text/index.yaml" ||
+						(isTargetArtifactIdentity(artifact.identity) &&
+							artifact.identity.kind === "story-text" &&
+							textIds.includes(artifact.identity.localId)),
 				)
 				.map((artifact) => ({ identity: artifact.identity })),
 		],
@@ -262,5 +285,6 @@ export function compileReviewContext(input: ReviewContextInput): CompiledReviewC
 			return TARGET_READABLE_ROOTS.has(root) || logical === "text" || textPaths.has(logical) || root === "review";
 		},
 		storyBeatIds,
+		textIds,
 	};
 }

@@ -4,6 +4,7 @@ import { mkdir, open, readdir, realpath, rename, unlink } from "node:fs/promises
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import type { EditorFileHandler, EditorFileRequest, EditorFileSnapshot } from "@suiming/sdk";
 import { sha256Buffer } from "@suiming/story";
+import type { ObservedWrite } from "../artifact/checkout-selection.js";
 import { confinedPath } from "../files/confined-path.js";
 import { ToolRejection } from "./tool.js";
 
@@ -25,6 +26,7 @@ const pendingWrites = new Map<string, Promise<void>>();
 export interface ConfinedEnvOptions {
 	rootPath: string;
 	editorFiles?: EditorFileHandler;
+	onWrite?: (write: ObservedWrite) => void;
 	policy: ConfinedEnvPolicy;
 	/** 缺省是给模型的环境，看不见 host 接入目录；作者的文件视图传 `"visible"`。 */
 	hostAdapters?: "hidden" | "visible";
@@ -131,7 +133,14 @@ export class ConfinedExecutionEnv {
 			throw new ToolRejection("editor_unavailable", "当前入口没有活动编辑器草稿，请直接 read 文件");
 		}
 		try {
-			return await this.#options.editorFiles({ ...request, path: logical }, signal);
+			const result = await this.#options.editorFiles({ ...request, path: logical }, signal);
+			if (request.operation === "resolve" && result)
+				this.#options.onWrite?.({
+					path: logical,
+					before: request.fileSHA,
+					after: sha256Buffer(Buffer.from(request.content)),
+				});
+			return result;
 		} catch (error) {
 			signal?.throwIfAborted();
 			throw new ToolRejection(
@@ -228,6 +237,8 @@ export class ConfinedExecutionEnv {
 		await previous;
 		try {
 			await this.#applyMutation(mutation, signal);
+			if (mutation.before !== mutation.after)
+				this.#options.onWrite?.({ path: mutation.path, before: mutation.before, after: mutation.after });
 		} finally {
 			release();
 			if (pendingWrites.get(key) === pending) pendingWrites.delete(key);
