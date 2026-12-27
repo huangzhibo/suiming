@@ -15,7 +15,11 @@
 
 ## 最近有效验收
 
-2026-12-27 [本地精排对照](validation/2026-12-27-local-rerank/README.md)在 44 道《三国》题上，前三命中从 18 题变为 20 题。M1 Pro 两次六线程对照中，热查中位耗时从 43–46 毫秒变为 809–970 毫秒。实际编译写作依据时，至少有一处证据的题从 18 道变为 17 道，完整取证仍为 16 道。默认关闭。已验证本地模型、CLI、Agent 工具参数、桌面开关和 macOS 预览包内的查找与定位。未测开启精排后的真实续写质量。
+2026-12-27 [检索与写作取材配对实验](validation/2026-12-27-story-recall/README.md)覆盖 44 道长篇主集题、22 道补充题和 21 道白话短稿题。主集混合检索前 20 条包含的标注原文从 30/52 增至 43/52。同样 2,400 token 的远处原文预算，写手拿到全部标注的从 16/44 增至 30/44，编译中位耗时从 123.2 降至 36.5 毫秒。不给检索词时，12 个期待兑现位置覆盖 16 → 17 处原文，共 19 处。白话短稿首位命中从 15/21 降至 13/21。真实 Pi 对照因模型授权刷新失败作废，以上只核对取材，没有评价续写质量。
+
+2026-12-27 本轮 macOS arm64 [本地签名预览包](macos-preview.md)通过严格验签、首次启动、从上一预览包替换安装和整目录回退。隔离副本的 3 个版本与 Pi 对话保留，不兼容的库被拒绝且未被改写。安装包通过 IPC 在《渡钱》上实际调用本地向量和精排模型，验证了子问题、只读到指定章节和原句定位。发行预检仍缺带私钥的 Developer ID Application 和公证凭据，未向 Apple 提交。
+
+2026-12-27 重构前的[本地精排对照](validation/2026-12-27-local-rerank/README.md)在 44 道《三国》题上，前三命中从 18 题变为 20 题。M1 Pro 两次六线程对照中，热查中位耗时从 43–46 毫秒变为 809–970 毫秒。实际编译写作依据时，至少有一处证据的题从 18 道变为 17 道，完整取证仍为 16 道。默认关闭。已验证本地模型、CLI、Agent 工具参数、桌面开关和 macOS 预览包内的查找与定位。未测开启精排后的真实续写质量。
 
 2026-12-27 [Story Language 与 RAG](story-language-and-retrieval.md) 已共用一套读取能力。可按章节或选段写作，按章节范围应用 Intent，区分事件先后与阅读披露，按显式因果前提和进入值复核。工作稿、采用版和试写分别取证。工作台可查原句或找情节。语义按需启用，失效时明确降级。分页初读只接收原文与上一页读后记，已用可控模型验证三页输入。
 
@@ -118,8 +122,8 @@
 | 长对话流式响应 | 合成 240 条历史消息 / 1320 动作；侧栏、主工作面及窄窗的输入、动作展开、停止、断线补读、重载与导出通过；当前回复覆盖约 1.4 万字符 | [流式验收](validation/2026-10-16-streaming-responsiveness/README.md)；本机输入到下一帧 P95 9.8–11.5ms，受控提供商，不代表真实长篇或数小时运行 |
 | 长正文编辑与比较 | 10 万 / 100 万字符全文编辑、撤销、跨页返回、逐块还原、单栏 / 双栏、重载与保存；修复撤销丢失和长文差异粗化 | [长正文验收](validation/2026-10-14-long-editor/README.md)；合成负载，百万字符首开阅读约 2.2 秒，输入仍有超过 100ms 的样本 |
 | 可视化与交互 | 人物保留直接可读经历、全书分布和卷导航；情节 / 地点 / 资源保留关系图；期待按宽度与节点数量换向，预览渐进披露 | [人物分布](validation/2026-10-13-character-distribution/README.md)、[页面去重](validation/2026-10-13-page-polish/README.md)、[期待预览](validation/2026-10-13-contract-preview/README.md)、[提示定位](validation/2026-10-12-tooltip-placement/README.md)；各页按用途呈现，没有统一套成一种布局 |
-| 自动检查 | 最近全仓检查通过；全仓 514 项通过、1 项因缺少本地 eval-022 作品跳过（2026-12-27），工作台单测包含在其中；缺失文件保存与恢复的 CAS 验收继续通过 | 精排定向 Electron 回归 1 / 1，此前搜索与改稿定向回归 4 / 4；此前组合验收见[连续创作验收](validation/2026-10-17-continuous-workbench/README.md)，Cloud 测试删除及数据保全的计数边界见[删除记录](validation/2026-10-15-remove-cloud/README.md) |
-| macOS 预览安装 | 本机 arm64 生产包首次启动、新建、同格式构建替换与完整回退 smoke 通过 | [安装验收](validation/2026-10-15-macos-install/README.md)；真实长任务副本回读保全；已补 ad-hoc 签名演练与安装保全；正式 Developer ID / 公证及后续下载首装按作者要求暂缓；其他机器和跨格式升级仍未验，见[签名验收](validation/2026-10-15-macos-signing/README.md) |
+| 自动检查 | 最近全仓检查通过；全仓 529 项通过、1 项因缺少本地 eval-022 作品跳过（2026-12-27），工作台单测包含在其中；缺失文件保存与恢复的 CAS 验收继续通过 | 搜索与定位定向 Electron 回归 1 / 1，此前搜索与改稿定向回归 4 / 4；此前组合验收见[连续创作验收](validation/2026-10-17-continuous-workbench/README.md)，Cloud 测试删除及数据保全的计数边界见[删除记录](validation/2026-10-15-remove-cloud/README.md) |
+| macOS 预览安装 | 本机 arm64 生产包首次启动、新建、同格式构建替换与完整回退 smoke 通过 | [安装验收](validation/2026-10-15-macos-install/README.md)；真实长任务副本回读保全；已补 ad-hoc 签名演练与安装保全；正式发行预检尚缺带私钥的 Developer ID Application 和公证凭据，未验证下载首装；其他机器和跨格式升级仍未验，见[签名验收](validation/2026-10-15-macos-signing/README.md) |
 | 桌面与窗口 | 2026-12-27 切换到 Pi 后，25 项整套通过，其余 2 项修正后定向通过。按文件选择用例见[桌面测试约定](../apps/desktop/AGENTS.md)。以往覆盖的细分布局与压力档位保留历史记录 | 历史验收包括[界面能力验收](validation/2026-10-17-agent-workbench/README.md)、[连续创作验收](validation/2026-10-17-continuous-workbench/README.md)、[按需编辑同步验收](validation/2026-10-17-agent-editor-sync/README.md)、[并发编辑验收](validation/2026-10-17-concurrent-editing/README.md)、[流式响应验收](validation/2026-10-16-streaming-responsiveness/README.md)、[键盘验收](validation/2026-10-15-keyboard-flow/README.md)、[作品入口](validation/2026-10-15-project-entry/README.md)、[安装](validation/2026-10-15-macos-install/README.md)、[执行恢复](validation/2026-10-15-harness-alignment/README.md) |
 
 较早的布局迭代、失败与修复过程保留在[变更记录](changelog.md)及各次验收记录中；下面的能力与缺陷以当前实现为准。
@@ -129,7 +133,7 @@
 | 能力 | 实现 | 最高证据 |
 | --- | --- | --- |
 | Story Language、Checker、硬状态时间线、Contract 生命周期、Release 切分 | `packages/story` | 真实调用：真实运行中的模型产出由它检查与拒绝 |
-| 原文取证、按章写作与显式依赖 | `reading-basis.ts`、`story-search.ts`、`story-embedding.ts`、`write-context.ts` 与 `derived.ts` | [真实调用与样书复测](validation/2026-12-27-story-context/README.md)。作用域与变更传播另有机制回归 |
+| 原文取证、按章写作与显式依赖 | `reading-basis.ts`、`story-search.ts`、`story-embedding.ts`、`write-context.ts` 与 `derived.ts` | [真实调用与样书复测](validation/2026-12-27-story-context/README.md)、[按问题逐处核对写作取材](validation/2026-12-27-story-recall/README.md)。作用域与变更传播另有机制回归 |
 | 独立章节、旧稿接入、版本初读与改稿 | `reading-order.ts`、`artifact/reading.ts`、`artifact/story-change.ts`、工作台与 `suim change` | [《渡钱》](validation/2026-12-27-author-revision/README.md)实际模型完成跨卷试写和采用。旧稿接入、逐字保护、选稿、停机恢复与选择性撤回有自动化验收 |
 | Open Story Directory / Package codec，路径是扫描得到的事实 | `packages/runtime/src/artifact` | 机制；eval-022 的 121 文件副本端到端 |
 | Canon：作品目录的 git 仓 | `git-canon-store.ts` | 机制、真实创作中的 6 个版本与大型副本 24 文件提交；不代表所有并发故障都经真实模型验证 |
@@ -157,7 +161,7 @@
 
 ## 已知缺陷
 
-- **混合检索的边界。** 本地精排只处理首轮候选，无法补回未入池的原文。无答案题也会返回相似段落。未声明的呼应、反例和口吻仍可能遗漏。首次处理样书截至第 439 节的 229 篇正文用时约 19 秒，不能据此承诺百万字长篇的延迟。工作台搜索定位已保存的工作稿，历史版和试写按版本由 Agent 或 CLI 回查。
+- **混合检索的边界。** 本地精排只处理首轮候选，无法补回未入池的原文。无答案题也会返回相似段落。未声明的呼应、反例和口吻仍可能遗漏。本轮配对实验首次为样书截至第 439 节的 229 篇正文建立向量缓存用时约 9 秒，不能据此承诺百万字长篇的延迟。工作台搜索定位已保存的工作稿，历史版和试写按版本由 Agent 或 CLI 回查。
 - **精确定位有边界。** 重复原句、同段出现未核对的手改、后续又改过待撤回的句子时，需重读后重新定位。撤回按变更行与原句核对，不会自动判断后文在语义上是否依赖本次修改。分页初读可能因为读后记遗漏早期细节。模型反应不能代替读者证据。
 - **依赖与兼容性。** 2026-12-27 使用 TypeScript 7.1.2、Biome 2.6.12 和 AG-UI 1.0.8。RxJS 与客户端固定在 7.8.1，避免同一项目中两份 Observable 类型不兼容。当前锁文件全量 `npm audit` 报告 0 条已知漏洞。该结果只对应本次检查。
 
@@ -168,7 +172,7 @@
 - **长篇**：尚无作者反馈过的 3 卷 30 Beat 完整作品。2026-10-22 Agent 在 Claude 扮作者的多轮对话里从零写成一部三卷 36 章的原创长篇（[记录](validation/2026-10-21-original-novel/README.md)），检查通过，但没有作者反馈、不说明文学质量；第三卷前六章又比意图长了三成，作者提一句才收回来，卷尾偏长仍在。其余大型真实运行是 Agent 对《三国演义》前五十回的忠实抽取（231 节；隔离副本已继续补全与全 Source 复核）与斗破前 120 章的抽取和留出评测。Pi 对话文件的增长、长列表和持续运行性能仍需规模数据测量；百万字符单文件已有合成编辑证据，不能代替真实长篇。[C 题库](c-question-bank.md) 17 道（目标不少于 20），2026-09-06 补硬状态后的回归是 13 / 17。
 - **作者体验**：v7 工作台已在 2 Beat 样例上验收。Library 有最近作品列表与打开 / 新建，打开任意 Open Story Directory 会就地初始化；旧仓格式不迁移，初始化失败时文件夹保持原样。上下文栏与右栏可以拖拽调宽（[调宽验收](validation/2026-09-09-pane-resize/README.md)）。邻域图只画 frontmatter 声明的引用，看二跳就再点一次，不推断隐含关系。finding 的 Runtime 锚点仍只到文件，段落定位是窗口用审稿引文在 mdast 上对出来的，Reviewer 没引原文时退回到只锚文件。同一个文件被编辑器 buffer 与外部改动（作者、host agent、Agent）同时修改时只做 CAS 比较，入口是「比较外部修改」，不自动解决或覆盖任一方。Agent 整篇覆盖与删除也核对本轮读取版本；这些保护不等于外部任意进程写文件的全局锁，最终 hash 检查与文件替换间仍有跨进程竞态边界。
 - **A / B 决策卡**（针对一段给两个改法让作者选）还没做，但不是做不了：零件都在，缺的只是 `validateProductEvent` 的 CUSTOM 白名单里的一个事件名，以及一次「作者读到一段不满意」的真实场景来定给几个改法、怎么呈现。它也是「作者否决」这类证据最干净的采集口。零件清单见[作者工作台设计](workbench-design.md) 4.4 节「A / B 决策卡」。
-- **发行与认证**：已有 macOS arm64 自含 `.app` / zip 预览与同格式手工替换、冷备份回退验收；签名 / 公证脚本、ad-hoc 演练和篡改拒绝已验证，真实 Developer ID、公证、独立机器下载首次打开尚未完成，现按作者要求暂缓；没有自动更新器，详见[安装验收](validation/2026-10-15-macos-install/README.md)。设置页的登录向导接通了 pi-ai 全部 provider 的 API key / OAuth 流程（浏览器回调、设备码、手动粘贴授权码都能转述）。到「真实调用」的：API key（另经桌面 E2E）；`openai` 的 Sign in with ChatGPT——2026-10-02 登录并真实调用，10-03 凭据文件在一次真实刷新中被重写，当天 CLI 连跑多个一到两小时的运行没有一次因凭据失败。隔离服务的失效恢复与并发刷新已通过真实桌面 / CLI 组合验收，凭据轮换仍复用 pi-ai 和原文件锁；实际服务商的 refresh token 撤销及重新登录尚未验证，`openai-codex`、Anthropic 等其余 provider 的 OAuth 也不能因此标为已支持。订阅额度与作者自己的 Codex 共用，界面上的花费是按 API 价的估算，不是扣费。本地执行库暂不做跨 schema 转换，遇到旧版会拒绝且不改表；提示先完整备份、用兼容版本读取旧对话，只续作品则另建完整副本处理。同为 v6 / 当前 Story Language 的两个开发构建已验证替换安装与回退；不等于跨 schema 或历史正式版本升级已解决。启动失败现在通过原有工作台显示原因并可打开其他作品；正式交付仍须保证旧作品与对话可取回，不能以执行数据可丢代替。
+- **发行与认证**：已有 macOS arm64 自含 `.app` / zip 预览与同格式手工替换、冷备份回退验收；签名 / 公证脚本、ad-hoc 演练和篡改拒绝已验证，真实 Developer ID、公证和独立机器下载首次打开尚未完成。发行机预检需要带私钥的 Developer ID Application 身份与可用的公证凭据。没有自动更新器，详见[安装验收](validation/2026-10-15-macos-install/README.md)。设置页的登录向导接通了 pi-ai 全部 provider 的 API key / OAuth 流程（浏览器回调、设备码、手动粘贴授权码都能转述）。到「真实调用」的：API key（另经桌面 E2E）；`openai` 的 Sign in with ChatGPT——2026-10-02 登录并真实调用，10-03 凭据文件在一次真实刷新中被重写，当天 CLI 连跑多个一到两小时的运行没有一次因凭据失败。隔离服务的失效恢复与并发刷新已通过真实桌面 / CLI 组合验收，凭据轮换仍复用 pi-ai 和原文件锁；实际服务商的 refresh token 撤销及重新登录尚未验证，`openai-codex`、Anthropic 等其余 provider 的 OAuth 也不能因此标为已支持。订阅额度与作者自己的 Codex 共用，界面上的花费是按 API 价的估算，不是扣费。本地执行库暂不做跨 schema 转换，遇到旧版会拒绝且不改表；提示先完整备份、用兼容版本读取旧对话，只续作品则另建完整副本处理。同为 v6 / 当前 Story Language 的两个开发构建已验证替换安装与回退；不等于跨 schema 或历史正式版本升级已解决。启动失败现在通过原有工作台显示原因并可打开其他作品；正式交付仍须保证旧作品与对话可取回，不能以执行数据可丢代替。
 - **命令边界**：CLI 与桌面 IPC 保留两份手写传输目录，共用领域 schema 和摘要投影，理由见[系统架构](architecture.md)。旧 Cloud API、存储 adapter、同步服务与专属协议已按 [ADR-0030](adr/0030-remove-frozen-cloud.md) 删除。未来 Cloud 不是当前能力或桌面验收缺口。
 - **模型预检范围**：启动只预检这次对话用的模型。没单独配置的角色从 2026-10-05 起跟随对话的模型，预检查过的就是它们要用的；单独配置过的 writer / reviewer / source-extractor 不在预检里，凭据或模型有问题时失败发生在 turn 中途、token 已经花掉。可续做的调用失败现会给父模型真实 Task ID 和已有 `resume_task` 入口，独立模型失败、重载与原任务续做已定向验证；这不等于所有角色都做过提前预检。按实际会用到的 profile 预检需要先知道 Agent 会不会委派，未实现。
 - **无人值守时仍可能写偏。** 没有预算上限。每次请求前检查根对话和子任务合计的用量。作者可在设置页或 `session.usage_checkpoint` 调整阈值。重复相同操作、连续被拒绝或按目标续跑却没有改动时，会停下或请作者确认。需要结构化交付的子任务最多收到两次提交提醒。这些检查无法判断有产出的工作是否符合创作方向。见 [Harness 设计](harness-design.md)第 10 节。

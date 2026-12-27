@@ -78,9 +78,9 @@ host-native 模式使用 Codex / Claude Code / Grok 已配置的模型、凭据�
 
 ### 本地语义检索
 
-检索模型使用 [BGE-small-zh-v1.5](https://huggingface.co/BAAI/bge-small-zh-v1.5) 的 [ONNX 量化版](https://huggingface.co/Xenova/bge-small-zh-v1.5/tree/75c43b069aac4d136ba6bc1122f995fedcfd2781)。安装脚本固定版本并校验模型与分词文件，推理仅读取本机资产。量化模型一次只编码一段，单次编码上限为 512 个分词 token。显式问题的词面检索保留全文。实测同一段在不同批次中合并推理可能产生不同向量，缓存复用会让隐藏后文影响可见前缀。缓存键含编码版本与内容，值校验键和向量，写入合批。用 `npm run eval:context -- --hybrid` 复核。
+检索模型使用 [BGE-small-zh-v1.5](https://huggingface.co/BAAI/bge-small-zh-v1.5) 的 [ONNX 量化版](https://huggingface.co/Xenova/bge-small-zh-v1.5/tree/75c43b069aac4d136ba6bc1122f995fedcfd2781)。安装脚本固定版本并校验模型与分词文件，推理仅读取本机资产。量化模型一次只编码一段，单次编码上限为 512 个分词 token。显式问题的词面检索保留全文。实测同一段在不同批次中合并推理可能产生不同向量，缓存复用会让隐藏后文影响可见前缀。缓存键含编码版本与内容，值校验键和向量。一笔只读事务取本轮所需向量，释放读锁后计算缺失值，分批写入。进程中只复用上一次可见文档按内容生成的分块与倒排表。先截断再计算内容摘要。排序时重算当前可见范围内的稀有度与长度归一化，后文不能影响前缀。写作绑定复用前也逐项复核目录与设计等输入。用 `npm run eval:context -- --hybrid` 复核。
 
-精排使用 [BGE-reranker-base](https://huggingface.co/BAAI/bge-reranker-base) 的[固定版 ONNX 权重与分词器](https://huggingface.co/Xenova/bge-reranker-base/tree/280bcc27a84e0b898c251e06fddb25171bd9b101)。模型本体约 279 MB，分词文件约 17 MB。两个模型共用离线安装、SHA-256 校验和推理模块，按需各开一个 CPU 会话。向量编码用两个线程。精排至多用六个线程，在多核机器上给前台至少留出一个逻辑核的余量。精排以原问题和单个候选组成 XLM-R 句对，最多 512 个 token，预留四个特殊标记。超长输入先保留至多 380 个原文 token 的空间，问题超过剩余额度时保留首尾，原文用余量。精排只改变位置，返回的引文始终来自未改写的稿本。回放用 `npm run eval:rerank`，方法见 [ADR-0045](adr/0045-local-reranker.md)。
+精排使用 [BGE-reranker-base](https://huggingface.co/BAAI/bge-reranker-base) 的[固定版 ONNX 权重与分词器](https://huggingface.co/Xenova/bge-reranker-base/tree/280bcc27a84e0b898c251e06fddb25171bd9b101)。模型本体约 279 MB，分词文件约 17 MB。两个模型共用离线安装、SHA-256 校验和推理模块，按需各开一个 CPU 会话。向量编码和精排各自最多用六个线程，在多核机器上给前台至少留出一个逻辑核的余量。精排以对应的问题和单个候选组成 XLM-R 句对，最多 512 个 token，预留四个特殊标记。超长输入先保留至多 380 个原文 token 的空间，问题超过剩余额度时保留首尾，原文用余量。精排只改变位置，返回的引文始终来自未改写的稿本。开关精排的回放用 `npm run eval:rerank`，见 [ADR-0045](adr/0045-local-reranker.md)。整条检索和写作取材用 `npm run eval:recall`，见[重构对照](validation/2026-12-27-story-recall/README.md)。
 
 ### Local SQLite 与 Open Story Directory
 
