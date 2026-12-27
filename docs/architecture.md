@@ -165,6 +165,10 @@ AG-UI 标准事件与类型化 Suiming 扩展组成唯一的 `SessionEvent`。Pi
 
 发消息、打断与恢复走命令目录；attach 只读已有执行，首次返回对外消息快照，之后按 `afterSequence` 补缺失事件（桌面 IPC 是 `local-workspace.ts` 的 `session.attach`，CLI 是 `suim session events --after`）。断线和 renderer 重载只解除订阅，不中断 turn、不新开 turn。**AG-UI 的 threadId 就是 sessionId、runId 就是 turn id**，二者稳定关联但不混同；协议结束不是作品完成。
 
+正常结束、作者停止和用量检查点以 `RUN_FINISHED` 收尾。模型或执行故障以 `RUN_ERROR` 结束，附可识别的错误码和说明。活动更新沿用同一消息编号。Runtime 校验本轮快照、来源与 JSON Patch，在日志写入前展开为完整的 Activity，重放和实时展示保留首次出现的位置。
+
+[写法选择](adr/0047-author-choices.md)沿用根 Agent 的工具结果和 `suiming.action`。每个试写引用都在当前对话核对，正文由工作台打开时按需读取并按现稿重新预览。作者通过普通消息作答，正在自动续跑的目标先标为 blocked。阅读、回填与重放均不能采用试写。
+
 ## 7. Checker、Review 与 Eval
 
 | 数据 | 真源 | 作用 | 不能承担 |

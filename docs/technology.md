@@ -72,7 +72,7 @@ host-native 模式使用 Codex / Claude Code / Grok 已配置的模型、凭据�
 
 ### AG-UI 与传输
 
-界面事件用 AG-UI 标准消息、工具、Step / Activity 和交互生命周期承载通用事件，以 TypeBox 校验的 Suiming 扩展表达作品版本与持久 session 状态；标准 schema 复用上游，不手抄字段表。选它而不是继续自定义 RunEvent，也不是在 RunEvent 之外另建一层 AG-UI 投影：前者要自己维护通用协议、消息状态和界面集成，后者要长期维护两套事件词汇与映射；原生 AG-UI 加受校验的扩展只留一份界面事件契约，还能复用通用客户端。采用标准不消除业务定制，也不保证总成本一定低于自研。
+界面使用 AG-UI 的消息、运行、子任务和 Activity 事件。标准事件直接复用上游 schema，作品相关扩展由 SDK 用 TypeBox 校验。工具动作投影为 `suiming.action`，包括供工作台显示的写法选择。Runtime 使用 `fast-json-patch` 把局部更新展开成经过校验的快照。桌面用官方客户端拼消息，活动按持久顺序单独显示。
 
 事件契约与恢复规则（持久序号、先持久后发布、attach 只读、`threadId` / `runId` 的对应）见[系统架构](architecture.md) 6.5 与 [Harness 设计](harness-design.md)第 11 节。
 
@@ -176,8 +176,9 @@ maxTokens = 32768
 | ClickHouse | 适合海量 trace 分析，不适合 Story Canon | 官方云观测量超出 Langfuse/托管后端能力 |
 | LangGraph / Temporal / 其他 Agent 内核 | Pi Durable 已覆盖通用执行职责 | 新增引擎会分裂执行与恢复语义 |
 | TUI（曾有的 `apps/tui`，基于 `@earendil-works/pi-tui`） | 2026-09-13 删除：它是一千行的开发者控制台，产品是桌面，把 Run / Attempt 的词汇改到 Session 等于重写一遍 | 不重新评估 |
-| CopilotKit / A2UI / TanStack AI | 已选 AG-UI 与它的官方客户端，不需要额外 agent loop、通用生成 UI 平台或自带运行时的 React 层；TanStack AI 2026-10-05 换掉，理由见上文 | 出现现有组件与领域工具无法表达的真实交互 |
-| 通用的工具 / 中断组件工厂（TanStack AI 的 `/ui`、CopilotKit 的生成 UI 这一类） | Runtime 不发标准 `TOOL_CALL_*`，工具动作投影成 `suiming.action`，两者并存即双协议投影；这类工厂要为每个工具名注册组件，未注册的调用在转录里消失，而工具有 18 个以上，也与 workbench-v7 的一致性验收冲突 | **已裁决：attach 不补成双向。**决策卡的问答往返走普通消息——模型在文本里问、停下，作者的回答是 inbox 的下一条——与 attach 无关，attach 保持只读，不变量 10 不动。因此也不需要 AG-UI 的 interrupt 往返通道，自建卡片即可。剩下的唯一缺口是 `validateProductEvent` 的 CUSTOM 白名单要放行一个新事件名 |
+| A2UI | [三个写作场景的实测](validation/2026-12-27-author-choices/README.md)中，原生写法卡已能表达取舍与比较。A2UI 只在评测目录中按需安装 | 反复出现需要模型动态组合多种控件的作者任务 |
+| CopilotKit / TanStack AI | 已选 AG-UI 与官方客户端，Pi Durable 独占执行。TanStack AI 在 2026-10-05 换掉，理由见上文 | 出现现有组件与领域工具无法表达的真实交互 |
+| 通用工具与中断组件工厂 | [写法选择](adr/0047-author-choices.md)复用动作结果和普通作者消息。attach 保持只读，工具只投影一次 | 需要普通消息无法表达的回复语义时重评 |
 | MCP Apps（`ui://` 资源 → 沙箱 iframe） | 需要 MCP Apps 宿主与自托管 sandbox-proxy 页，撞全功能 MCP 冻结，也与「renderer 打不开外部窗口、链接渲染成 span」的安全模型冲突 | 全功能 MCP 解冻后另行评估 |
 | TanStack Router（及其他 URL 路由库） | 桌面没有地址栏，作者既看不到也不会分享 URL；工作台是多标签的，每个标签有自己的后退记录，一个 URL 与浏览器的一条全局历史装不下，导航状态于是全在 `WorkbenchState`。2026-10-05 删掉之前它只建了一个根路由、渲染整个工作台，没有别的路由，也没有别处引用 | 做 Cloud Web、作品对象要有能在浏览器里打开和分享的链接。那时的工作量在 `WorkbenchState` 与 URL 互相转换，不在路由库本身；桌面的系统链接（`suiming://`）用不着它，收到后直接调打开文档的函数 |
 | TanStack Start / Next.js | 作者端不需要同构全栈框架 | 独立入口出现明确 SSR/SEO 需求 |

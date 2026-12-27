@@ -50,5 +50,6 @@ ADR 记录重要架构选择在当时的背景、理由和后果。当前规范�
 | [0044](0044-story-language-and-retrieval.md) | Accepted | Story Language 保存跨重写的选择，按创作问题混合检索原文，分开处理必要依赖、临时参考与潜在影响 |
 | [0045](0045-local-reranker.md) | Accepted | 本地精排只比较可见的原文候选，保留明确引用和精确定位，按需启用 |
 | [0046](0046-story-evidence-retrieval.md) | Accepted | 按创作问题检索章与片段，允许多处取证，写作先保留需要核对的现场再分配余量 |
+| [0047](0047-author-choices.md) | Accepted | AG-UI 活动承载写法选择，原生卡片比较试写，作者通过普通消息回答，采用单独确认 |
 
 2026-09-13 起的几项大改没有单独立 ADR：Session 取代 Conversation / Run / Attempt、去掉 per-session worktree、去掉预算、evidence 改为从 Canon 历史派生、删除 Cloud 执行与 TUI。决定与理由见 [Harness 设计](../harness-design.md)第 2、10、15、16 节与 [派生状态设计](../derived-evidence-design.md)。
