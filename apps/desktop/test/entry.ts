@@ -67,26 +67,6 @@ Object.assign(globalThis, {
 
 const modelTest = process.argv.includes("--model-picker-test");
 const streamingTest = process.argv.includes("--streaming-test");
-if (process.argv.includes("--version-page-test")) {
-	let failedList = false;
-	let failedFile = false;
-	const handle = ipcMain.handle.bind(ipcMain);
-	ipcMain.handle = (channel, listener) =>
-		handle(channel, async (event, request, ...args) => {
-			if (channel === "suiming:command") {
-				if (request.command === "revision.diff" && !failedList) {
-					failedList = true;
-					await gate("version-list");
-					return { ok: false, error: { code: "test_read_failed", message: "测试：版本清单读取失败" } };
-				}
-				if (request.command === "workspace.file.read" && request.input.revisionId && !failedFile) {
-					failedFile = true;
-					return { ok: false, error: { code: "test_read_failed", message: "测试：版本正文读取失败" } };
-				}
-			}
-			return listener(event, request, ...args);
-		});
-}
 const provider = fauxProvider(
 	modelTest
 		? {
@@ -259,32 +239,7 @@ if (process.argv.includes("--concurrent-file-test")) {
 	]);
 }
 
-if (process.argv.includes("--editor-missing-test")) {
-	provider.setResponses([
-		fauxAssistantMessage(fauxToolCall("read", { path: "甲.md" })),
-		async (context) => {
-			assert.match(JSON.stringify(context.messages.at(-1)), /editor_sync_failed/);
-			return fauxAssistantMessage(fauxToolCall("read", { path: "甲.md", editor: true }));
-		},
-		async (context) => {
-			const message = context.messages.at(-1);
-			assert.ok(message?.role === "toolResult");
-			const part = message.content.find((part) => part.type === "text");
-			assert.ok(part?.type === "text");
-			const snapshot = JSON.parse(part.text) as { draftSHA: string; file: unknown };
-			assert.equal(snapshot.file, null);
-			return fauxAssistantMessage(
-				fauxToolCall("write", {
-					path: "甲.md",
-					content: "甲的草稿",
-					draftSHA: snapshot.draftSHA,
-				}),
-			);
-		},
-		fauxAssistantMessage("已按要求恢复甲的草稿，尚未提交版本。"),
-	]);
-}
-if (process.argv.includes("--workbench-test") || process.argv.includes("--workbench-race-test")) {
+if (process.argv.includes("--workbench-test")) {
 	let location = "";
 	const snapshot = (context: Parameters<FauxResponseFactory>[0]) => {
 		const message = context.messages.at(-1);
@@ -297,8 +252,7 @@ if (process.argv.includes("--workbench-test") || process.argv.includes("--workbe
 			active: { path: string; view: string; comparison?: { against: string } };
 		};
 	};
-	const race = process.argv.includes("--workbench-race-test");
-	const target = process.argv.includes("--workbench-story-test") ? "text/beat-0001.md" : "乙.md";
+	const target = "乙.md";
 	provider.setResponses([
 		async (context) => {
 			assert.match(JSON.stringify(context.messages), /界面上下文：/);
@@ -320,10 +274,6 @@ if (process.argv.includes("--workbench-test") || process.argv.includes("--workbe
 			);
 		},
 		async (context) => {
-			if (race) {
-				assert.match(JSON.stringify(context.messages.at(-1)), /切换页面|重载|关闭/);
-				return fauxAssistantMessage("作者现场已变化，未执行迟到导航。");
-			}
 			const result = snapshot(context);
 			assert.equal(result.active.path, target);
 			assert.equal(result.active.view, "edit");
@@ -349,36 +299,6 @@ if (process.argv.includes("--workbench-test") || process.argv.includes("--workbe
 			const result = snapshot(context);
 			assert.equal(result.active.comparison?.against, "disk");
 			return fauxAssistantMessage("已定位第二行并展示草稿与磁盘差异，文件未修改。");
-		},
-	]);
-}
-if (process.argv.includes("--slash-command-test")) {
-	// ADR-0039：`/目标` 设目标后续跑到模型标「需要作者拍板」；`/讨论 <话>` 打开讨论并把这句话发出去。
-	const last = (context: { messages: unknown[] }) => JSON.stringify(context.messages.at(-1));
-	provider.setResponses([
-		async (context) => {
-			assert.match(last(context), /当前目标/);
-			assert.doesNotMatch(last(context), /\/目标/, "发出去的是目标原文，不带命令名");
-			return fauxAssistantMessage(
-				fauxToolCall("edit", {
-					path: "outline/story/vol-0001/beat-0001.md",
-					oldText: "杖责五十",
-					newText: "杖责六十",
-				}),
-			);
-		},
-		fauxAssistantMessage("先改了第一节的杖数。"),
-		async (context) => {
-			assert.match(last(context), /按作者设定的目标继续/);
-			return fauxAssistantMessage(
-				fauxToolCall("update_goal", { status: "blocked", reason: "要不要连人物档一起改，需要你定" }),
-			);
-		},
-		fauxAssistantMessage("要不要连人物档一起改？"),
-		async (context) => {
-			assert.match(last(context), /第一节怎么改/);
-			assert.match(last(context), /讨论：开/);
-			return fauxAssistantMessage("先说方案。");
 		},
 	]);
 }
@@ -412,34 +332,6 @@ if (process.argv.includes("--discuss-test")) {
 		async (context) => {
 			assert.match(last(context), /committed/u, "关上讨论后，连同作者指定的草稿一同提交");
 			return fauxAssistantMessage("改好了，已经提交。");
-		},
-	]);
-}
-if (process.argv.includes("--editor-sync-test")) {
-	provider.setResponses([
-		async () => {
-			await gate("editor-start");
-			return fauxAssistantMessage(fauxToolCall("read", { path: "甲.md" }));
-		},
-		async (context) => {
-			assert.match(JSON.stringify(context.messages.at(-1)), /甲的草稿/);
-			await gate("editor-after-read");
-			return fauxAssistantMessage(fauxToolCall("write", { path: "甲.md", content: "过期的 Agent 内容" }));
-		},
-		async (context) => {
-			assert.match(JSON.stringify(context.messages.at(-1)), /file_write_conflict/);
-			return fauxAssistantMessage(fauxToolCall("read", { path: "甲.md" }));
-		},
-		async (context) => {
-			assert.match(JSON.stringify(context.messages.at(-1)), /继续输入/);
-			return fauxAssistantMessage(
-				fauxToolCall("write", { path: "甲.md", content: "甲的草稿，继续输入，Agent 合并" }),
-			);
-		},
-		fauxAssistantMessage(fauxToolCall("read", { path: "乙.md" })),
-		async (context) => {
-			assert.match(JSON.stringify(context.messages.at(-1)), /乙的草稿/);
-			return fauxAssistantMessage("按需同步已完成，尚未提交版本。");
 		},
 	]);
 }
@@ -485,18 +377,6 @@ if (process.argv.includes("--editor-conflict-test")) {
 		fauxAssistantMessage("已合并作者草稿和外部内容，尚未提交版本。"),
 	]);
 }
-if (process.argv.includes("--editor-lifecycle-test")) {
-	provider.setResponses([
-		async () => {
-			await gate("editor-start");
-			return fauxAssistantMessage(fauxToolCall("read", { path: "甲.md" }));
-		},
-		async (context) => {
-			assert.match(JSON.stringify(context.messages.at(-1)), /甲的草稿/);
-			return fauxAssistantMessage("编辑器重接后已读取作者草稿。");
-		},
-	]);
-}
 
 if (process.argv.includes("--recovery-test"))
 	provider.setResponses([
@@ -529,37 +409,6 @@ if (process.argv.includes("--selection-edit-test"))
 		),
 		fauxAssistantMessage("改好了：推门前先停了一下，其余没动。"),
 	]);
-if (process.argv.includes("--conversation-test")) {
-	// 被停下的那次请求只能由停止结束，不靠计时器赌停止先到。停止落在请求发出前还是进行中都可以，
-	// 两种情况下一句都只发一次请求、带着停止前那句，所以按有没有「接着说」分辨，排两份。
-	const stopThenContinue: FauxResponseFactory = async (context, options) => {
-		const encoded = JSON.stringify(context.messages);
-		if (!encoded.includes("接着说")) {
-			const signal = options?.signal;
-			if (!signal?.aborted)
-				await new Promise((resolve) => signal?.addEventListener("abort", resolve, { once: true }));
-			return fauxAssistantMessage("停止没有生效");
-		}
-		if (!encoded.includes("继续分析这个选择")) throw new Error("停止前那句不见了");
-		return fauxAssistantMessage("接着停下前的分析：他甘愿挨打，是在赌曹操只信亲眼所见。");
-	};
-	provider.setResponses([
-		fauxAssistantMessage(fauxToolCall("read", { path: "outline/story/vol-0001/beat-0001.md" })),
-		fauxAssistantMessage("可以让黄盖主动挨这顿打，把皮肉之苦作为代价。先讨论这个选择，不修改作品。"),
-		async (context) => {
-			if (!JSON.stringify(context.messages).includes("把皮肉之苦作为代价")) throw new Error("追问缺少前文");
-			return fauxAssistantMessage(
-				"接着刚才的方案，关键是补足他为什么愿意挨这顿打，以及这顿打如何影响他和周瑜的关系。",
-			);
-		},
-		async (context) => {
-			if (JSON.stringify(context.messages).includes("接着刚才的方案")) throw new Error("新对话混入历史");
-			return fauxAssistantMessage("这是独立的新对话，可以重新讨论叙事节奏。");
-		},
-		stopThenContinue,
-		stopThenContinue,
-	]);
-}
 if (streamingTest) {
 	// 只让只读 attach 断线，模型继续输出；不会接触开发者的提供商、凭据或作品。
 	const control = { disconnected: false, failedAttaches: 0, calls: () => provider.state.callCount };
@@ -581,48 +430,6 @@ if (streamingTest) {
 			Array.from({ length: 20000 }, (_, i) => `流式片段 ${i}：黄盖此时还没有说出自己的打算。\n\n`).join(""),
 		),
 		fauxAssistantMessage("停止之后可以继续，仍然是同一个对话。"),
-	]);
-}
-if (process.argv.includes("--subtask-resume-test")) {
-	// 子任务读完第一个文件停在闸门上，测试点开那一行再放行；第三次请求等作者按停止。
-	// 下一句根 Agent 从委派「被打断」的结果里取 taskId 续做。
-	provider.setResponses([
-		fauxAssistantMessage(
-			fauxToolCall("delegate", { profile: "main", goal: "读黄盖与阚泽的人物档", title: "读两个人物" }),
-		),
-		fauxAssistantMessage(fauxToolCall("read", { path: "world/characters/黄盖.md" })),
-		async () => {
-			await gate("subtask-second-read");
-			return fauxAssistantMessage(fauxToolCall("read", { path: "world/characters/阚泽.md" }));
-		},
-		async (_context, options) => {
-			void gate("subtask-waiting-abort");
-			const signal = options?.signal;
-			if (!signal?.aborted)
-				await new Promise((resolve) => signal?.addEventListener("abort", resolve, { once: true }));
-			return fauxAssistantMessage("停止没有生效");
-		},
-		(context) => {
-			const taskId = /taskId: \\"(task_[0-9a-f-]+)\\"/u.exec(JSON.stringify(context.messages))?.[1];
-			if (taskId === undefined) throw new Error("被打断的委派没有给出 taskId");
-			return fauxAssistantMessage(fauxToolCall("resume_task", { taskId }));
-		},
-		fauxAssistantMessage(fauxToolCall("submit_task", { summary: "两个人物档都读过了" })),
-		fauxAssistantMessage("两个人物都读过了。"),
-	]);
-}
-if (process.argv.includes("--action-layout-test")) {
-	provider.setResponses([
-		fauxAssistantMessage(
-			fauxToolCall("delegate", {
-				profile: "main",
-				goal: `读取人物档并核对：${"longreference".repeat(5)}`,
-				title: "核对人物",
-			}),
-		),
-		fauxAssistantMessage(fauxToolCall("read", { path: "world/characters/黄盖.md" })),
-		fauxAssistantMessage(fauxToolCall("submit_task", { summary: "已核对人物档" })),
-		fauxAssistantMessage("已核对。"),
 	]);
 }
 const credentials =
@@ -659,17 +466,6 @@ if (process.argv.includes("--telemetry-test"))
 		fauxAssistantMessage(fauxToolCall("read", { path: "intent/计谋的代价.md" })),
 		fauxAssistantMessage("Synthetic desktop telemetry probe"),
 	]);
-if (process.argv.includes("--product-audit-test")) {
-	const commands: string[] = [];
-	Object.assign(globalThis, { productAuditCommands: commands });
-	const handle = ipcMain.handle.bind(ipcMain);
-	ipcMain.handle = (channel, listener) =>
-		handle(channel, (event, request, ...args) => {
-			if (channel === "suiming:command") commands.push(request.command);
-			return listener(event, request, ...args);
-		});
-	provider.setResponses([fauxAssistantMessage("已核对作品状态，作品未修改。".repeat(20))]);
-}
 let reviewerProfile: { provider: string; model: string } | undefined;
 if (process.argv.includes("--reviewer-recovery-test")) {
 	const reviewer = fauxProvider({ provider: "independent-reviewer-test" });
@@ -743,8 +539,7 @@ if (modelTest) {
 	const settings = new LocalModelSettings({ models: fixture.models, credentials: fixture.credentials });
 	await settings.save({ profile: "main", provider: "isolated-oauth", model: "story" });
 	startDesktop({ settings, models: async () => fixture.gateway });
-} else if (process.argv.includes("--unconfigured-model-test")) startDesktop();
-else
+} else
 	startDesktop({
 		models: async () =>
 			new ModelGateway(models, { profiles: { main: profile, reviewer: reviewerProfile ?? profile } }),

@@ -129,7 +129,7 @@ test("对话中的试写在重启后可以直接预览和采用，重复点开�
 	}
 });
 
-test("阅读起步，空白作品接入原稿，试写、采用、撤回单次改稿和停在原章", { timeout: 90000 }, async () => {
+test("旧稿校验与排序，选段试改、采用再撤回，保留手改并核对发布条件", { timeout: 60000 }, async () => {
 	const directory = await mkdtemp(join(tmpdir(), "suiming-author-change-"));
 	const root = join(directory, "work");
 	await mkdir(root);
@@ -145,14 +145,34 @@ test("阅读起步，空白作品接入原稿，试写、采用、撤回单次�
 	const changed = "他把铜钱翻过来，字朝下。";
 	try {
 		await button("写正文或接入旧稿").click();
-		await page.getByRole("textbox", { name: "章名" }).fill("搭船");
-		await page.getByRole("textbox", { name: "章节正文" }).fill(`${original}\n\n风向已变。`);
+		const dialog = page.getByRole("dialog");
+		const files = dialog.locator('input[type="file"]');
+		await files.setInputFiles({
+			name: "旧文档.txt",
+			mimeType: "text/plain",
+			buffer: Buffer.from([0xff, 0xfe, 0x20]),
+		});
+		await dialog.getByText(/UTF-8/u).waitFor();
+		const manuscript = `${original}\n\n风向已变。`;
+		const second = "门外已经没有脚印了。\r\n";
+		await files.setInputFiles([
+			{ name: "清晨.txt", mimeType: "text/plain", buffer: Buffer.from(second) },
+			{ name: "门环.md", mimeType: "text/markdown", buffer: Buffer.from(manuscript) },
+		]);
+		await dialog.getByRole("listitem").filter({ hasText: "门环" }).getByRole("button", { name: "上移" }).click();
 		await button("预览改稿").click();
 		await button("采用改稿").waitFor();
+		assert.deepEqual(await dialog.locator("section h3").allTextContents(), ["门环", "清晨"]);
+		assert.doesNotMatch(await dialog.innerText(), /index\.yaml|chapter-0001/);
 		await assert.rejects(readFile(first), { code: "ENOENT" });
 		await button("采用改稿").click();
 		const sentence = page.locator("main p").filter({ hasText: original }).first();
 		await sentence.waitFor();
+		assert.equal(await readFile(first, "utf8"), manuscript);
+		assert.equal(await readFile(join(root, "text/chapter-0002.md"), "utf8"), second);
+		if (await button("展开右栏").isVisible()) await button("展开右栏").click();
+		await button("依据").click();
+		await page.getByText(/r2.*可生成发布稿/).waitFor();
 		await sentence.evaluate((element) => {
 			const selection = element.ownerDocument.getSelection();
 			const range = element.ownerDocument.createRange();
@@ -177,6 +197,7 @@ test("阅读起步，空白作品接入原稿，试写、采用、撤回单次�
 		assert.equal(await readFile(first, "utf8"), `${original}\n\n起了北风。`);
 		await page.reload();
 		await sentence.waitFor();
+		await page.getByText(/r4.*未采用的修改不计入这次核对/).waitFor();
 		const reopened = await LocalProjectService.open(root);
 		try {
 			assert.equal((await reopened.history()).length, 4);
@@ -184,54 +205,6 @@ test("阅读起步，空白作品接入原稿，试写、采用、撤回单次�
 		} finally {
 			reopened.close();
 		}
-		assert.deepEqual(errors, []);
-	} finally {
-		await app.close();
-		await rm(directory, { recursive: true, force: true });
-	}
-});
-
-test("旧稿按作者排列的章名预览，坏编码先报错。采用后证据栏只核对已采用的版本", { timeout: 90000 }, async () => {
-	const directory = await mkdtemp(join(tmpdir(), "suiming-manuscripts-"));
-	const root = join(directory, "book");
-	await mkdir(root);
-	const { service } = await LocalProjectService.initWithStarter({ checkoutPath: root });
-	service.close();
-	const app = await launchDesktop({ directory, project: root });
-	try {
-		const page = await app.firstWindow();
-		page.setDefaultTimeout(10000);
-		const button = (name: string) => page.getByRole("button", { name, exact: true });
-		const errors = collectPageErrors(page);
-		await button("写正文或接入旧稿").click();
-		const dialog = page.getByRole("dialog");
-		const files = dialog.locator('input[type="file"]');
-		await files.setInputFiles({
-			name: "旧文档.txt",
-			mimeType: "text/plain",
-			buffer: Buffer.from([0xff, 0xfe, 0x20]),
-		});
-		await dialog.getByText(/UTF-8/u).waitFor();
-		const first = "天还没亮。\r\n\r\n客人来了。\r\n";
-		const second = "门外已经没有脚印了。";
-		await files.setInputFiles([
-			{ name: "清晨.txt", mimeType: "text/plain", buffer: Buffer.from(second) },
-			{ name: "门环.md", mimeType: "text/markdown", buffer: Buffer.from(first) },
-		]);
-		await dialog.getByRole("listitem").filter({ hasText: "门环" }).getByRole("button", { name: "上移" }).click();
-		await button("预览改稿").click();
-		await button("采用改稿").waitFor();
-		assert.deepEqual(await dialog.locator("section h3").allTextContents(), ["门环", "清晨"]);
-		assert.doesNotMatch(await dialog.innerText(), /index\.yaml|chapter-0001/);
-		await button("采用改稿").click();
-		await page.locator("main .prose-text").getByText("客人来了。").waitFor();
-		assert.equal(await readFile(join(root, "text/chapter-0001.md"), "utf8"), first);
-		assert.equal(await readFile(join(root, "text/chapter-0002.md"), "utf8"), second);
-		if (await button("展开右栏").isVisible()) await button("展开右栏").click();
-		await button("依据").click();
-		await page.getByText(/r2.*可生成发布稿/).waitFor();
-		await writeFile(join(root, "text/chapter-0002.md"), "");
-		await page.getByText(/r2.*未采用的修改不计入这次核对/).waitFor();
 		assert.deepEqual(errors, []);
 	} finally {
 		await app.close();

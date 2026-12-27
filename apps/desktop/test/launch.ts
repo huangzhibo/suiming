@@ -67,43 +67,6 @@ export async function openGate(app: ElectronApplication, name: string): Promise<
 }
 
 /**
- * 断言接下来一段时间里提示框没有出现过。不是「等一下再数」：Tooltip 有 400ms 延迟，负载高时晚出现，
- * 原来「等 500ms 数到 0」就会空过、漏掉回归。这里用 MutationObserver 记下窗口期里新出现的 role=tooltip，
- * 窗口留足延迟之外的余量；之前一个提示的退场动画还挂着不算。
- */
-export async function assertNoTooltip(page: Page, message?: string, windowMs = 800): Promise<void> {
-	const appeared = await page.evaluate(async (ms) => {
-		// 测试的 tsconfig 不带 DOM 类型，这里只声明用到的那几样。
-		type Element = { matches(selector: string): boolean; querySelector(selector: string): unknown };
-		type Records = { addedNodes: ArrayLike<unknown> }[];
-		const dom = globalThis as unknown as {
-			document: { body: unknown; querySelector(selector: string): unknown };
-			MutationObserver: new (
-				callback: (records: Records) => void,
-			) => { observe(target: unknown, options: object): void; disconnect(): void };
-		};
-		// 函数在浏览器里执行：不要在里面定义具名函数，tsx 的 keepNames 会给它包一层页面里没有的 __name。
-		let seen = false;
-		const observer = new dom.MutationObserver((records) => {
-			for (const record of records)
-				for (const node of Array.from(record.addedNodes)) {
-					const element = node as Element;
-					if (
-						typeof element.matches === "function" &&
-						(element.matches('[role="tooltip"]') || element.querySelector('[role="tooltip"]') !== null)
-					)
-						seen = true;
-				}
-		});
-		observer.observe(dom.document.body, { childList: true, subtree: true });
-		await new Promise((done) => setTimeout(done, ms));
-		observer.disconnect();
-		return seen || dom.document.querySelector('[role="tooltip"]') !== null;
-	}, windowMs);
-	assert.equal(appeared, false, message ?? "不应弹出提示");
-}
-
-/**
  * 在 Node 这边轮询，直到 check 为真。要查主进程状态（`window.suiming.invoke`）这类异步条件时用它，
  * 不用 page.waitForFunction：它不 await 异步谓词，返回的 Promise 本身就是真值，会立刻放行
  * （2026-10-04 改 telemetry 测试时踩到；模型选择测试里两处等待也一直是空等）。

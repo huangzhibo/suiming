@@ -49,7 +49,9 @@ test("macOS 原生全屏：导航入口、窗口按钮避让、重载与退出�
 			desktopApp.focus({ steal: true });
 			BrowserWindow.getAllWindows()[0]?.focus();
 		});
+		await page.waitForFunction("document.hasFocus()");
 		await drag(left, -22);
+		assert.equal(await left.getAttribute("aria-valuenow"), "222", "普通窗口拖动后宽度应从 244 减至 222");
 		await page.getByRole("button", { name: "切换导航：大纲", exact: true }).waitFor();
 		const fullscreen = async (value: boolean) => {
 			// macOS 的全屏切换是 Space 动画，宿主状态不对时 enter/leave-full-screen 可能永远不来。
@@ -80,9 +82,11 @@ test("macOS 原生全屏：导航入口、窗口按钮避让、重载与退出�
 				`窗口未在 15 秒内${value ? "进入" : "退出"}全屏；请检查宿主锁屏和窗口状态，原生全屏验收尚未完成。`,
 			);
 			await page.locator(`html[data-window-controls='${value ? "none" : "left"}']`).waitFor();
+			await page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
 		};
 		await fullscreen(true);
-		await drag(left, -22);
+		// 普通窗口已验证拖动。切换 Space 后用分隔器的最小值命令，避免在坐标系变化时累计相对位移。
+		await left.press("Home");
 		await outline.waitFor();
 		assert.equal(await left.getAttribute("aria-valuenow"), "200", "全屏下最窄左栏仍显示全部入口");
 		assert.equal(await page.getByRole("button", { name: /^切换导航：/ }).count(), 0);
@@ -112,7 +116,11 @@ test("macOS 原生全屏：导航入口、窗口按钮避让、重载与退出�
 		await expand.click();
 		await fullscreen(false);
 		await page.getByRole("button", { name: "切换导航：大纲", exact: true }).waitFor();
-		await drag(left, 22);
+		await left.press("ArrowRight");
+		assert.equal(await left.getAttribute("aria-valuenow"), "216");
+		await left.press("Enter");
+		assert.equal(await left.getAttribute("aria-valuenow"), "244");
+		await outline.waitFor();
 		assert.deepEqual(errors, []);
 	} finally {
 		await app.close();

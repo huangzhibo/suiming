@@ -20,7 +20,7 @@
   - 菜单的勾选项点了不收起（Base UI 默认），单选项我们在 `DropdownMenuRadioItem` 里默认收起——工作台的单选菜单都是「选一个就切过去」。
   - `Select` 的 `SelectValue` 只显示 value，要显示标签就给 `Select` 传 `items`。
   - `ContextMenuTrigger` 默认 `select-none`。整个工作台都是 `NavigationSurface` 的右键区域，那里覆盖成 `select-auto`，否则正文一个字都选不中。
-  - 提示不带 `role`，`TooltipContent` 自己补 `role="tooltip"`（E2E 的 `assertNoTooltip` 按它数，没有就恒真）；关上用 `data-closed:hidden` 立即消失，否则移到下一个控件时两个提示同时在屏上。聚焦只在 `:focus-visible` 时弹提示，E2E 用 `focusByKeyboard` 先按一下键再聚焦，直接 `focus()` 跟在鼠标操作后不算键盘聚焦。
+  - 提示不带 `role`，`TooltipContent` 自己补 `role="tooltip"`；关上用 `data-closed:hidden` 立即消失，否则移到下一个控件时两个提示同时在屏上。聚焦只在 `:focus-visible` 时弹提示，验收时先按一下键再聚焦，直接 `focus()` 跟在鼠标操作后不算键盘聚焦。
   - `Switch` 会把关联的 `<label>` 设成 `aria-labelledby`，盖过 `aria-label`；label 里是状态字（启用 / 停用）时不要用 `<label>` 包它。
   - 视图切换 `Segmented` 用 `RadioGroup` 而不是 `ToggleGroup`：Base UI 的 ToggleGroup 只给 `aria-pressed`，互斥视图在读屏里应当是一组 radio。
   - 菜单在点击后的下一帧才挂上，E2E 里先等第一个菜单项出现再数。

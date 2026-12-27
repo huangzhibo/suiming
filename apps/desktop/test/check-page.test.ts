@@ -50,8 +50,6 @@ test("检查结果页：按文件列出诊断，绑定失败也列全，作品�
 		await page.getByRole("button", { name: "清除筛选", exact: true }).click();
 		await contract.getByRole("listitem").waitFor();
 
-		await mkdir("/tmp/suiming-desktop-qa", { recursive: true });
-		await page.screenshot({ path: "/tmp/suiming-desktop-qa/check-design.png" });
 		// 文件组的标题打开那份文件，后退回到同一份结果。
 		await contract.getByRole("button", { name: "诈降", exact: true }).click();
 		await page
@@ -75,7 +73,6 @@ test("检查结果页：按文件列出诊断，绑定失败也列全，作品�
 			0,
 			"重新检查后不再提示过期",
 		);
-		await page.screenshot({ path: "/tmp/suiming-desktop-qa/check-unbound.png" });
 		// 在结果页上从导航轨检查：页面自己更新，不再另给一句话（一屏说两遍）。
 		await check.click();
 		await page.getByRole("button", { name: "正在检查…" }).waitFor({ state: "detached" });
