@@ -21,6 +21,8 @@
 		"test": "node --import tsx --test packages/story/test/*.test.ts packages/runtime/test/*.test.ts packages/sdk/test/*.test.ts apps/cli/test/*.test.ts apps/workbench/test/*.test.ts scripts/*.test.mjs",
 		"generate:constitution": "node scripts/generate-constitution.mjs",
 		"check:constitution": "node scripts/generate-constitution.mjs --check",
+		"eval:context": "node --import tsx scripts/evaluate-story-context.mjs",
+		"eval:rerank": "node --import tsx scripts/evaluate-story-rerank.mjs",
 		"install:embedding": "node --use-env-proxy scripts/install-story-model.mjs",
 		"install:reranker": "node --use-env-proxy scripts/install-story-model.mjs --reranker",
 		"generate:story-language": "node scripts/generate-story-language.mjs",

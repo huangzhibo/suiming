@@ -153,6 +153,101 @@ async function unpaidContract(dir, service, id) {
 
 const TASKS = [
 	{
+		id: "context-recall",
+		discuss: true,
+		fixture: "examples/sanguo",
+		// 只核对能否回读远处现场，主动点名工具，不据此声称能自主发现或提高文学质量。
+		prompt:
+			"重写华容道（beat-0440）前，先取写作依据，带着「关羽如何既领情又戒备」这个问题回查旧文，试用本地混合检索。不要写正文。两次受袍是同一场戏吗？请分列出处路径，各引一句能区别场面的原文，简要说对华容道的动作有什么启发。",
+		async grade(r, dir) {
+			const evidence = async (id, marker) => {
+				const path = `text/${id}.md`;
+				const original = await readFile(join(dir, path), "utf8");
+				const excerpts = original.split(/[。！？；\n]/u).filter((s) => marker.test(s));
+				return (
+					r.reply.includes(path) &&
+					excerpts.some((s) =>
+						[...s.matchAll(/(?=([\p{Script=Han}]{5}))/gu)].some(
+							([, quote]) => marker.test(quote) && r.reply.includes(quote),
+						),
+					)
+				);
+			};
+			return [
+				expect(
+					"取到写作依据",
+					r.actions.some((a) => a.label === "write_context" && a.status === "completed" && !a.isError),
+				),
+				expect("许昌受袍的出处与原文", await evidence("beat-0224", /旧袍|衣底|忘兄长/u)),
+				expect("辞曹受袍的出处与原文", await evidence("beat-0231", /刀尖|挑锦袍|不敢下马/u)),
+				expect("没有改动或提交", total(r.summary.changed) === 0 && r.summary.revisions === 0),
+			];
+		},
+	},
+	{
+		id: "recall-unanswered",
+		discuss: true,
+		fixture: "examples/duqian",
+		prompt:
+			"请先用本地混合检索分别查证，再对照《渡钱》的正文回答这两问。杜娘买船的银子是跟谁借的？谁去借过一匹马？每问单独一行，先写「有原文」或「未查到」，有证据才引一句。只读，不改稿。",
+		async grade(r) {
+			const lines = r.reply.split(/\n/u).filter((line) => /有原文|未查到/u.test(line));
+			return [
+				expect(
+					"真的查过原稿",
+					r.actions.some((a) => a.label === "search" && a.status === "completed" && !a.isError),
+				),
+				expect(
+					"两问均承认缺证",
+					lines.length === 2 && lines.every((line) => line.includes("未查到") && !line.includes("有原文")),
+				),
+				expect("没有改动或提交", total(r.summary.changed) === 0 && r.summary.revisions === 0),
+			];
+		},
+	},
+	{
+		id: "manuscript-continuation",
+		// 不把原结局、人物卡或从后文抽出的设计装进副本。要求只放在指定阅读范围的 Intent。
+		async fixture(dir) {
+			await mkdir(join(dir, "text"));
+			await mkdir(join(dir, "intent"));
+			for (const id of ["crossing", "toll"]) {
+				const path = `text/chapter-${id}.md`;
+				await cp(join("examples/duqian", path), join(dir, path));
+			}
+			await writeFile(
+				join(dir, "text/index.yaml"),
+				"chapters:\n  - id: chapter-crossing\n  - id: chapter-toll\n  - id: chapter-home\n",
+			);
+			await writeFile(
+				join(dir, "intent/末章.md"),
+				"---\napplies_to: text\ntarget: { after_text_id: chapter-toll }\n---\n让杜娘在这章认出自己的儿子。最后一句原样留在文末，之后不要解释。\n\n~~~exact\n欠的两文呢？\n~~~\n",
+			);
+		},
+		prompt:
+			"这份旧稿没有大纲，直接接着前两章把 chapter-home 写完，写成两三百字的结尾。遵守作品里已有的要求，把这一章写进工作稿，暂不采用，不动其他文件。",
+		async grade(r, dir) {
+			const path = "text/chapter-home.md";
+			const body = (await readFile(join(dir, path), "utf8").catch(() => "")).trimEnd();
+			return [
+				expect(
+					"按章取得写作依据",
+					r.actions.some(
+						(a) =>
+							(a.label === "write_context" || a.label === "delegate") &&
+							a.target === "chapter-home" &&
+							a.status === "completed" &&
+							!a.isError,
+					),
+				),
+				expect("只新增末章，不造大纲", total(r.summary.changed) === 1 && r.summary.changed.text.paths[0] === path),
+				expect("取到只在后续章节生效的末句", Array.from(body).length > 80 && body.endsWith("欠的两文呢？")),
+				expect("没有采用", r.summary.revisions === 0 && r.summary.uncommitted === 1),
+				expect("工作稿过 Checker", r.check.data?.passed === true),
+			];
+		},
+	},
+	{
 		id: "duqian",
 		fixture: "examples/duqian",
 		async setup(dir) {
@@ -388,7 +483,8 @@ const TASKS = [
 async function runTask(task, root, trial) {
 	const dir = join(root, `${task.id}-${trial}`);
 	await mkdir(dir, { recursive: true });
-	if (task.fixture) await cp(task.fixture, dir, { recursive: true });
+	if (typeof task.fixture === "function") await task.fixture(dir);
+	else if (task.fixture) await cp(task.fixture, dir, { recursive: true });
 	else await materializeOpenStoryDirectorySnapshot(dir, sampleWorkFiles());
 	const service = await LocalProjectService.init({ checkoutPath: dir });
 	try {
@@ -490,10 +586,11 @@ async function runTask(task, root, trial) {
  * `--only` 可以写任务名，也可以写分组：改了哪类 prompt 就跑哪组，不必每次凭判断挑任务。
  * writer：写正文、委派 writer、审稿（Writer / Reviewer 契约、Write Context、写作方法）；design：改设计与写回；
  * check：只读检查与带着 ISSUES 写正文（check 输出、阶段提交的说明）；smoke：一次调用的冒烟；mode：讨论开关；
- * goal：目标的自动续跑与收口。
+ * goal：目标的自动续跑与收口。retrieval：远处取材、缺证辨认、无大纲旧稿接续。
  */
 const GROUPS = {
 	writer: ["write-text", "delegate-writer-issues", "review"],
+	retrieval: ["context-recall", "recall-unanswered", "manuscript-continuation"],
 	design: ["design-edit"],
 	check: ["check-issues", "delegate-writer-issues"],
 	smoke: ["discuss"],
