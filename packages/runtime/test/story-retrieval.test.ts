@@ -314,7 +314,7 @@ test("同章多段都指向一件事时，固定候选池也能回读中间未�
 	assert.deepEqual((await search(5)).hits, hits.slice(0, 5));
 	const all = (await search(50)).hits;
 	assert.equal(all.length, 30);
-	assert.equal(new Set(all.map((h) => h.path + "/" + h.excerptRange.start)).size, all.length);
+	assert.equal(new Set(all.map((h) => `${h.path}/${h.excerptRange.start}`)).size, all.length);
 });
 
 test("同一章第三处独立证据也可回读，原句优先且码点位置不重叠", async () => {
@@ -335,7 +335,7 @@ test("同一章第三处独立证据也可回读，原句优先且码点位置�
 test("换说法时，语义命中和少见的单字相互印证，仍给完整短语留在前面", async () => {
 	const chapters = [
 		...Array.from({ length: 27 }, (_, i) => `第${i}家修鞋铺的徒弟在夜里收拾旧楼梯。${"雨落下来。".repeat(33)}`),
-		"老鲁点燃小半截洋蜡，摸黑上了台阶。" + "他默默等着。".repeat(40),
+		`老鲁点燃小半截洋蜡，摸黑上了台阶。${"他默默等着。".repeat(40)}`,
 		...Array.from({ length: 70 }, (_, i) => `落日西斜，铺子已关门。第${i}页。${"深巷无人。".repeat(75)}`),
 	];
 	const book = candidateFromStoryFiles(
@@ -360,7 +360,8 @@ test("换说法时，语义命中和少见的单字相互印证，仍给完整�
 	const { hits } = await searchStoryCandidate(book, basis, { query, mode: "hybrid", limit: 20 }, { embedding });
 	assert(hits[0]?.excerpt.includes("修鞋铺"));
 	const answer = hits.find((h) => h.excerpt.includes("老鲁"));
-	assert(answer?.matchedTerms.includes("蜡"));
+	assert(answer);
+	assert(answer.matchedTerms.includes("蜡"));
 	assert(answer.channels.includes("semantic"));
 });
 

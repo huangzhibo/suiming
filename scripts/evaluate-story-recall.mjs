@@ -20,13 +20,14 @@ import {
 } from "../packages/runtime/dist/model/story-retrieval-files.js";
 
 const {
-	values: { out, against, rerank = false, expanded = false, trials = "2" },
+	values: { out, against, rerank = false, expanded = false, holdout = false, trials = "2" },
 } = parseArgs({
 	options: {
 		against: { type: "string" },
 		out: { type: "string" },
 		rerank: { type: "boolean" },
 		expanded: { type: "boolean" },
+		holdout: { type: "boolean" },
 		trials: { type: "string" },
 	},
 });
@@ -86,6 +87,22 @@ for (const [id, through] of [
 	);
 	const digest = sha256Hex(JSON.stringify(book.artifacts.map((a) => [a.path, sha256Hex(a.bytes)]).sort()));
 	books.set(id, { book, through, docs, digest });
+}
+// 追加题在运行时修复完成后标注。固定从未作过答案的篇章等距取样，不混入旧的跨位置对照。
+if (holdout) {
+	const used = new Set(cases.flatMap((c) => c.gold.map(([id]) => id)));
+	for (const [, , ...refs] of await json(`${fixtures}/resolutions.json`)) for (const [id] of refs) used.add(id);
+	const pool = [...books.get("sanguo").docs.keys()]
+		.sort()
+		.filter((path) => path < "text/beat-0439.md")
+		.map((path) => path.slice(5, -3))
+		.filter((id) => !used.has(id));
+	const fresh = await json("docs/validation/2026-12-27-evidence-fixes/fresh.json");
+	assert.equal(fresh.length, 24);
+	for (const [i, [id, query, anchor]] of fresh.entries()) {
+		assert.equal(anchor[0], pool[Math.floor(((i + 0.5) * pool.length) / fresh.length)], id);
+		cases.push({ id, query, book: "sanguo", gold: [anchor], set: "fresh" });
+	}
 }
 assert.equal(new Set(cases.map((c) => c.id)).size, cases.length);
 const originals = new Set(cases.filter((c) => c.set === "main").flatMap((c) => c.gold.map((g) => g[0])));
@@ -345,6 +362,7 @@ async function run() {
 		for (let n = 0; n < (kind === "search" || kind === "fixed" ? loops : 1); n++) {
 			for (const [i, c] of cases.entries()) {
 				if (kind.startsWith("split") && !questions[c.id]) continue;
+				if (kind === "other" && c.set === "fresh") continue;
 				if (c.book === "modern" && !["search", "lexical", "fixed", "lexicalWrite"].includes(kind)) continue;
 				if (!["search", "lexical"].includes(kind) && c.book === "duqian") continue;
 				if (c.set === "probe" && !["search", "fixed", "lexical", "adaptive"].includes(kind)) continue;
@@ -385,7 +403,7 @@ function report({ rows, meta, checked }) {
 			if (extra) assert.equal(c.fixed.protected, extra.protected, c.id);
 	}
 	const summary = {};
-	for (const name of ["main", "extra", "modern", "other", "split"]) {
+	for (const name of ["main", "extra", "fresh", "modern", "other", "split"]) {
 		const subset = rows.filter((c) =>
 			name === "other" ? c.other : name === "split" ? c.splitSearch : c.set === name,
 		);
