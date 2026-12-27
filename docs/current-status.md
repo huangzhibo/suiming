@@ -15,7 +15,7 @@
 
 ## 最近有效验收
 
-2026-12-27 [检索与写作取材配对实验](validation/2026-12-27-story-recall/README.md)覆盖 44 道长篇主集题、22 道补充题和 21 道白话短稿题。主集混合检索前 20 条包含的标注原文从 30/52 增至 43/52。同样 2,400 token 的远处原文预算，写手拿到全部标注的从 16/44 增至 30/44，编译中位耗时从 123.2 降至 36.5 毫秒。不给检索词时，12 个期待兑现位置覆盖 16 → 17 处原文，共 19 处。白话短稿首位命中从 15/21 降至 13/21。真实 Pi 对照因模型授权刷新失败作废，以上只核对取材，没有评价续写质量。
+2026-12-27 [检索重构](validation/2026-12-27-story-recall/README.md)后又做了[漏读和误排复测](validation/2026-12-27-evidence-fixes/README.md)。44 道主集题中，混合检索前 20 条的原文命中从重构前的 30/52 到 43/52，修复后为 45/52。同样 2,400 token 的远处原文预算，写作集齐全部标注的题从 16/44 到 30/44，再到 35/44。不给检索词时，12 个兑现位置拿到了全部 19 处原话。白话短稿首位命中从 15/21 降到 13/21 后回升至 17/21。另加的同书 24 题直接检索持平，写作从 19/24 到 20/24。真实 Pi 对照因授权刷新失败作废，尚未验证续写质量。
 
 2026-12-27 本轮 macOS arm64 [本地签名预览包](macos-preview.md)通过严格验签、首次启动、从上一预览包替换安装和整目录回退。隔离副本的 3 个版本与 Pi 对话保留，不兼容的库被拒绝且未被改写。安装包通过 IPC 在《渡钱》上实际调用本地向量和精排模型，验证了子问题、只读到指定章节和原句定位。发行预检仍缺带私钥的 Developer ID Application 和公证凭据，未向 Apple 提交。
 
@@ -122,8 +122,8 @@
 | 长对话流式响应 | 合成 240 条历史消息 / 1320 动作；侧栏、主工作面及窄窗的输入、动作展开、停止、断线补读、重载与导出通过；当前回复覆盖约 1.4 万字符 | [流式验收](validation/2026-10-16-streaming-responsiveness/README.md)；本机输入到下一帧 P95 9.8–11.5ms，受控提供商，不代表真实长篇或数小时运行 |
 | 长正文编辑与比较 | 10 万 / 100 万字符全文编辑、撤销、跨页返回、逐块还原、单栏 / 双栏、重载与保存；修复撤销丢失和长文差异粗化 | [长正文验收](validation/2026-10-14-long-editor/README.md)；合成负载，百万字符首开阅读约 2.2 秒，输入仍有超过 100ms 的样本 |
 | 可视化与交互 | 人物保留直接可读经历、全书分布和卷导航；情节 / 地点 / 资源保留关系图；期待按宽度与节点数量换向，预览渐进披露 | [人物分布](validation/2026-10-13-character-distribution/README.md)、[页面去重](validation/2026-10-13-page-polish/README.md)、[期待预览](validation/2026-10-13-contract-preview/README.md)、[提示定位](validation/2026-10-12-tooltip-placement/README.md)；各页按用途呈现，没有统一套成一种布局 |
-| 自动检查 | 最近全仓检查通过；全仓 529 项通过、1 项因缺少本地 eval-022 作品跳过（2026-12-27），工作台单测包含在其中；缺失文件保存与恢复的 CAS 验收继续通过 | 搜索与定位定向 Electron 回归 1 / 1，此前搜索与改稿定向回归 4 / 4；此前组合验收见[连续创作验收](validation/2026-10-17-continuous-workbench/README.md)，Cloud 测试删除及数据保全的计数边界见[删除记录](validation/2026-10-15-remove-cloud/README.md) |
-| macOS 预览安装 | 本机 arm64 生产包首次启动、新建、同格式构建替换与完整回退 smoke 通过 | [安装验收](validation/2026-10-15-macos-install/README.md)；真实长任务副本回读保全；已补 ad-hoc 签名演练与安装保全；正式发行预检尚缺带私钥的 Developer ID Application 和公证凭据，未验证下载首装；其他机器和跨格式升级仍未验，见[签名验收](validation/2026-10-15-macos-signing/README.md) |
+| 自动检查 | 最近全仓检查通过；全仓 538 项通过、1 项因缺少本地 eval-022 作品跳过（2026-12-27），工作台单测包含在其中；缺失文件保存与恢复的 CAS 验收继续通过 | 搜索与定位定向 Electron 回归 1 / 1，此前搜索与改稿定向回归 4 / 4；此前组合验收见[连续创作验收](validation/2026-10-17-continuous-workbench/README.md)，Cloud 测试删除及数据保全的计数边界见[删除记录](validation/2026-10-15-remove-cloud/README.md) |
+| macOS 预览安装 | 本机 arm64 生产包首次启动、新建、同格式构建替换与完整回退 smoke 通过 | [安装验收](validation/2026-10-15-macos-install/README.md)；真实长任务副本回读保全；已补 ad-hoc 签名演练、安装保全和[包内长短稿取材](validation/2026-12-27-evidence-fixes/README.md#桌面包内验收)；正式发行预检尚缺带私钥的 Developer ID Application 和公证凭据，未验证下载首装；其他机器和跨格式升级仍未验，见[签名验收](validation/2026-10-15-macos-signing/README.md) |
 | 桌面与窗口 | 2026-12-27 切换到 Pi 后，25 项整套通过，其余 2 项修正后定向通过。按文件选择用例见[桌面测试约定](../apps/desktop/AGENTS.md)。以往覆盖的细分布局与压力档位保留历史记录 | 历史验收包括[界面能力验收](validation/2026-10-17-agent-workbench/README.md)、[连续创作验收](validation/2026-10-17-continuous-workbench/README.md)、[按需编辑同步验收](validation/2026-10-17-agent-editor-sync/README.md)、[并发编辑验收](validation/2026-10-17-concurrent-editing/README.md)、[流式响应验收](validation/2026-10-16-streaming-responsiveness/README.md)、[键盘验收](validation/2026-10-15-keyboard-flow/README.md)、[作品入口](validation/2026-10-15-project-entry/README.md)、[安装](validation/2026-10-15-macos-install/README.md)、[执行恢复](validation/2026-10-15-harness-alignment/README.md) |
 
 较早的布局迭代、失败与修复过程保留在[变更记录](changelog.md)及各次验收记录中；下面的能力与缺陷以当前实现为准。
@@ -133,7 +133,7 @@
 | 能力 | 实现 | 最高证据 |
 | --- | --- | --- |
 | Story Language、Checker、硬状态时间线、Contract 生命周期、Release 切分 | `packages/story` | 真实调用：真实运行中的模型产出由它检查与拒绝 |
-| 原文取证、按章写作与显式依赖 | `reading-basis.ts`、`story-search.ts`、`story-embedding.ts`、`write-context.ts` 与 `derived.ts` | [真实调用与样书复测](validation/2026-12-27-story-context/README.md)、[按问题逐处核对写作取材](validation/2026-12-27-story-recall/README.md)。作用域与变更传播另有机制回归 |
+| 原文取证、按章写作与显式依赖 | `reading-basis.ts`、`story-search.ts`、`story-embedding.ts`、`write-context.ts` 与 `derived.ts` | [真实调用与样书复测](validation/2026-12-27-story-context/README.md)、[按问题逐处核对写作取材](validation/2026-12-27-story-recall/README.md)、[漏读与误排复测](validation/2026-12-27-evidence-fixes/README.md)。作用域与变更传播另有机制回归 |
 | 独立章节、旧稿接入、版本初读与改稿 | `reading-order.ts`、`artifact/reading.ts`、`artifact/story-change.ts`、工作台与 `suim change` | [《渡钱》](validation/2026-12-27-author-revision/README.md)实际模型完成跨卷试写和采用。旧稿接入、逐字保护、选稿、停机恢复与选择性撤回有自动化验收 |
 | Open Story Directory / Package codec，路径是扫描得到的事实 | `packages/runtime/src/artifact` | 机制；eval-022 的 121 文件副本端到端 |
 | Canon：作品目录的 git 仓 | `git-canon-store.ts` | 机制、真实创作中的 6 个版本与大型副本 24 文件提交；不代表所有并发故障都经真实模型验证 |
@@ -161,7 +161,7 @@
 
 ## 已知缺陷
 
-- **混合检索的边界。** 本地精排只处理首轮候选，无法补回未入池的原文。无答案题也会返回相似段落。未声明的呼应、反例和口吻仍可能遗漏。本轮配对实验首次为样书截至第 439 节的 229 篇正文建立向量缓存用时约 9 秒，不能据此承诺百万字长篇的延迟。工作台搜索定位已保存的工作稿，历史版和试写按版本由 Agent 或 CLI 回查。
+- **混合检索的边界。** 本地精排只处理首轮候选，无法补回未入池的原文。无答案题也会返回相似段落。未声明的呼应、反例和口吻仍可能遗漏。[最近五轮对照](validation/2026-12-27-evidence-fixes/README.md)中，主集热检索和取材中位耗时分别为 19.91 和 30.34 毫秒。样书截至第 439 节有 229 篇正文，首次混合检索含建索引用了 24.37 秒，机器负载影响很大。不能据此承诺百万字长篇的延迟。工作台搜索定位已保存的工作稿，历史版和试写按版本由 Agent 或 CLI 回查。
 - **精确定位有边界。** 重复原句、同段出现未核对的手改、后续又改过待撤回的句子时，需重读后重新定位。撤回按变更行与原句核对，不会自动判断后文在语义上是否依赖本次修改。分页初读可能因为读后记遗漏早期细节。模型反应不能代替读者证据。
 - **依赖与兼容性。** 2026-12-27 使用 TypeScript 7.1.2、Biome 2.6.12 和 AG-UI 1.0.8。RxJS 与客户端固定在 7.8.1，避免同一项目中两份 Observable 类型不兼容。当前锁文件全量 `npm audit` 报告 0 条已知漏洞。该结果只对应本次检查。
 

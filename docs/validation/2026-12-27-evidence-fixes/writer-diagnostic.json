@@ -1,0 +1,1554 @@
+{
+  "target": "beat-0440",
+  "questions": "3d8d65948e407c37494c14e67d43397629e544e42e876157ec13ab714d66a3fb",
+  "corpus": "fe7bede3dbbb8f537060b4adaf954f4b22576f5e9ad65d60219fbde77b461290",
+  "checked": 6655,
+  "n": 44,
+  "wide": {
+    "hit": 35,
+    "all": 35,
+    "multiAll": 7,
+    "evidence": 42,
+    "meanIncluded": 20,
+    "meanLength": 5011.25
+  },
+  "before": {
+    "hit": 35,
+    "all": 35,
+    "multiAll": 7,
+    "evidence": 42,
+    "meanIncluded": 13.84,
+    "meanLength": 2873.48
+  },
+  "after": {
+    "hit": 33,
+    "all": 32,
+    "multiAll": 5,
+    "evidence": 38,
+    "meanIncluded": 14.07,
+    "meanLength": 2863.5
+  },
+  "rows": [
+    {
+      "id": "near01",
+      "anchors": [
+        {
+          "id": "beat-0001",
+          "start": 887,
+          "end": 891
+        }
+      ],
+      "search100": [
+        null
+      ],
+      "wide": [
+        null
+      ],
+      "before": [
+        null
+      ],
+      "after": [
+        null
+      ],
+      "included": [
+        13,
+        15,
+        20
+      ],
+      "lengths": [
+        2880,
+        2853,
+        5059
+      ]
+    },
+    {
+      "id": "near02",
+      "anchors": [
+        {
+          "id": "beat-0002",
+          "start": 1032,
+          "end": 1041
+        }
+      ],
+      "search100": [
+        2
+      ],
+      "wide": [
+        4
+      ],
+      "before": [
+        4
+      ],
+      "after": [
+        6
+      ],
+      "included": [
+        15,
+        13,
+        20
+      ],
+      "lengths": [
+        2886,
+        2884,
+        5122
+      ]
+    },
+    {
+      "id": "near03",
+      "anchors": [
+        {
+          "id": "beat-0010",
+          "start": 472,
+          "end": 476
+        }
+      ],
+      "search100": [
+        1
+      ],
+      "wide": [
+        3
+      ],
+      "before": [
+        3
+      ],
+      "after": [
+        3
+      ],
+      "included": [
+        15,
+        14,
+        20
+      ],
+      "lengths": [
+        2813,
+        2876,
+        5253
+      ]
+    },
+    {
+      "id": "near04",
+      "anchors": [
+        {
+          "id": "beat-0022",
+          "start": 474,
+          "end": 483
+        }
+      ],
+      "search100": [
+        3
+      ],
+      "wide": [
+        4
+      ],
+      "before": [
+        4
+      ],
+      "after": [
+        3
+      ],
+      "included": [
+        13,
+        13,
+        20
+      ],
+      "lengths": [
+        2858,
+        2910,
+        4864
+      ]
+    },
+    {
+      "id": "near05",
+      "anchors": [
+        {
+          "id": "beat-0034",
+          "start": 285,
+          "end": 294
+        }
+      ],
+      "search100": [
+        3
+      ],
+      "wide": [
+        6
+      ],
+      "before": [
+        6
+      ],
+      "after": [
+        4
+      ],
+      "included": [
+        15,
+        15,
+        20
+      ],
+      "lengths": [
+        2847,
+        2857,
+        5270
+      ]
+    },
+    {
+      "id": "near06",
+      "anchors": [
+        {
+          "id": "beat-0121",
+          "start": 1277,
+          "end": 1285
+        }
+      ],
+      "search100": [
+        1
+      ],
+      "wide": [
+        4
+      ],
+      "before": [
+        4
+      ],
+      "after": [
+        4
+      ],
+      "included": [
+        15,
+        13,
+        20
+      ],
+      "lengths": [
+        2866,
+        2861,
+        4977
+      ]
+    },
+    {
+      "id": "near07",
+      "anchors": [
+        {
+          "id": "beat-0133",
+          "start": 655,
+          "end": 662
+        }
+      ],
+      "search100": [
+        1
+      ],
+      "wide": [
+        3
+      ],
+      "before": [
+        3
+      ],
+      "after": [
+        3
+      ],
+      "included": [
+        13,
+        13,
+        20
+      ],
+      "lengths": [
+        2915,
+        2909,
+        5312
+      ]
+    },
+    {
+      "id": "near08",
+      "anchors": [
+        {
+          "id": "beat-0223",
+          "start": 1163,
+          "end": 1172
+        }
+      ],
+      "search100": [
+        19
+      ],
+      "wide": [
+        null
+      ],
+      "before": [
+        null
+      ],
+      "after": [
+        null
+      ],
+      "included": [
+        14,
+        14,
+        20
+      ],
+      "lengths": [
+        2852,
+        2882,
+        5081
+      ]
+    },
+    {
+      "id": "near09",
+      "anchors": [
+        {
+          "id": "beat-0317",
+          "start": 127,
+          "end": 134
+        }
+      ],
+      "search100": [
+        7
+      ],
+      "wide": [
+        9
+      ],
+      "before": [
+        9
+      ],
+      "after": [
+        5
+      ],
+      "included": [
+        14,
+        13,
+        20
+      ],
+      "lengths": [
+        2879,
+        2923,
+        4874
+      ]
+    },
+    {
+      "id": "near10",
+      "anchors": [
+        {
+          "id": "beat-0341",
+          "start": 847,
+          "end": 851
+        }
+      ],
+      "search100": [
+        3
+      ],
+      "wide": [
+        6
+      ],
+      "before": [
+        6
+      ],
+      "after": [
+        10
+      ],
+      "included": [
+        14,
+        14,
+        20
+      ],
+      "lengths": [
+        2871,
+        2811,
+        5375
+      ]
+    },
+    {
+      "id": "near11",
+      "anchors": [
+        {
+          "id": "beat-0408",
+          "start": 995,
+          "end": 1004
+        }
+      ],
+      "search100": [
+        1
+      ],
+      "wide": [
+        3
+      ],
+      "before": [
+        3
+      ],
+      "after": [
+        3
+      ],
+      "included": [
+        14,
+        14,
+        20
+      ],
+      "lengths": [
+        2891,
+        2870,
+        5067
+      ]
+    },
+    {
+      "id": "near12",
+      "anchors": [
+        {
+          "id": "beat-0425",
+          "start": 248,
+          "end": 254
+        }
+      ],
+      "search100": [
+        1
+      ],
+      "wide": [
+        3
+      ],
+      "before": [
+        3
+      ],
+      "after": [
+        3
+      ],
+      "included": [
+        15,
+        14,
+        20
+      ],
+      "lengths": [
+        2843,
+        2900,
+        5193
+      ]
+    },
+    {
+      "id": "para01",
+      "anchors": [
+        {
+          "id": "beat-0005",
+          "start": 606,
+          "end": 617
+        }
+      ],
+      "search100": [
+        null
+      ],
+      "wide": [
+        null
+      ],
+      "before": [
+        null
+      ],
+      "after": [
+        null
+      ],
+      "included": [
+        13,
+        13,
+        20
+      ],
+      "lengths": [
+        2890,
+        2904,
+        5163
+      ]
+    },
+    {
+      "id": "para02",
+      "anchors": [
+        {
+          "id": "beat-0028",
+          "start": 726,
+          "end": 730
+        }
+      ],
+      "search100": [
+        18
+      ],
+      "wide": [
+        14
+      ],
+      "before": [
+        14
+      ],
+      "after": [
+        13
+      ],
+      "included": [
+        15,
+        14,
+        20
+      ],
+      "lengths": [
+        2818,
+        2810,
+        4904
+      ]
+    },
+    {
+      "id": "para03",
+      "anchors": [
+        {
+          "id": "beat-0050",
+          "start": 1084,
+          "end": 1092
+        }
+      ],
+      "search100": [
+        5
+      ],
+      "wide": [
+        7
+      ],
+      "before": [
+        7
+      ],
+      "after": [
+        3
+      ],
+      "included": [
+        14,
+        17,
+        20
+      ],
+      "lengths": [
+        2905,
+        2813,
+        4838
+      ]
+    },
+    {
+      "id": "para04",
+      "anchors": [
+        {
+          "id": "beat-0130",
+          "start": 355,
+          "end": 360
+        }
+      ],
+      "search100": [
+        3
+      ],
+      "wide": [
+        6
+      ],
+      "before": [
+        6
+      ],
+      "after": [
+        13
+      ],
+      "included": [
+        14,
+        15,
+        20
+      ],
+      "lengths": [
+        2888,
+        2839,
+        4666
+      ]
+    },
+    {
+      "id": "para05",
+      "anchors": [
+        {
+          "id": "beat-0203",
+          "start": 1360,
+          "end": 1366
+        }
+      ],
+      "search100": [
+        63
+      ],
+      "wide": [
+        null
+      ],
+      "before": [
+        null
+      ],
+      "after": [
+        null
+      ],
+      "included": [
+        12,
+        14,
+        20
+      ],
+      "lengths": [
+        2929,
+        2864,
+        4642
+      ]
+    },
+    {
+      "id": "para06",
+      "anchors": [
+        {
+          "id": "beat-0303",
+          "start": 605,
+          "end": 609
+        }
+      ],
+      "search100": [
+        11
+      ],
+      "wide": [
+        12
+      ],
+      "before": [
+        12
+      ],
+      "after": [
+        3
+      ],
+      "included": [
+        13,
+        15,
+        20
+      ],
+      "lengths": [
+        2870,
+        2853,
+        4947
+      ]
+    },
+    {
+      "id": "para07",
+      "anchors": [
+        {
+          "id": "beat-0326",
+          "start": 1246,
+          "end": 1255
+        }
+      ],
+      "search100": [
+        6
+      ],
+      "wide": [
+        10
+      ],
+      "before": [
+        10
+      ],
+      "after": [
+        6
+      ],
+      "included": [
+        14,
+        14,
+        20
+      ],
+      "lengths": [
+        2904,
+        2884,
+        5052
+      ]
+    },
+    {
+      "id": "para08",
+      "anchors": [
+        {
+          "id": "beat-0335",
+          "start": 522,
+          "end": 528
+        }
+      ],
+      "search100": [
+        1
+      ],
+      "wide": [
+        3
+      ],
+      "before": [
+        3
+      ],
+      "after": [
+        3
+      ],
+      "included": [
+        13,
+        14,
+        20
+      ],
+      "lengths": [
+        2933,
+        2827,
+        4945
+      ]
+    },
+    {
+      "id": "para09",
+      "anchors": [
+        {
+          "id": "beat-0340",
+          "start": 981,
+          "end": 986
+        }
+      ],
+      "search100": [
+        1
+      ],
+      "wide": [
+        3
+      ],
+      "before": [
+        3
+      ],
+      "after": [
+        3
+      ],
+      "included": [
+        12,
+        15,
+        20
+      ],
+      "lengths": [
+        2959,
+        2840,
+        4969
+      ]
+    },
+    {
+      "id": "para10",
+      "anchors": [
+        {
+          "id": "beat-0409",
+          "start": 1614,
+          "end": 1618
+        }
+      ],
+      "search100": [
+        89
+      ],
+      "wide": [
+        null
+      ],
+      "before": [
+        null
+      ],
+      "after": [
+        null
+      ],
+      "included": [
+        13,
+        14,
+        20
+      ],
+      "lengths": [
+        2936,
+        2868,
+        5110
+      ]
+    },
+    {
+      "id": "para11",
+      "anchors": [
+        {
+          "id": "beat-0417",
+          "start": 682,
+          "end": 689
+        }
+      ],
+      "search100": [
+        null
+      ],
+      "wide": [
+        null
+      ],
+      "before": [
+        null
+      ],
+      "after": [
+        null
+      ],
+      "included": [
+        15,
+        15,
+        20
+      ],
+      "lengths": [
+        2864,
+        2816,
+        4666
+      ]
+    },
+    {
+      "id": "para12",
+      "anchors": [
+        {
+          "id": "beat-0424",
+          "start": 165,
+          "end": 174
+        }
+      ],
+      "search100": [
+        19
+      ],
+      "wide": [
+        null
+      ],
+      "before": [
+        null
+      ],
+      "after": [
+        null
+      ],
+      "included": [
+        16,
+        16,
+        20
+      ],
+      "lengths": [
+        2842,
+        2850,
+        4788
+      ]
+    },
+    {
+      "id": "cause01",
+      "anchors": [
+        {
+          "id": "beat-0023",
+          "start": 193,
+          "end": 202
+        }
+      ],
+      "search100": [
+        1
+      ],
+      "wide": [
+        3
+      ],
+      "before": [
+        3
+      ],
+      "after": [
+        3
+      ],
+      "included": [
+        14,
+        16,
+        20
+      ],
+      "lengths": [
+        2828,
+        2827,
+        4795
+      ]
+    },
+    {
+      "id": "cause02",
+      "anchors": [
+        {
+          "id": "beat-0024",
+          "start": 348,
+          "end": 353
+        }
+      ],
+      "search100": [
+        1
+      ],
+      "wide": [
+        3
+      ],
+      "before": [
+        3
+      ],
+      "after": [
+        3
+      ],
+      "included": [
+        14,
+        12,
+        20
+      ],
+      "lengths": [
+        2884,
+        2913,
+        4959
+      ]
+    },
+    {
+      "id": "cause03",
+      "anchors": [
+        {
+          "id": "beat-0139",
+          "start": 676,
+          "end": 684
+        }
+      ],
+      "search100": [
+        null
+      ],
+      "wide": [
+        null
+      ],
+      "before": [
+        null
+      ],
+      "after": [
+        null
+      ],
+      "included": [
+        12,
+        14,
+        20
+      ],
+      "lengths": [
+        2932,
+        2856,
+        5323
+      ]
+    },
+    {
+      "id": "cause04",
+      "anchors": [
+        {
+          "id": "beat-0206",
+          "start": 945,
+          "end": 949
+        }
+      ],
+      "search100": [
+        4
+      ],
+      "wide": [
+        6
+      ],
+      "before": [
+        6
+      ],
+      "after": [
+        8
+      ],
+      "included": [
+        15,
+        14,
+        20
+      ],
+      "lengths": [
+        2770,
+        2863,
+        4838
+      ]
+    },
+    {
+      "id": "cause05",
+      "anchors": [
+        {
+          "id": "beat-0234",
+          "start": 498,
+          "end": 504
+        }
+      ],
+      "search100": [
+        1
+      ],
+      "wide": [
+        4
+      ],
+      "before": [
+        4
+      ],
+      "after": [
+        3
+      ],
+      "included": [
+        16,
+        13,
+        20
+      ],
+      "lengths": [
+        2813,
+        2861,
+        4453
+      ]
+    },
+    {
+      "id": "cause06",
+      "anchors": [
+        {
+          "id": "beat-0305",
+          "start": 837,
+          "end": 843
+        }
+      ],
+      "search100": [
+        2
+      ],
+      "wide": [
+        3
+      ],
+      "before": [
+        3
+      ],
+      "after": [
+        null
+      ],
+      "included": [
+        12,
+        16,
+        20
+      ],
+      "lengths": [
+        2888,
+        2844,
+        5085
+      ]
+    },
+    {
+      "id": "cause07",
+      "anchors": [
+        {
+          "id": "beat-0322",
+          "start": 949,
+          "end": 955
+        }
+      ],
+      "search100": [
+        4
+      ],
+      "wide": [
+        5
+      ],
+      "before": [
+        5
+      ],
+      "after": [
+        4
+      ],
+      "included": [
+        14,
+        14,
+        20
+      ],
+      "lengths": [
+        2857,
+        2871,
+        5068
+      ]
+    },
+    {
+      "id": "cause08",
+      "anchors": [
+        {
+          "id": "beat-0330",
+          "start": 857,
+          "end": 863
+        }
+      ],
+      "search100": [
+        1
+      ],
+      "wide": [
+        3
+      ],
+      "before": [
+        3
+      ],
+      "after": [
+        3
+      ],
+      "included": [
+        12,
+        15,
+        20
+      ],
+      "lengths": [
+        2909,
+        2860,
+        5175
+      ]
+    },
+    {
+      "id": "cause09",
+      "anchors": [
+        {
+          "id": "beat-0406",
+          "start": 214,
+          "end": 223
+        }
+      ],
+      "search100": [
+        3
+      ],
+      "wide": [
+        5
+      ],
+      "before": [
+        5
+      ],
+      "after": [
+        8
+      ],
+      "included": [
+        13,
+        13,
+        20
+      ],
+      "lengths": [
+        2852,
+        2870,
+        5101
+      ]
+    },
+    {
+      "id": "cause10",
+      "anchors": [
+        {
+          "id": "beat-0410",
+          "start": 785,
+          "end": 792
+        }
+      ],
+      "search100": [
+        1
+      ],
+      "wide": [
+        3
+      ],
+      "before": [
+        3
+      ],
+      "after": [
+        4
+      ],
+      "included": [
+        14,
+        13,
+        20
+      ],
+      "lengths": [
+        2868,
+        2883,
+        5471
+      ]
+    },
+    {
+      "id": "cause11",
+      "anchors": [
+        {
+          "id": "beat-0427",
+          "start": 1117,
+          "end": 1123
+        }
+      ],
+      "search100": [
+        1
+      ],
+      "wide": [
+        4
+      ],
+      "before": [
+        4
+      ],
+      "after": [
+        9
+      ],
+      "included": [
+        14,
+        14,
+        20
+      ],
+      "lengths": [
+        2830,
+        2884,
+        4875
+      ]
+    },
+    {
+      "id": "cause12",
+      "anchors": [
+        {
+          "id": "beat-0432",
+          "start": 481,
+          "end": 488
+        }
+      ],
+      "search100": [
+        5
+      ],
+      "wide": [
+        8
+      ],
+      "before": [
+        8
+      ],
+      "after": [
+        3
+      ],
+      "included": [
+        13,
+        15,
+        20
+      ],
+      "lengths": [
+        2906,
+        2795,
+        4818
+      ]
+    },
+    {
+      "id": "multi01",
+      "anchors": [
+        {
+          "id": "beat-0024",
+          "start": 244,
+          "end": 248
+        },
+        {
+          "id": "beat-0024",
+          "start": 588,
+          "end": 595
+        }
+      ],
+      "search100": [
+        null,
+        19
+      ],
+      "wide": [
+        null,
+        null
+      ],
+      "before": [
+        null,
+        null
+      ],
+      "after": [
+        null,
+        null
+      ],
+      "included": [
+        14,
+        13,
+        20
+      ],
+      "lengths": [
+        2884,
+        2851,
+        5041
+      ]
+    },
+    {
+      "id": "multi02",
+      "anchors": [
+        {
+          "id": "beat-0050",
+          "start": 896,
+          "end": 902
+        },
+        {
+          "id": "beat-0139",
+          "start": 676,
+          "end": 684
+        }
+      ],
+      "search100": [
+        12,
+        9
+      ],
+      "wide": [
+        9,
+        11
+      ],
+      "before": [
+        9,
+        11
+      ],
+      "after": [
+        null,
+        null
+      ],
+      "included": [
+        14,
+        12,
+        20
+      ],
+      "lengths": [
+        2894,
+        2926,
+        5000
+      ]
+    },
+    {
+      "id": "multi03",
+      "anchors": [
+        {
+          "id": "beat-0028",
+          "start": 726,
+          "end": 730
+        },
+        {
+          "id": "beat-0238",
+          "start": 937,
+          "end": 942
+        }
+      ],
+      "search100": [
+        1,
+        3
+      ],
+      "wide": [
+        4,
+        5
+      ],
+      "before": [
+        4,
+        5
+      ],
+      "after": [
+        4,
+        5
+      ],
+      "included": [
+        13,
+        13,
+        20
+      ],
+      "lengths": [
+        2901,
+        2899,
+        5107
+      ]
+    },
+    {
+      "id": "multi04",
+      "anchors": [
+        {
+          "id": "beat-0324",
+          "start": 608,
+          "end": 612
+        },
+        {
+          "id": "beat-0326",
+          "start": 1246,
+          "end": 1250
+        }
+      ],
+      "search100": [
+        13,
+        1
+      ],
+      "wide": [
+        7,
+        3
+      ],
+      "before": [
+        7,
+        3
+      ],
+      "after": [
+        4,
+        5
+      ],
+      "included": [
+        14,
+        14,
+        20
+      ],
+      "lengths": [
+        2867,
+        2869,
+        4588
+      ]
+    },
+    {
+      "id": "multi05",
+      "anchors": [
+        {
+          "id": "beat-0330",
+          "start": 870,
+          "end": 874
+        },
+        {
+          "id": "beat-0332",
+          "start": 310,
+          "end": 316
+        }
+      ],
+      "search100": [
+        1,
+        2
+      ],
+      "wide": [
+        3,
+        4
+      ],
+      "before": [
+        3,
+        4
+      ],
+      "after": [
+        3,
+        5
+      ],
+      "included": [
+        15,
+        15,
+        20
+      ],
+      "lengths": [
+        2839,
+        2820,
+        5440
+      ]
+    },
+    {
+      "id": "multi06",
+      "anchors": [
+        {
+          "id": "beat-0409",
+          "start": 376,
+          "end": 383
+        },
+        {
+          "id": "beat-0409",
+          "start": 1627,
+          "end": 1632
+        }
+      ],
+      "search100": [
+        2,
+        7
+      ],
+      "wide": [
+        3,
+        9
+      ],
+      "before": [
+        3,
+        9
+      ],
+      "after": [
+        3,
+        5
+      ],
+      "included": [
+        14,
+        15,
+        20
+      ],
+      "lengths": [
+        2896,
+        2859,
+        4880
+      ]
+    },
+    {
+      "id": "multi07",
+      "anchors": [
+        {
+          "id": "beat-0429",
+          "start": 1362,
+          "end": 1369
+        },
+        {
+          "id": "beat-0432",
+          "start": 390,
+          "end": 396
+        }
+      ],
+      "search100": [
+        5,
+        3
+      ],
+      "wide": [
+        7,
+        4
+      ],
+      "before": [
+        7,
+        4
+      ],
+      "after": [
+        4,
+        6
+      ],
+      "included": [
+        14,
+        13,
+        20
+      ],
+      "lengths": [
+        2837,
+        2899,
+        4997
+      ]
+    },
+    {
+      "id": "multi08",
+      "anchors": [
+        {
+          "id": "beat-0434",
+          "start": 597,
+          "end": 601
+        },
+        {
+          "id": "beat-0437",
+          "start": 24,
+          "end": 30
+        }
+      ],
+      "search100": [
+        8,
+        3
+      ],
+      "wide": [
+        15,
+        7
+      ],
+      "before": [
+        14,
+        7
+      ],
+      "after": [
+        7,
+        null
+      ],
+      "included": [
+        14,
+        14,
+        20
+      ],
+      "lengths": [
+        2839,
+        2840,
+        5344
+      ]
+    },
+    {
+      "id": "probe01",
+      "anchors": [
+        {
+          "id": "beat-0224",
+          "start": 356,
+          "end": 360
+        },
+        {
+          "id": "beat-0231",
+          "start": 829,
+          "end": 834
+        }
+      ],
+      "search100": [
+        10,
+        23
+      ],
+      "wide": [
+        1,
+        2
+      ],
+      "before": [
+        1,
+        2
+      ],
+      "after": [
+        1,
+        2
+      ],
+      "included": [
+        14,
+        13,
+        20
+      ],
+      "lengths": [
+        2855,
+        2880,
+        5276
+      ]
+    }
+  ]
+}

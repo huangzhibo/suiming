@@ -1,0 +1,340 @@
+{
+  "direct": [
+    {
+      "mode": "lexical",
+      "query": "关羽如何既领情又戒备",
+      "ms": 49,
+      "checked": 10,
+      "first": "text/beat-0026.md",
+      "inside": null,
+      "bridge": null,
+      "cache": "first"
+    },
+    {
+      "mode": "lexical",
+      "query": "关羽如何既领情又戒备",
+      "ms": 13,
+      "checked": 10,
+      "first": "text/beat-0026.md",
+      "inside": null,
+      "bridge": null,
+      "cache": "repeat"
+    },
+    {
+      "mode": "lexical",
+      "query": "关羽如何既领情又戒备",
+      "ms": 11,
+      "checked": 10,
+      "first": "text/beat-0026.md",
+      "inside": null,
+      "bridge": null,
+      "cache": "edit"
+    },
+    {
+      "mode": "lexical",
+      "query": "船娘为何让人白坐船",
+      "ms": 4,
+      "checked": 3,
+      "first": "text/chapter-toll.md",
+      "reason": 2
+    },
+    {
+      "mode": "lexical",
+      "query": "谁曾经被烫伤了？",
+      "ms": 0,
+      "checked": 3,
+      "first": "text/chapter-toll.md",
+      "scar": 2
+    },
+    {
+      "mode": "lexical",
+      "query": "谁去借过一匹马",
+      "ms": 0,
+      "checked": 3,
+      "first": "text/chapter-crossing.md",
+      "answerPresent": false
+    },
+    {
+      "mode": "hybrid",
+      "query": "关羽如何既领情又戒备",
+      "ms": 25828,
+      "checked": 10,
+      "first": "text/beat-0026.md",
+      "inside": 10,
+      "bridge": null,
+      "cache": "first"
+    },
+    {
+      "mode": "hybrid",
+      "query": "关羽如何既领情又戒备",
+      "ms": 54,
+      "checked": 10,
+      "first": "text/beat-0026.md",
+      "inside": 10,
+      "bridge": null,
+      "cache": "repeat"
+    },
+    {
+      "mode": "hybrid",
+      "query": "关羽如何既领情又戒备",
+      "ms": 63,
+      "checked": 10,
+      "first": "text/beat-0026.md",
+      "inside": 10,
+      "bridge": null,
+      "cache": "edit"
+    },
+    {
+      "mode": "hybrid",
+      "query": "船娘为何让人白坐船",
+      "ms": 39,
+      "checked": 3,
+      "first": "text/chapter-toll.md",
+      "reason": 2
+    },
+    {
+      "mode": "hybrid",
+      "query": "谁曾经被烫伤了？",
+      "ms": 6,
+      "checked": 3,
+      "first": "text/chapter-home.md",
+      "scar": 1
+    },
+    {
+      "mode": "hybrid",
+      "query": "谁去借过一匹马",
+      "ms": 4,
+      "checked": 3,
+      "first": "text/chapter-crossing.md",
+      "answerPresent": false
+    },
+    {
+      "mode": "literal",
+      "query": "怕过病",
+      "ms": 1,
+      "checked": 1,
+      "first": "text/chapter-crossing.md",
+      "reason": 1
+    }
+  ],
+  "writing": [
+    {
+      "mode": "lexical",
+      "query": "关羽如何既领情又戒备",
+      "checked": 10,
+      "inside": 1,
+      "bridge": 2
+    },
+    {
+      "mode": "hybrid",
+      "query": "关羽如何既领情又戒备",
+      "checked": 11,
+      "inside": 1,
+      "bridge": 2
+    }
+  ],
+  "total": {
+    "count": 231,
+    "chars": 2562151,
+    "state": 188635,
+    "prior": 708268,
+    "checked": 2251
+  },
+  "target": {
+    "id": "beat-0440",
+    "count": 1,
+    "chars": 16347,
+    "state": 2086,
+    "prior": 3015,
+    "checked": 6,
+    "inside": 2,
+    "bridge": 1
+  },
+  "resolutions": [
+    {
+      "target": "beat-0023",
+      "contract": "七星刀刺董",
+      "found": [
+        "seam"
+      ]
+    },
+    {
+      "target": "beat-0034",
+      "contract": "传国玉玺下落",
+      "found": [
+        "prior"
+      ]
+    },
+    {
+      "target": "beat-0035",
+      "contract": "讨董会盟",
+      "found": [
+        "prior"
+      ]
+    },
+    {
+      "target": "beat-0050",
+      "contract": "连环计除董",
+      "found": [
+        "prior",
+        "seam"
+      ]
+    },
+    {
+      "target": "beat-0102",
+      "contract": "徐州解围",
+      "found": [
+        "prior",
+        "prior"
+      ]
+    },
+    {
+      "target": "beat-0208",
+      "contract": "孙策索还玉玺",
+      "found": [
+        "prior",
+        "prior"
+      ]
+    },
+    {
+      "target": "beat-0220",
+      "contract": "衣带诏讨曹",
+      "found": [
+        null,
+        "prior"
+      ]
+    },
+    {
+      "target": "beat-0240",
+      "contract": "关羽归刘",
+      "found": [
+        "prior",
+        null
+      ]
+    },
+    {
+      "target": "beat-0331",
+      "contract": "伏龙凤雏之谜",
+      "found": [
+        "prior",
+        "prior"
+      ]
+    },
+    {
+      "target": "beat-0424",
+      "contract": "三日十万箭",
+      "found": [
+        "seam"
+      ]
+    },
+    {
+      "target": "beat-0436",
+      "contract": "孔明归期",
+      "found": [
+        "prior"
+      ]
+    },
+    {
+      "target": "beat-0440",
+      "contract": "关羽余恩报曹",
+      "found": [
+        "prior",
+        "prior"
+      ]
+    }
+  ],
+  "fixedResolutions": [
+    {
+      "target": "beat-0023",
+      "contract": "七星刀刺董",
+      "found": [
+        "seam"
+      ]
+    },
+    {
+      "target": "beat-0034",
+      "contract": "传国玉玺下落",
+      "found": [
+        "prior"
+      ]
+    },
+    {
+      "target": "beat-0035",
+      "contract": "讨董会盟",
+      "found": [
+        "prior"
+      ]
+    },
+    {
+      "target": "beat-0050",
+      "contract": "连环计除董",
+      "found": [
+        "prior",
+        "seam"
+      ]
+    },
+    {
+      "target": "beat-0102",
+      "contract": "徐州解围",
+      "found": [
+        "prior",
+        "prior"
+      ]
+    },
+    {
+      "target": "beat-0208",
+      "contract": "孙策索还玉玺",
+      "found": [
+        "prior",
+        "prior"
+      ]
+    },
+    {
+      "target": "beat-0220",
+      "contract": "衣带诏讨曹",
+      "found": [
+        null,
+        "prior"
+      ]
+    },
+    {
+      "target": "beat-0240",
+      "contract": "关羽归刘",
+      "found": [
+        "prior",
+        null
+      ]
+    },
+    {
+      "target": "beat-0331",
+      "contract": "伏龙凤雏之谜",
+      "found": [
+        "prior",
+        "prior"
+      ]
+    },
+    {
+      "target": "beat-0424",
+      "contract": "三日十万箭",
+      "found": [
+        "seam"
+      ]
+    },
+    {
+      "target": "beat-0436",
+      "contract": "孔明归期",
+      "found": [
+        "prior"
+      ]
+    },
+    {
+      "target": "beat-0440",
+      "contract": "关羽余恩报曹",
+      "found": [
+        "prior",
+        "prior"
+      ]
+    }
+  ],
+  "protected": "2bfa048f662e138d8123e7ea3fb2d4661d7507fca68a0202c00d80dddfe452b0"
+}
