@@ -9,6 +9,7 @@ import {
 	type StoryDocument as Document,
 	excerpt,
 	locate,
+	matchedPhraseFrequency,
 	overlap,
 	type Passage,
 	PassageIndex,
@@ -240,7 +241,7 @@ function toHit(item: Ranked): StorySearchHit {
 }
 
 const RERANK_POOL = 20;
-const pinned = (channels: SearchChannel[]) =>
+export const pinned = (channels: readonly SearchChannel[]) =>
 	channels.some((c) => c === "literal" || c === "identity" || c === "reference");
 
 // 原句可能在另一问题的可见区间里，引用也可能跨过已选段落。合并时保留原句的精确位置和最强的引用。
@@ -329,10 +330,7 @@ function collect(orders: Ranked[][], limit: number) {
 // 同时有语义支持和辨识度高的词组，比许多分散的同字更适合作为阅读起点。
 function preferShortAnswer(ordered: StorySearchHit[], standalone: ReadonlyMap<string, number>, dense: Float64Array) {
 	if (ordered.length < 2 || !standalone.has(ordered[0]?.path ?? "")) return;
-	const frequency = new Map<string, number>();
-	for (const hit of ordered)
-		for (const term of hit.matchedTerms)
-			if (Array.from(term).length > 1) frequency.set(term, (frequency.get(term) ?? 0) + 1);
+	const frequency = matchedPhraseFrequency(ordered);
 	let best = 0,
 		high = 0;
 	for (const [i, hit] of ordered.entries()) {

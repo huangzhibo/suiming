@@ -237,6 +237,45 @@ test("写作在同一预算内先给不同问题留原文，出示可核对的�
 	);
 });
 
+test("同一预算先留完整现场，靠后的候选用相邻细节定位，不让首个同字挤掉原话", async () => {
+	const target =
+		"夜已深。🍂" + "风吹动窗棂。".repeat(39) + "他连靴也来不及穿，赤脚奔至门口相迎。" + "众人惊愕。".repeat(6);
+	const chapters = [
+		...Array.from({ length: 12 }, (_, i) => `夜里谁穿鞋去迎客，第${i}回书里写过。${"檐下雨声急。".repeat(44)}`),
+		target,
+		...Array.from({ length: 24 }, (_, i) => `日头正午。第${i}艘船离岸。`),
+		"岸边起雾。".repeat(600),
+		"新章。",
+	];
+	const id = (i: number) => `chapter-${String(i).padStart(2, "0")}`;
+	const book = candidateFromOpenStoryFiles(
+		[
+			file("text/index.yaml", `chapters:\n${chapters.map((_, i) => `  - id: ${id(i)}`).join("\n")}`),
+			...chapters.map((text, i) => file(`text/${id(i)}.md`, text)),
+		],
+		"late-clue",
+	);
+	const result = await compileWriteContext(
+		book,
+		{ textId: id(chapters.length - 1) },
+		{
+			query: "夜里谁顾不上穿鞋就从家中跑到门外迎客？",
+			priorTokenBudget: 2400,
+		},
+	);
+	assert(result.priorTokens <= 2400);
+	assert.equal(result.priorTexts[0]?.excerpt, chapters[0]);
+	const late = result.priorTexts.find((h) => h.identity.localId === id(12));
+	assert(late?.range);
+	assert.match(late.excerpt, /赤脚奔至门口相迎/u);
+	assert(late.excerpt.length < target.length);
+	const { start, end } = late.excerptRange;
+	assert.equal(late.excerpt, Array.from(target).slice(start, end).join(""));
+	assert(late.range.start >= start && late.range.end <= end);
+	assert(late.matchedTerms.length && late.matchedTerms.every((t) => late.excerpt.includes(t)));
+	assert(result.text.includes(late.excerpt));
+});
+
 test("作者用情节导航到异名章节，不把设计文案当成原话或带入检索正文", async () => {
 	const candidate = candidateFromOpenStoryFiles(
 		[

@@ -1,5 +1,6 @@
 import { estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
-import type { StorySearchHit } from "../artifact/story-search.js";
+import { matchedPhraseFrequency, units } from "../artifact/story-passages.js";
+import { pinned, type StorySearchHit } from "../artifact/story-search.js";
 
 export function estimate(text: string) {
 	return Math.ceil((estimateTextTokens(text) * Buffer.byteLength(text)) / Math.max(1, text.length));
@@ -25,6 +26,100 @@ function crop(hit: StorySearchHit, start: number, end: number) {
 	};
 }
 
+function sentenceCuts(points: string[]) {
+	const cuts = [0];
+	for (const [i, ch] of points.entries())
+		if ("\n。！？…".includes(ch)) {
+			let at = i + 1;
+			while (at < points.length && "”’」』".includes(points[at] as string)) at++;
+			cuts.push(at);
+		}
+	cuts.push(points.length);
+	return cuts;
+}
+
+// 短摘约 72 码点，给动作之后的反应多留一点。附近有句界时尽量不截断说话。
+const detailWidth = 72;
+function detailRange(points: string[], pos: number) {
+	const left = Math.max(0, Math.min(pos - Math.round(detailWidth * 0.4), points.length - detailWidth));
+	const right = left + detailWidth;
+	let start = left,
+		end = right;
+	const slack = 30;
+	let before = slack,
+		after = slack;
+	for (const cut of sentenceCuts(points)) {
+		if (cut <= pos - 5 && Math.abs(cut - left) < before) {
+			start = cut;
+			before = Math.abs(cut - left);
+		}
+		if (cut >= pos + 9 && Math.abs(cut - right) < after) {
+			end = cut;
+			after = Math.abs(cut - right);
+		}
+	}
+	return { start, end };
+}
+
+function strongestCue(cues: { pos: number; ch: string; weight: number }[]) {
+	const radius = 56;
+	let high = 0;
+	let anchor: (typeof cues)[number] | undefined;
+	for (const cue of cues) {
+		const local = new Map<string, number>();
+		for (const { pos, ch, weight } of cues) {
+			const distance = Math.abs(pos - cue.pos);
+			if (distance < radius) local.set(ch, Math.max(local.get(ch) ?? 0, weight * (1 - distance / radius)));
+		}
+		let score = 0;
+		for (const value of local.values()) score += value;
+		if (score > high) {
+			high = score;
+			anchor = cue;
+		}
+	}
+	return anchor;
+}
+
+// 余量只能带短摘时，选能同时核对多条线索的原句。只在可见候选中比较同字的稀有度，
+// 让「穿、迎、奔」这类聚在一起的动作胜过段首孤立的常用字。纯语义命中没有更细的位置。
+function detailPicker(hits: StorySearchHit[], options: { query?: string; questions?: readonly string[] }) {
+	const queries = [options.query, ...(options.questions ?? [])].map((q) => new Set(units(q ?? "")));
+	const phrases = matchedPhraseFrequency(hits);
+	const frequency = new Map<string, number>();
+	for (const hit of hits)
+		for (const word of new Set(units(hit.excerpt))) frequency.set(word, (frequency.get(word) ?? 0) + 1);
+
+	return (hit: StorySearchHit) => {
+		const group = (hit.questionIndices?.[0] ?? -1) + 1;
+		const query = queries[group];
+		if (!query?.size || !hit.matchedTerms.length || hit.questionIndices?.[1] !== undefined || pinned(hit.channels))
+			return;
+		const points = Array.from(hit.excerpt);
+		if (points.length <= detailWidth) return;
+		const words = new Set(hit.matchedTerms);
+		const cues = [];
+		for (const [pos, ch] of points.entries()) {
+			if (!query.has(ch)) continue;
+			const word = ch + (points[pos + 1] ?? "");
+			const weight = Math.log((hits.length + 1) / ((frequency.get(ch) ?? 0) + 0.5));
+			cues.push({ pos, ch, weight: weight + (words.has(word) ? 4 : 0) });
+		}
+		const anchor = strongestCue(cues);
+		if (!anchor) return;
+		const { pos, ch } = anchor;
+		const { start, end } = detailRange(points, pos);
+		const base = hit.excerptRange.start;
+		const detail = crop(hit, base + start, base + end);
+		detail.range = { start: base + pos, end: base + pos + 1 };
+		if (!detail.matchedTerms.includes(ch)) detail.matchedTerms.push(ch);
+		const coverage = new Set(units(detail.excerpt).filter((t) => query.has(t))).size;
+		// 罕见称呼或地名也可能只见于事后评语。能放下时连同前面的动作一起读。
+		const rare = hit.matchedTerms.some((t) => (phrases.get(t) ?? Infinity) <= 2);
+		return { part: rare ? undefined : passage(detail), coverage };
+	};
+}
+
 /** 只从本次可见的原文向内裁。保留命中所在的句子，不能凭空给纯语义命中猜一个更小的位置。 */
 function focus(hit: StorySearchHit) {
 	const { range, excerptRange } = hit;
@@ -38,14 +133,7 @@ function focus(hit: StorySearchHit) {
 	const points = Array.from(hit.excerpt);
 	const begin = range.start - excerptRange.start;
 	const end = range.end - excerptRange.start;
-	const cuts = [0];
-	for (const [i, ch] of points.entries())
-		if ("\n。！？…".includes(ch)) {
-			let at = i + 1;
-			while (at < points.length && "”’」』".includes(points[at] as string)) at++;
-			cuts.push(at);
-		}
-	cuts.push(points.length);
+	const cuts = sentenceCuts(points);
 	const left = cuts.findLast((i) => i <= Math.max(0, begin - 36)) ?? 0;
 	const right = cuts.find((i) => i >= end + 48) ?? points.length;
 	if (!left && right === points.length) return hit;
@@ -143,8 +231,24 @@ export function packEvidence(
 			complete.add(path);
 		}
 	}
-	for (const [i, { full, core }] of all.entries())
-		if (!complete.has(full.hit.path) && !selected.has(i) && !place(i, full)) place(i, core);
+	// 有明确问题时，先用约三分之二的可用篇幅保留靠前的完整现场。余下的位置看能补入多少问题细节。
+	const sceneCost = all.reduce((sum, item, i) => sum + (item.scene ? (selected.get(i)?.tokens ?? 0) : 0), 0);
+	const threshold = asked ? sceneCost + ((budget - sceneCost) * 2) / 3 : budget;
+	const tail = [];
+	for (const [i, { full, core }] of all.entries()) {
+		if (complete.has(full.hit.path) || selected.has(i)) continue;
+		if (tokens < threshold && place(i, full)) continue;
+		if (!asked) place(i, core);
+		else tail.push({ i, full, core });
+	}
+	const pick = asked && tail.length ? detailPicker(hits, options) : undefined;
+	const choices = tail.map(({ i, full, core }) => {
+		const detail = pick?.(full.hit);
+		// 在补充摘录中，每多覆盖一个问题用词可提前一个位置。精排过的片段沿用模型顺序。
+		const rank = full.hit.rerankScore === undefined ? i - (detail?.coverage ?? 0) : i;
+		return { i, part: detail?.part ?? full, core, rank };
+	});
+	for (const { i, part, core } of choices.sort((a, b) => a.rank - b.rank)) if (!place(i, part)) place(i, core);
 	for (const [i, { full }] of all.entries()) if (!complete.has(full.hit.path) && selected.has(i)) place(i, full);
 	return { hits: [...selected].sort(([i], [j]) => i - j).map(([, part]) => part.hit), tokens, budget };
 }

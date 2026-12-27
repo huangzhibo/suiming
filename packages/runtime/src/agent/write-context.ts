@@ -584,7 +584,7 @@ export async function compileWriteContext(
 				through: seams.through,
 				mode: options.mode ?? "lexical",
 				...(options.rerank ? { rerank: true } : {}),
-				limit: Math.min(100, 12 + questions.length * 2),
+				limit: options.query?.trim() || questions.length ? Math.min(100, 20 + questions.length * 2) : 12,
 			},
 			{
 				references,
@@ -614,7 +614,10 @@ export async function compileWriteContext(
 		if (result.rerank === "used") prior.push("已用本地精排，仍需核对原文。");
 		if (result.rerank === "unavailable") prior.push("本地精排不可用，保留原排序。");
 		if (result.rerank === "skipped") prior.push("可比较的片段不足，已跳过精排。");
-		candidates = result.hits;
+		// 短稿每个候选都只有几句话，无需扩大取材范围来找可裁的长片段。
+		candidates = result.hits.every((h) => h.excerptRange.end <= 100)
+			? result.hits.slice(0, 12 + questions.length * 2)
+			: result.hits;
 	} else if (options.rerank) prior.push("没有可供精排的片段。");
 	// 同一章可能承担多次变化。已带入的现场必须含有该次变化的锚点，不能只按章节销账。
 	const gaps = references.filter(

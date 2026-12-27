@@ -105,6 +105,20 @@ test("C4 依赖方向：第 331 节的 refs.beat 指向一百多节之后的第 
 	]);
 });
 
+test("少数片段里的地名可能出现在事后的评语中，连船办法和火攻风险都要读到", async () => {
+	const { priorTexts, priorTokens } = await compileWriteContext(
+		candidateFromStoryFiles("sanguo", scan.files),
+		"beat-0440",
+		{
+			query: "赤壁战前怎么固定战船，又有人如何指出这样会加重火灾风险？",
+			priorTokenBudget: 2400,
+		},
+	);
+	assert(priorTokens <= 2400);
+	assert(priorTexts.some((h) => h.identity.localId === "beat-0429" && h.excerpt.includes("首尾用铁环连锁")));
+	assert(priorTexts.some((h) => h.identity.localId === "beat-0432" && h.excerpt.includes("但彼若用火攻")));
+});
+
 test("华容道回看余恩的建立与上次推进，两处受袍动作都能回到原文", async () => {
 	const candidate = candidateFromStoryFiles("sanguo", scan.files);
 	const context = await compileWriteContext(candidate, "beat-0440", { query: "关羽如何既领情又戒备" });

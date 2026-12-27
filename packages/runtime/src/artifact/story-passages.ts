@@ -122,6 +122,15 @@ class BM25 {
 	}
 }
 
+/** 只比较本次命中的短语。同一个候选里的重复字词只算一次。 */
+export function matchedPhraseFrequency(hits: readonly { matchedTerms: readonly string[] }[]) {
+	const frequency = new Map<string, number>();
+	for (const hit of hits)
+		for (const term of new Set(hit.matchedTerms))
+			if (Array.from(term).length > 1) frequency.set(term, (frequency.get(term) ?? 0) + 1);
+	return frequency;
+}
+
 export function reciprocalRanks(scores: ArrayLike<number>) {
 	const order = Array.from({ length: scores.length }, (_, i) => i).filter((i) => (scores[i] ?? 0) > 0);
 	order.sort((a, b) => (scores[b] as number) - (scores[a] as number));
