@@ -185,11 +185,6 @@ function candidates(
 	const via = guide && routeToText(index, guide, query);
 	// 换词后可能只剩一个具体细节。若同字只在约 2% 以内的可见篇章出现，最多增加一份语义分，
 	// 补到单路首位为止。已经命中词组或多路强匹配的片段沿用原分数。
-	const rare = new Map<string, boolean>();
-	function unusual(word: string) {
-		if (!rare.has(word)) rare.set(word, index.rarity(word) >= Math.log(50));
-		return rare.get(word);
-	}
 	const items: Ranked[] = sparse.map(({ part, terms, lexical, chapter, identity, exact }, i) => {
 		const semantic = dense?.[i] ?? 0;
 		const channels: SearchChannel[] = [];
@@ -204,7 +199,7 @@ function candidates(
 			base < 1 / RANK_OFFSET &&
 			part.doc.identity.kind === "story-text" &&
 			terms.every((t) => Array.from(t).length === 1) &&
-			terms.some(unusual)
+			terms.some((t) => index.rarity(t) >= Math.log(50))
 				? Math.min(semantic, 1 / RANK_OFFSET - base)
 				: 0;
 		const score = base + detail + (base ? chapter * 0.2 : 0) + (exact ? 2 : 0) + (identity ? 1 : 0);

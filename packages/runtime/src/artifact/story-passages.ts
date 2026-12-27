@@ -84,6 +84,7 @@ class BM25 {
 	readonly #tables: readonly Table[];
 	readonly #norms: number[];
 	readonly #whole: boolean;
+	readonly #idf = new Map<string, number>();
 	constructor(tables: Table[], level: "document" | "passage") {
 		this.#tables = tables;
 		this.#whole = level === "document";
@@ -92,12 +93,16 @@ class BM25 {
 		this.#norms = lengths.map((n) => 1.2 * (0.25 + (0.75 * n) / average));
 	}
 	idf(term: string) {
+		const cached = this.#idf.get(term);
+		if (cached !== undefined) return cached;
 		let count = 0;
 		for (const { postings } of this.#tables)
 			count += this.#whole ? Number(postings.has(term)) : (postings.get(term)?.length ?? 0) / 2;
-		return Math.log((this.#norms.length + 1) / (count + 0.5));
+		const weight = Math.log((this.#norms.length + 1) / (count + 0.5));
+		this.#idf.set(term, weight);
+		return weight;
 	}
-	score(query: readonly string[]) {
+	score(query: readonly string[], matched?: Set<string>[]) {
 		const weights = new Float64Array(this.#norms.length);
 		for (const term of query) {
 			const idf = this.idf(term);
@@ -110,7 +115,10 @@ class BM25 {
 						const i = base + (row[j] as number),
 							freq = row[j + 1] as number;
 						if (this.#whole) total += freq;
-						else weights[i] = (weights[i] as number) + (idf * freq * 2.2) / (freq + (this.#norms[i] as number));
+						else {
+							matched?.[i]?.add(term);
+							weights[i] = (weights[i] as number) + (idf * freq * 2.2) / (freq + (this.#norms[i] as number));
+						}
 					}
 				if (total)
 					weights[base] =
@@ -201,9 +209,14 @@ export class PassageIndex {
 	matches(query: string): QueryMatch[] {
 		const folded = query.toLowerCase();
 		const tokens = [...new Set(units(folded))];
-		const words = phrases(folded);
+		const hanOnly = tokens.every((t) => /^\p{Script=Han}$/u.test(t));
+		const words = phrases(folded).map((word) => {
+			const [first, second] = /^\p{Script=Han}{2}$/u.test(word) ? Array.from(word) : [];
+			return { word, first, second };
+		});
 		const short = Array.from(folded).length <= 4;
-		const sparse = this.#blocks.score(tokens);
+		const matched = this.parts.map(() => new Set<string>());
+		const sparse = this.#blocks.score(tokens, matched);
 		// 整章只有一段时，章、段完全相同。相同证据不能再投一次票。
 		const chapters = this.groups.some((g) => g.length > 1)
 			? reciprocalRanks(this.#documents.score(tokens))
@@ -222,7 +235,13 @@ export class PassageIndex {
 						: raw.includes(folded)
 							? locate(part.raw, query, part.start)
 							: undefined;
-				const terms = words.filter((w) => raw.includes(w));
+				// 缺任一汉字就不必扫原文。字都在仍须核对相邻和次序，英文子串也须查原文。
+				const seen = matched[i] as Set<string>;
+				const terms: string[] = [];
+				for (const { word, first, second } of words) {
+					if (first && second && (!seen.has(first) || !seen.has(second))) continue;
+					if (raw.includes(word)) terms.push(word);
+				}
 				for (const w of terms) phraseFrequency.set(w, (phraseFrequency.get(w) ?? 0) + 1);
 				matches.push({
 					part,
@@ -247,7 +266,7 @@ export class PassageIndex {
 			if (m.exact || m.identity) m.terms = [...new Set([query, ...m.terms])];
 			else if (m.lexical && !m.terms.length) {
 				const text = this.#raw[i] as string;
-				m.terms = tokens.filter((t) => text.includes(t));
+				m.terms = hanOnly ? [...(matched[i] as Set<string>)] : tokens.filter((t) => text.includes(t));
 			}
 		}
 		return matches;

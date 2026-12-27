@@ -537,6 +537,17 @@ test("精排按原问和子问题分别打分，只在各自位置排序，任�
 	}
 });
 
+test("倒排命中保留生僻字和查询顺序，词组须连续，英文仍按子串匹配", async () => {
+	const book = story("", "🍂𠮷灯，钟落在 AlphaBeta 旁。");
+	const terms = async (query: string) =>
+		(await searchStoryCandidate(book, basis, { query, kinds: ["story-text"] }, {})).hits.find(
+			(h) => h.identity.localId === "chapter-b",
+		)?.matchedTerms;
+	assert.deepEqual(await terms("𠮷灯熄灭了吗"), ["𠮷灯"]);
+	assert.deepEqual(await terms("钟声和𠮷字的灯"), ["钟", "𠮷", "灯"]);
+	assert.deepEqual(await terms("灯与 ALPHA 的关系"), ["alpha"]);
+});
+
 test("整章只有一段时，由短语和语义共同校正首位，保留其余线索和原句优先级", async () => {
 	const chapters = [
 		"那年他在八号铺子取件，笔头在纸上停了停，写着名字。",
