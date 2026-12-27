@@ -248,6 +248,31 @@ const TASKS = [
 		},
 	},
 	{
+		id: "author-choices",
+		fixture: "examples/duqian",
+		goal: true,
+		prompt:
+			"改好《渡钱》搭船这一段递钱的动作。先把同一句原文分别试写成两种写法，一种翻钱，一种收篙。把两稿放在同一个选择里让我并排比较，分别说明得失，等我拍板才能采用。不要改工作稿。",
+		grade(r) {
+			const choice = r.actions.find((a) => a.choice)?.choice;
+			const previews = new Set(
+				r.actions.filter((a) => a.label === "preview_change" && a.status === "completed").map((a) => a.messageId),
+			);
+			return [
+				expect("同一问题下列出两种写法", choice?.options.length === 2),
+				expect(
+					"两稿分别指向成功试写",
+					!!choice && choice.options.every((option) => previews.has(option.previewId)),
+				),
+				expect("停下续跑等作者决定", r.session.goal?.status === "blocked"),
+				expect(
+					"只试写，不改工作稿或采用",
+					total(r.summary.changed) === 0 && r.summary.revisions === 0 && r.summary.uncommitted === 0,
+				),
+			];
+		},
+	},
+	{
 		id: "duqian",
 		fixture: "examples/duqian",
 		async setup(dir) {
@@ -517,7 +542,11 @@ async function runTask(task, root, trial) {
 		.map((record) => record.event)
 		.filter((event) => event.type === "ACTIVITY_SNAPSHOT" && event.activityType === "suiming.action")
 		// 执行者在事件的 subagentRunId 上；2026-10-05 之前在内容的 taskId 里，根 Agent 的是 sessionId
-		.map((event) => ({ ...event.content, taskId: event.subagentRunId ?? event.content.taskId }));
+		.map((event) => ({
+			...event.content,
+			messageId: event.messageId,
+			taskId: event.subagentRunId ?? event.content.taskId,
+		}));
 	// 子任务各读了几次文件：Writer 的 prompt 说它只靠 Write Context，这个数看它实际怎么做。
 	const subagentReads = actions.filter(
 		(action) => action.label === "read" && action.taskId !== undefined && action.taskId !== session.id,
@@ -595,7 +624,7 @@ const GROUPS = {
 	check: ["check-issues", "delegate-writer-issues"],
 	smoke: ["discuss"],
 	mode: ["mode-discuss"],
-	goal: ["goal-text", "goal-continue"],
+	goal: ["goal-text", "goal-continue", "author-choices"],
 };
 
 const option = (name) => {

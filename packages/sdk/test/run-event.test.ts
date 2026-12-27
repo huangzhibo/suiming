@@ -88,3 +88,34 @@ test("suiming.turn：turn 结束对账按 schema 校验，多一个字段或少�
 		/suiming\.unknown/u,
 	);
 });
+
+test("作者选择只能来自成功的根动作，选项没有可执行命令或作品正文", () => {
+	const question = "杜娘该在何时认出他？";
+	const option = { label: "第一卷", tradeoff: "悬念转到能否脱身", previewId: "action_7", recommended: true };
+	const other = { label: "第三卷", tradeoff: "读者最后才明白", previewId: null };
+	const body = { label: "present_choices", status: "completed", choice: { question, options: [option, other] } };
+	const event = {
+		type: EventType.ACTIVITY_SNAPSHOT as const,
+		activityType: "suiming.action",
+		messageId: "choice",
+		content: body,
+	};
+	validateProductEvent(event);
+	assert.throws(() => validateProductEvent({ ...event, content: { label: "present_choices", status: "completed" } }));
+	for (const choice of [
+		{ question: "选翻钱（action_22）还是收篙（action_24）？", options: [option, other] },
+		{ question: "  ", options: [option, other] },
+		{ question, options: [option] },
+		{ question, options: [option, { label: "连夜", tradeoff: "更急" }] },
+		{ question, options: [option, { ...other, command: "change.adopt" }] },
+		{ question, options: [option, { ...other, edits: [] }] },
+		{ question, options: [option, { ...other, recommended: true }] },
+		{ question, options: [option, { ...other, label: " 第一卷 " }] },
+		{ question, options: [option, { ...other, previewId: "action_7" }] },
+	])
+		assert.throws(() => validateProductEvent({ ...event, content: { ...body, choice } }), /suiming.action/u);
+	for (const change of [{ status: "failed" }, { label: "read" }, { isError: true }])
+		assert.throws(() => validateProductEvent({ ...event, content: { ...body, ...change } }));
+	assert.throws(() => validateProductEvent({ ...event, activityType: "suiming.progress" }));
+	assert.throws(() => validateProductEvent({ ...event, subagentRunId: "task" }));
+});

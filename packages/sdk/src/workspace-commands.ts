@@ -533,7 +533,7 @@ export const LOCAL_COMMANDS = {
 		),
 	),
 	/**
-	 * 对话里点开一个动作时看的完整输入与输出。事件里的 `suiming.action` 只带一句摘要。
+	 * 对话里点开一个动作时看的完整输入与输出。`suiming.action` 只带摘要或写法选项和引用。
 	 * 完整内容按 Pi 工具任务定位，核对所属对话后按需读取。动作还没交回时没有 output，
 	 * 找不到报 `action_not_found`。
 	 */

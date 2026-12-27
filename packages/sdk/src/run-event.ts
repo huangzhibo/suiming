@@ -28,6 +28,54 @@ export const SuimingSessionNoticeSchema = Type.Object(
 	},
 	{ additionalProperties: false },
 );
+/** 只传问题、取舍和已核对的动作引用。试写与原文由作者打开时按需读取。 */
+export const AuthorChoiceSchema = Type.Object(
+	{
+		question: Type.String({ pattern: "\\S", description: "需要作者决定的具体问题" }),
+		options: Type.Array(
+			Type.Object(
+				{
+					label: Type.String({ pattern: "\\S", description: "简短、可区分的写法" }),
+					tradeoff: Type.String({ pattern: "\\S", description: "这样写的效果与代价，不放正文" }),
+					previewId: Type.Union([Type.String({ pattern: "^action_[1-9][0-9]*$" }), Type.Null()], {
+						description:
+							"有试写必须填对应的 preview_change 返回编号，例如 action_22。没有试写才填 null。编号不写进问题、标签或说明。",
+					}),
+					recommended: Type.Optional(Type.Boolean({ description: "最多推荐一个选项" })),
+				},
+				{ additionalProperties: false },
+			),
+			{ minItems: 2 },
+		),
+	},
+	{ additionalProperties: false },
+);
+export type AuthorChoice = Static<typeof AuthorChoiceSchema>;
+
+export function choiceProblem({ question, options }: AuthorChoice): string | undefined {
+	if (
+		[question, ...options.flatMap((option) => [option.label, option.tradeoff])].some((text) =>
+			/\baction_\d+\b/u.test(text),
+		)
+	)
+		return "试写编号只能填在对应写法的 previewId，不能写进给作者看的文字";
+	const labels = new Set<string>();
+	const previews = new Set<string>();
+	let recommended = false;
+	for (const option of options) {
+		const label = option.label.trim();
+		if (labels.has(label)) return "每个写法需要不同的名称";
+		labels.add(label);
+		if (option.previewId) {
+			if (previews.has(option.previewId)) return "同一份试写只能对应一个写法";
+			previews.add(option.previewId);
+		}
+		if (option.recommended && recommended) return "最多推荐一个写法";
+		recommended ||= !!option.recommended;
+	}
+	return undefined;
+}
+
 /** `suiming.action`：一个动作的结果。子任务的动作在事件上带 subagentRunId，内容里不再带 taskId（2026-10-05 前有）。 */
 export const SuimingActivitySchema = Type.Object(
 	{
@@ -41,9 +89,12 @@ export const SuimingActivitySchema = Type.Object(
 		summary: Type.Optional(Type.String()),
 		target: Type.Optional(Type.String()),
 		isError: Type.Optional(Type.Boolean()),
+		choice: Type.Optional(AuthorChoiceSchema),
 	},
 	{ additionalProperties: false },
 );
+export type SuimingActivity = Static<typeof SuimingActivitySchema>;
+
 const TurnChangeSchema = Type.Object(
 	{ count: Type.Integer({ minimum: 0 }), paths: Type.Array(nonempty, { maxItems: 20 }) },
 	{ additionalProperties: false },
@@ -116,6 +167,19 @@ export function validateProductEvent(event: AGUIEvent): void {
 					: undefined;
 		if (schema === undefined || !Value.Check(schema, event.content))
 			throw new TypeError(`Invalid Suiming activity ${event.activityType}`);
+		if ("label" in event.content) {
+			const { label, status, isError, choice } = event.content;
+			const presented = label === "present_choices" && status === "completed";
+			if (
+				presented !== (choice !== undefined) ||
+				(choice &&
+					(event.activityType !== "suiming.action" ||
+						event.subagentRunId !== undefined ||
+						isError ||
+						choiceProblem(choice)))
+			)
+				throw new TypeError(`Invalid Suiming activity ${event.activityType} choice`);
+		}
 	}
 }
 

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { productEventSnapshot } from "../src/agent/event-snapshot.js";
 import { readProjectStatus } from "../src/agent/project-status.js";
 import { compileWriteContext } from "../src/agent/write-context.js";
 import { LocalProjectService, LocalSessionController } from "../src/index.js";
@@ -296,6 +297,103 @@ test("已经兑现的逐字要求不能随普通改稿丢失，尚未兑现的�
 			"authorized",
 		);
 		assert.notEqual(accepted.revisionId, next.revisionId);
+	} finally {
+		project.close();
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
+test("《渡钱》同一轮多次呈现取舍，检查试写引用、停止续跑，重开后仍有独立的两张卡片", async () => {
+	const { root, original, project } = await duqian();
+	let first = "";
+	let second = "";
+	const question = "哪一刻让读者起疑？";
+	const a = { label: "翻钱", previewId: null, tradeoff: "埋下习惯的线索" };
+	const b = { label: "收篙", previewId: null, tradeoff: "让动作更隐蔽" };
+	const trial = (replacement: string) =>
+		call("preview_change", {
+			change: {
+				kind: "revise",
+				baseRevisionId: original,
+				edits: [{ path: crossing, original: "跳板便从泥里拔了出来。", replacement }],
+			},
+		});
+	const models = fauxGateway(
+		"choices",
+		[
+			call("present_choices", { question, options: [{ ...a, previewId: "action_999999" }, b] }),
+			async (ctx) => {
+				assert.match(lastToolText(ctx), /preview_not_found/u);
+				return call("present_choices", { question, options: [a, { ...b, label: a.label }] });
+			},
+			async (ctx) => {
+				assert.match(lastToolText(ctx), /invalid_choice/u);
+				return trial("杜娘把钱翻了个面。");
+			},
+			async (ctx) => {
+				first = JSON.parse(lastToolText(ctx)).previewId;
+				return trial("杜娘慢慢收了篙。");
+			},
+			async (ctx) => {
+				second = JSON.parse(lastToolText(ctx)).previewId;
+				return call("present_choices", {
+					question,
+					options: [
+						{ ...a, previewId: first, recommended: true },
+						{ ...b, previewId: second },
+					],
+				});
+			},
+			async (ctx) => {
+				assert.equal(ctx.messages.at(-1)?.role, "toolResult");
+				return call("present_choices", {
+					question: "如何收尾？",
+					options: [
+						{ label: "留白", previewId: null, tradeoff: "余味更长" },
+						{ label: "直说", previewId: null, tradeoff: "更清楚" },
+					],
+				});
+			},
+			reply("翻钱还是收篙？结尾留白还是点明？"),
+		],
+		{ main: "m", reviewer: "m" },
+	);
+	try {
+		const result = await say(new LocalSessionController({ project, models }), "比较两种写法，等我决定", undefined, {
+			goal: true,
+		});
+		assert.equal(result.failure, undefined);
+		assert.equal(result.session.goal?.status, "blocked");
+		assert.equal(result.session.goal?.reason, question);
+		assert.ok(first && second && first !== second);
+		assert.equal(await project.refreshHead(), original);
+		assert.deepEqual((await project.status()).entries, []);
+		await assertAgUiConformance(project);
+		const reopened = await LocalProjectService.open(root);
+		try {
+			const events = reopened.readSessionEvents(result.sessionId);
+			const trials = events.filter(
+				({ event }) => event.type === "ACTIVITY_SNAPSHOT" && event.content.label === "preview_change",
+			);
+			assert.doesNotMatch(JSON.stringify(trials), /杜娘|跳板/u);
+			const cards = productEventSnapshot(events).flatMap((event) =>
+				event.type === "ACTIVITY_SNAPSHOT" && event.content.choice ? [event] : [],
+			);
+			assert.equal(cards.length, 2);
+			assert.notEqual(cards[0]?.messageId, cards[1]?.messageId);
+			assert.deepEqual(
+				cards.map((event) => event.content.choice.question),
+				[question, "如何收尾？"],
+			);
+			assert.deepEqual(
+				cards[0]?.content.choice.options.map((o: { previewId: string }) => o.previewId),
+				[first, second],
+			);
+			assert.doesNotMatch(JSON.stringify(cards), /杜娘|跳板/u);
+			assert.equal((await reopened.history()).length, 1);
+		} finally {
+			reopened.close();
+		}
 	} finally {
 		project.close();
 		await rm(root, { recursive: true, force: true });

@@ -1,6 +1,6 @@
 import type { AssistantMessage, ToolCall } from "@earendil-works/pi-ai";
 import type { CommitPublication, ConversationId, EntryRecord, LiveState, TaskId } from "@earendil-works/pi-durable";
-import { EventType, SuimingSessionNoticeSchema, type SuimingTurnSummary } from "@suiming/sdk";
+import { AuthorChoiceSchema, EventType, SuimingSessionNoticeSchema, type SuimingTurnSummary } from "@suiming/sdk";
 import { Value } from "typebox/value";
 import { openActivities, openTextMessages, type SessionEventStream } from "../agent/events.js";
 import { readProjectStatus } from "../agent/project-status.js";
@@ -241,10 +241,21 @@ export class Projection {
 			}
 			if (message.role === "toolResult") {
 				const messageId = actionId(entry.byTaskId);
-				const summary = message.content
-					.map((p) => (p.type === "text" ? p.text : ""))
-					.join("")
-					.slice(0, 500);
+				const choice =
+					!message.isError &&
+					!subagentRunId &&
+					message.toolName === "present_choices" &&
+					Value.Check(AuthorChoiceSchema, message.details)
+						? message.details
+						: undefined;
+				// 试写结果含原文与修改，完整内容只经 session.action 按需读取。
+				const summary =
+					message.toolName === "preview_change"
+						? undefined
+						: message.content
+								.map((p) => (p.type === "text" ? p.text : ""))
+								.join("")
+								.slice(0, 500);
 				this.events.emit(
 					{
 						type: EventType.ACTIVITY_SNAPSHOT,
@@ -255,7 +266,7 @@ export class Projection {
 						content: {
 							label: message.toolName,
 							status: message.isError ? "failed" : "completed",
-							summary,
+							...(choice ? { choice } : summary ? { summary } : {}),
 							// 取材时可能传入 Beat。完成事件按实际读到的章对账，目录后来重排也不改历史。
 							...actionTarget(
 								(message.toolName === "write_context" || message.toolName === "delegate") &&

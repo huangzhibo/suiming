@@ -1,4 +1,11 @@
-import { firstReadingSchema, previewChangeInputSchema, type SessionGoal, writingOptionsSchema } from "@suiming/sdk";
+import {
+	AuthorChoiceSchema,
+	choiceProblem,
+	firstReadingSchema,
+	previewChangeInputSchema,
+	type SessionGoal,
+	writingOptionsSchema,
+} from "@suiming/sdk";
 import { sha256Hex } from "@suiming/story";
 import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
@@ -266,6 +273,33 @@ const ReadVersionSchema = Type.Object(
 	{ additionalProperties: false },
 );
 const AdoptSchema = Type.Object({ previewId: Type.String({ minLength: 1 }) }, { additionalProperties: false });
+
+/** 提问沿用普通对话的下一条作者消息，不持有等待任务，也不能代替作者采用。 */
+function presentChoicesTool(session: StorySession): StoryTool<typeof AuthorChoiceSchema> {
+	return {
+		name: "present_choices",
+		description:
+			"需要作者在多种写法间取舍时，列出问题、各写法的效果和代价。有试写就附各自的 previewId，也可只讨论方向。自动暂停当前目标。在回复中简述各选项后停下，等作者回答。倾向某种写法不等于授权采用。",
+		parameters: AuthorChoiceSchema,
+		async execute(_id, choice) {
+			const problem = choiceProblem(choice);
+			if (problem) throw new ToolRejection("invalid_choice", problem);
+			for (const { previewId } of choice.options) {
+				if (!previewId) continue;
+				const change = await session.previewInput(previewId);
+				if (await session.adoptedPreview(previewId))
+					throw new ToolRejection("preview_adopted", "这份试写已经采用，请按当前稿重新试写");
+				try {
+					await session.projectPort.previewChange(change);
+				} catch (error) {
+					requireDomain(error);
+				}
+			}
+			if (session.goal?.status === "active") await session.markGoal("blocked", choice.question);
+			return { ...text("已列出选择，未改动作品。请简述选项，等作者回答。"), details: choice };
+		},
+	};
+}
 
 function revisionTools(session: StorySession, handle: TaskHandle): StoryTool[] {
 	const read: StoryTool<typeof ReadVersionSchema> = {
@@ -761,6 +795,7 @@ export function agentDefinition(session: StorySession): RootSpec {
 			const tools: StoryTool[] = [
 				projectStatusTool(session, handle),
 				...revisionTools(session, handle),
+				presentChoicesTool(session),
 				firstReading(session, handle),
 				...workbenchTools(session.workbench, handle.env),
 				...fileTools(
@@ -848,7 +883,7 @@ export function goalContinuation(goal: SessionGoal): string {
 		"- 目标跨轮保留：这一轮做不完就做出实在的进展，不要把目标缩小成这一轮做得完的部分。",
 		"- 以作品现状为准，需要时先看 project_status 与相关文件，再决定下一步。",
 		"- 全部要求都做到、有证据时，用 update_goal 标 complete 并写明依据；还差什么就接着做，不要提前标完成。",
-		"- 意图与 Design 都定不下来、需要作者拍板的取舍，用 update_goal 标 blocked，在回复里把问题问清楚，然后停下。",
+		"- 意图与 Design 都定不下来、需要作者拍板时，多种写法用 present_choices（会标 blocked），其他问题用 update_goal 标 blocked。回复里问清楚后停下。",
 	].join("\n");
 }
 
