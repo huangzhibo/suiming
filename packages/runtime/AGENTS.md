@@ -20,24 +20,22 @@
 - `session.send` 的启动预检用的是 `#controller()` 那一次初始化的 gateway，不要再调一次 `models()` 工厂，幂等测试数着初始化次数。
 - 模型输出的 wire schema 保持平面 `Type.Object`，不用顶层 object union：qwen3.8-max 会把 union 下的数组序列化成字符串。字面量枚举可以用 union；verdict 与 findings 这类跨字段约束放在 parser 里查，不放在 schema 里。
 
-## Harness 与执行
+## Pi Durable 与作品能力
 
 - 不要凭直觉给写作定按次的小上限：DeepSeek V4 Flash 每次只吐两三千字，一万多字的正文要 write 四五次、每次后跟一个 check（2026-09-06 按作者意见重写 beat-0004 时，当时 Writer 的 8 次上限在 submit 前耗尽，$0.037 白花）。契约里已写明可以多次 write 覆盖、check 只跑一次；也不要在工具层禁止多次 write。创作路径本来就没有按次上限（只有与次数无关的每轮用量检查点），见 [Harness 设计](../../docs/harness-design.md)第 10 节。
 - 会话开场与非 writer 子任务的初始 Context 是 `packages/runtime/src/artifact/design-frame.ts` 的 Frame（ADR-0008 决定 3，种子为空；设计视图与 rank 按 Beat 播种）：Design 超过 `DESIGN_FRAME_FULL_RENDER_CODE_POINTS`（2.4 万码点，占位值，真实长篇上实测调）才裁剪，否则全量。委派的 writer 拿的是 Write Context，不是 Frame。全书 Design Review 与 host 的 `context compile design` 仍是完整 Design，不要为了省 token 再去裁它。全书 Intent 与 world/core 作 seed 不扩散；非 Beat seed 涉及的 Beat 受 `DESIGN_FRAME_EXTRA_BEAT_CODE_POINTS` 预算，也是占位值。以后若要拿检索命中作 seeds，先滤掉常用词：长目标里的常用词会命中全书，eval-022 实测未过滤时 Frame 比全量还大（当时的过滤函数 `subjectsForSearchHits` 随固定配方失去调用点，代码随后删除）。
-- 上下文清理只改请求投影，不改 `state.messages` 与 checkpoint，阈值与步骤见 [Harness 设计](../../docs/harness-design.md)第 7 节「窗口保护」。不要把它改成直接删消息；改之前会话会卡死在同一次溢出上，`context-window.test.ts` 覆盖窗口切换、摘要中断与恢复。
-- 边界折叠使用 checkpoint 的 `boundary`；自动摘要使用 `reduction` / `compacting`，不另设边界压缩阈值（[Harness 设计](../../docs/harness-design.md)第 7 节）。只有「模型说完停下之后作者又说一句」与产生新版本的提交（工具结果带 `contextBoundary`）算边界；不要把干活中途的插话、`write` 或没有改动的提交算进去，正在用的读取结果会被折掉、逼模型重读（`context-window.test.ts` 守着）。折叠只折声明了 `rereadable` 的工具，给新工具标它之前想清楚同样的参数重调拿不拿得回结果——调研的 `fetch` 就拿不回。
-- 没有 per-session worktree，理由与三个后果见 [Harness 设计](../../docs/harness-design.md)第 2 节，host 接入目录对模型不可见见第 6 节。改这一带时：不要为了「干净」给 `commit` 的 `ignored` 加白名单；新加 host 时 `ConfinedExecutionEnv` 的 `HOST_ADAPTER_ROOTS` 要跟上，`cli.test.ts` 核对；要并行就给 session 配可选工作目录，接口位置是 `HarnessSession.checkoutPath`。
-- `HarnessSession.base` 是**已提交基线**（turn 开始时 head 的快照，阶段提交后推进），`session.scan()` 才是 checkout 里的当前候选。turn 开场的「权威作品状态」用 scan（`uncommittedChanges` 要真实），Design Frame 用 base（不能让未提交的候选冒充已提交作品）——这两处过去都读 worktree 基线，`uncommittedChanges` 因此恒为 0。
+- [ADR-0043](../../docs/adr/0043-pi-durable.md) 采用 Pi Durable。通用执行只走 Pi 的 conversation、submission、entry、task 和 document。原始消息与请求参数由 Pi 管理，自动压缩和 `compact_context` 都生成 Pi 的压缩记录。新增创作工具在 `agent/` 定义并由 `durable/extension.ts` 注册。禁止自建第二套循环、inbox、持久任务表或恢复对象。
+- `sessionId` 对应一个 Pi SQLite 文件，`taskId` 引用该文件的 Pi 子对话，动作 ID 引用 Pi 工具任务。读取历史用 `withJournal` 只读打开。打开、attach、刷新和重复命令都不能启动模型。写持有者经 Local 协调，外部进程只转发 `session.send`，由持有者向 Pi 原子投递。
+- 没有 per-session worktree，对话和写入边界见 [Harness 设计](../../docs/harness-design.md)第 2、9 节，host 接入目录对模型不可见见第 6 节。改这一带时：不要为了「干净」给 `commit` 的 `ignored` 加白名单；新加 host 时 `ConfinedExecutionEnv` 的 `HOST_ADAPTER_ROOTS` 要跟上，`cli.test.ts` 核对。同一 checkout 只有一个写者，Pi 并行执行工具前要核对各自的写入范围。
+- `StorySession.base` 是**已提交基线**（turn 开始时 head 的快照，阶段提交后推进），`session.scan()` 才是 checkout 里的当前候选。turn 开场的「权威作品状态」用 scan（`uncommittedChanges` 要真实），Design Frame 用 base（不能让未提交的候选冒充已提交作品）——这两处过去都读 worktree 基线，`uncommittedChanges` 因此恒为 0。
 - `preview_change`、`first_read` 在讨论中也可用，`adopt_change` 和 `commit` 只给可写的根 Agent。只在对话中保留试写原输入，Agent 和工作台通过同一回执确认采用结果。首读不得带入大纲、父任务的目标、旧消息或工具。真实跨卷样例用 `npm run regression:harness -- --only duqian --trials 1`。
-- running 的 Session 持有进程 lease，`LocalProjectService.open` 只收敛持有者已死的 Session（[Harness 设计](../../docs/harness-design.md)第 3 节）。测试里用 `execution.startTurn` 给一个 `hostname: "elsewhere"` 的 lease 模拟崩溃遗留；不要为了「同进程重开」再加时间过期或心跳。
-- 作者消息走持久 inbox（[Harness 设计](../../docs/harness-design.md)第 3 节）。重发的 `session.send` 只拿回原回执，不再开一个什么都不做的 turn；命令的幂等指纹包含 `model`，同一 commandId 换模型是 `command_conflict`。
-- 提交型工具的失败一律回到模型手里：Checker 拒绝是 `ToolRejection`，不是 turn 崩溃；只有打断与持久化故障往上抛。**Story 诊断由 loop 统一转**（2026-10-02）：任何工具里冒出的 `SuimError`（含 `StoryParseError`）在 `runTaskLoop` 收工具异常时经 `rejectionForToolError` 变成拒绝，工具不必自己记得转——之前 `read_source` / `source_coverage` 漏了，斗破抽取时 Design 里一处作用域写错就掀掉了 35 分钟的根 turn（子任务崩了，`childOutcome` 又不认这个码）。`ArtifactError` 刻意不在 loop 里一刀切：里面有 `session_owner_lost`、`local_project_closed` 这类执行状态故障，交给模型就成了在别人的 session 上接着跑，哪些能放行由工具自己判断（`requireDomain`）。读原文、查覆盖率只认原文与笔记，不连带校验整个 Source，抽取写到一半也能读。
+- 上次进程消失时，查询把无主持有的运行显示为 idle / process_restart。下一次明确写入先让 Pi 中止遗留运行。不给不确定动作自动补跑，提交与试写采用都先查 Git 回执。故障验收使用 `pi-recovery.test.ts` 的真实子进程和 `pi-durable.test.ts` 的事务故障注入。
+- 只有 Pi admission 成功才算接收作者输入。命令重试查原 requestId 与内容指纹。目标续跑使用同一轮的 `onYield`，用量检查点同时覆盖根对话、子对话和压缩。
+- Checker 拒绝、Story 诊断与可修正参数错误要经工具契约交回模型，保留 expected / received / hint。执行故障单独记录，不能当普通建议吞掉。
 - `dirty_checkout` 用在需要干净目录的 managed ChangeSet（`suim release publish`、`source ingest`）和整稿 `rollback`。`commitCheckout` 可以按路径和写入依据选择范围。`adoptChange` 对已采用版和工作稿分别按精确引文计算，未选手改留在原处。两者都以锁内实际采用的文件为准。需要向工作稿写回时先准备记录再推进 Canon，恢复时不覆盖晚到的手改。
-- checkpoint 里停在 error / aborted / length 的模型响应在下一次续跑时撤回重发，不能把后面的每个 turn 都钉死在同一个错误上（2026-09-13 踩过）。
-- 子任务的结果只能经持久化的 `TaskOutcome.result` 交回父 Agent，不能读工具闭包：续跑复用已完成的 Task 时没有闭包，只有结果对象。新增的 Task 输出要能从 `result()` 的 JSON 读回。
-- `resume_task` 从父 loop 已保存的 checkpoint 里读当初那次委派的参数（`HarnessSession.originalCall`，按 Task 的 `key` 找动作）：**不要裁剪 checkpoint 的 `actions`**，裁掉了，被打断的子任务就续不上，对话里点开动作看完整参数与结果（`session.action`）也读不到。工具的 `interrupted` 钩子只读、不产生副作用：它在恢复时给「被打断」的结果补一句事实，不是重做的入口（[Harness 设计](../../docs/harness-design.md)第 5 节）。
+- 子任务只交回经校验并已存入 Pi 的结果。父调用读取结果 entry，避免让模型重抄全文或 JSON。`resume_task` 从父对话的 Pi 工具任务读取原始参数，先验证旧依据是否仍成立。`session.action` 按同一动作引用读取详情。拒绝跨对话引用，不能因压缩删掉历史。
 - Reviewer 子任务的读范围（`compileReviewContext` 的 `readable`）必须放行 `review/`：`submit_review` 经 `env.writeFile` 落盘，写也要过读权限，source 层曾因此报 `permission_denied` 且被 `ToolRejection` 吞成「未交付」，循环到 faux 响应耗尽。改 readable 时连同 `review/` 一起想。
-- **执行命令只写自己的写集合**（2026-10-01）。`InMemoryExecutionState` 的 `commit` 收的是 `ExecutionStateDelta`：这条命令碰过的实体（取自回滚用的 `#undo`，每处修改都先 `#remember`）、删掉的 session 与它自己的回执，`SqliteLocalStore.applyExecutionDelta` 只核对并写这几行。原来每条命令整份 `exportSnapshot()`、整份重读两遍，faux 零延迟实测 100 轮后单轮簿记 0.63 秒、73% CPU 在这里。**不要回到整份快照**——整份写入 `saveExecutionState` 与 `InMemoryExecutionState` 自己的订阅 / `persist` 于 2026-10-02 删掉（只剩测试在用，「两个进程同时写」那条回归走的竟是它而不是产品路径）；测试造状态用 `store.createExecutionState()`（它给 `commit` 接上 `applyExecutionDelta`），变更通知只有 `LocalProjectService.subscribeExecutionState` 一处；只读查询（`workspace.show` 每 100ms、session 列表、CLI）用 `loadExecutionEntities()`。**回执也不整份读**（2026-10-07）：执行状态只带 session 与 task，`#execute` 撞上没见过的 commandId 才按 id 去库里查（`readCommandReceipt`）；原来每次构造都把全部回执读进内存，三国作品上 9,108 条、约 160 ms，作者发一句话构造四次。不要把回执放回快照，`execution-persistence.test.ts` 查着读回执的 SQL 都带 `WHERE command_id = ?`。`agent.test.ts` 数着一个 turn 里整份导出与整份重读的次数，与工具轮数无关是它的闸。checkpoint 归档按 JSON 记住小节点的引用、事件流按 id 查索引，也是同一次量出来的；单轮耗时用 `docs/validation/2026-10-01-harness-review/bench.mts` 量。
+- 升级时保持 Pi Durable、pi-ai、pi-telemetry 和 chord 版本一致。核对 Pi 的原生 SQLite、只读查询、插话、取消、压缩、并行写入隔离、角色权限和真实模型。生产逻辑不能依赖 Pi 的私有表结构。
 
 ## Canon、目录与存储
 

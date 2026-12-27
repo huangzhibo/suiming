@@ -6,22 +6,28 @@
 
 ## 概览
 
-桌面工作台与自主 Agent 已贯通。可以从正文和旧稿起步，按一次创作目的试写、初读、采用或撤回。此前在代作者的多轮对话里从零写成过一部三卷 36 章的长篇。这轮在三卷短样本上验证了一个跨卷决定。两次运行都缺少作者取舍与真人读感，尚无完整长篇文学质量、长期运行性能与正式发行的证据。
+桌面工作台与自主 Agent 已贯通。可以从正文和旧稿起步，按一次创作目的试写、初读、采用或撤回。更换引擎前，在代作者的多轮对话里从零写成过一部三卷 36 章的长篇。这轮在三卷短样本上验证了一个跨卷决定。这些样本都缺少作者取舍与真人读感，尚无完整长篇文学质量、长期运行性能与正式发行的证据。
 
-- **执行**：只有 Session（根 Agent，一份连续的消息列表，idle / running）与 Task（子智能体）。Agent 直接在作者的 checkout 上工作，与作者、host agent 共用工作稿和作品写入边界。采用按实际选择，作者发送时的目标、讨论选项、模型与消息原子确认。创作路径没有预算，只有每轮用量检查点（[Harness 设计](harness-design.md)第 10 节）。
+- **执行**由 [Pi Durable](adr/0043-pi-durable.md) 统一负责。一个作者对话对应一份 Pi 日志，委派、初读和盲评在其中隔离。桌面和 CLI 共用同一条执行路径。作者输入、目标、讨论与模型选择一起确认。作品在作者的 checkout 上修改，经授权和 Checker 后才能进入 Git 版本。根对话与子任务共用[每轮用量检查点](harness-design.md#10-模型切换与用量)。
 - **作品**：本地作品目录就是 git 仓，`refs/suiming/canon` 只由过 Checker 的提交推进；SQLite 只存执行数据。审稿与材料笔记是普通作品文件，正文 / 审稿时效与 Source 覆盖率从 git 历史派生。 章节阅读顺序、情节因果与一次改稿的范围各自表达。
 - **入口**：Electron 桌面是核心产品；`suim` CLI 与 Codex / Claude Code / Grok 三个 host 共用同一 Runtime 与 Checker。旧 Cloud 实现已删除，未来按届时核心重新设计。
 - **证据边界**：最高到「真实调用」。真实写作、真实流中断恢复与大型作品浏览均有证据；抽取原作、合成规模测试和少量正文不等于 Agent 完成真实长篇，也不能代替作者对文学效果的判断。
 
 ## 最近有效验收
 
-2026-12-27 桌面常规回归收至 **27 项**。保留真实窗口输入、草稿与外部修改、跨作品与重启、模型切换、认证、断线补读、检查、采用与撤回。旧套件最后一次完整运行含 91 项，耗时 545.6 秒。随后加了旧稿排序用例，精简前共 92 项。精简后 Node 报告 119.2 秒，含构建的整条命令 121.9 秒。从 Node 总时长中扣除逐例耗时之和，余下时间从 57.6 秒降至 1.8 秒。两次完整运行各有一次失败，分别是悬停提示和原生全屏。用例和文件数变少、Node 进程复用、失败路径不同，都会影响耗时。全屏用例在普通窗口验证拖拽，切换 Space 后用 Home 指定最小宽度。修正后与界面定位一起定向复测，2 项均通过。
+2026-12-27 桌面常规回归从 92 项收至 **27 项**，覆盖输入、手改与外部修改、跨作品与重启、模型切换、认证、断线补读、检查、采用和撤回。精简前一次 91 项耗时 545.6 秒。替换引擎前的精简套件用时 119.2 秒。切到 Pi、Electron 45.8.2 之后，首次 27 项用时 142.7 秒，25 项通过。讨论工具不可见时的上游报错和合成历史外的真实开场消息改变了两项测试的前提。修正后只复测这两项，18.0 秒通过。样本、失败路径和依赖不同，不能直接据此比较引擎速度。
 
-2026-12-27 [按创作目的改稿](adr/0042-author-led-revision.md)。[《渡钱》短样本](validation/2026-12-27-author-revision/README.md)中，GPT-6.3 Astra 两次试写、两次初读，一次采用 8 份文件，保住指定末句与另一个未提交的手改。有效 1 次，7 项确定性检查通过。另有 1 次凭据刷新失败，未产生创作结果。该运行早于按实际章节限定审稿、预览顺序与空书发布检查的最后调整。后几项有自动化测试，未追加真人阅读或模型盲评。
+[Pi 故障验收](../packages/runtime/test/pi-recovery.test.ts)在文件写入、Git 提交成功尚未回执、子任务运行和跨进程插话后强杀进程。只读重连没有模型调用，下一条作者消息能继续。重复命令得到原回执。[Pi 原生读取](../packages/runtime/test/pi-durable.test.ts)覆盖输入事务回滚、工具结果、压缩、输出截断和跨进程读缓存。
+
+2026-12-27 [按创作目的改稿](adr/0042-author-led-revision.md)。[《渡钱》短样本](validation/2026-12-27-author-revision/README.md)中，替换引擎前 GPT-6.3 Astra 两次试写、两次初读，一次采用 8 份文件，保住指定末句与另一个未提交的手改。有效 1 次，7 项确定性检查通过。另有 1 次凭据刷新失败，未产生创作结果。该运行早于按实际章节限定审稿、预览顺序与空书发布检查的最后调整。后几项有自动化测试。
+
+切到 Pi 后，用同一模型和问题运行一次《渡钱》，**7 项确定性检查全部通过**。13 次模型调用，108.2 秒，按目录价估算 0.6178 美元。一个新版本包含三章和四份设计。末句原样保留，另一处手改只在工作稿里。未调用 Judge。两次各一个样本，不能判断引擎对成本、速度或质量的影响。
+
+两份 v7 的 macOS arm64 隔离构建通过同格式安装、首次启动、新建、重载、替换、拒绝不兼容执行库与整目录回退。生产入口实测 Electron 45.8.2 和 Node 24.24.0。3 个作品版本、工作稿、1 段对话、1 个任务、长回复和事件读回一致。没有验证跨格式会话迁移、正式签名、公证与其他机器首装。
 
 重启后换模型、版本指针推进后中断、撤回保留后改和读取范围隔离，分别由可控模型响应、真实 Git / SQLite 和 Electron 验收。工作台、Agent 与 CLI 的发布条件只针对已采用稿。空书不能生成发布稿。未采用修改、执行停止、语义审稿意见与作者授权各自独立。
 
-2026-12-27 升级 pi-ai 和 pi-telemetry 至 1.12.0。已验证内建目录、配置保存与角色绑定。真实回归的新对话、写作、审稿和两种材料处理角色使用 GPT-6.3 Astra，盲评 Judge 使用 DeepSeek V4.1 Flash。离线检查了配置文件和环境变量两条路径生成的请求，两者均保留 high 思考档位。桌面设置和模型选择定向回归 2 / 2 通过。该次升级验收只用模拟调用。后来的《渡钱》调用了主模型，尚无新 Judge 的真实盲评结果。
+2026-12-27 统一使用 Pi Durable、pi-ai、pi-telemetry、Chord 1.12.0。已验证内建目录、配置保存与角色绑定。真实回归的新对话、写作、审稿和两种材料处理角色使用 GPT-6.3 Astra，盲评 Judge 使用 DeepSeek V4.1 Flash。离线检查了配置文件和环境变量两条路径生成的请求，两者均保留 high 思考档位。桌面设置和模型选择定向回归 2 / 2 通过。设置测试使用模拟调用。《渡钱》调用了主模型，尚无新 Judge 的真实盲评结果。
 
 2026-11-07 修复阅读态高亮的生产构建警告。构建产物保留 `::highlight()` 样式，Electron 选区定向验收 1 / 1，通过实际聚焦并清除原生选区后核对高亮背景色。
 
@@ -106,9 +112,9 @@
 | 长对话流式响应 | 合成 240 条历史消息 / 1320 动作；侧栏、主工作面及窄窗的输入、动作展开、停止、断线补读、重载与导出通过；当前回复覆盖约 1.4 万字符 | [流式验收](validation/2026-10-16-streaming-responsiveness/README.md)；本机输入到下一帧 P95 9.8–11.5ms，受控提供商，不代表真实长篇或数小时运行 |
 | 长正文编辑与比较 | 10 万 / 100 万字符全文编辑、撤销、跨页返回、逐块还原、单栏 / 双栏、重载与保存；修复撤销丢失和长文差异粗化 | [长正文验收](validation/2026-10-14-long-editor/README.md)；合成负载，百万字符首开阅读约 2.2 秒，输入仍有超过 100ms 的样本 |
 | 可视化与交互 | 人物保留直接可读经历、全书分布和卷导航；情节 / 地点 / 资源保留关系图；期待按宽度与节点数量换向，预览渐进披露 | [人物分布](validation/2026-10-13-character-distribution/README.md)、[页面去重](validation/2026-10-13-page-polish/README.md)、[期待预览](validation/2026-10-13-contract-preview/README.md)、[提示定位](validation/2026-10-12-tooltip-placement/README.md)；各页按用途呈现，没有统一套成一种布局 |
-| 自动检查 | 最近全仓检查通过；全仓 564 项通过、1 项因缺少本地 eval-022 作品跳过（2026-12-27），工作台单测包含在其中；缺失文件保存与恢复的 CAS 验收继续通过 | 本次文档交互验收见上方「最近有效验收」；此前组合验收见[连续创作验收](validation/2026-10-17-continuous-workbench/README.md)，Cloud 测试删除及数据保全的计数边界见[删除记录](validation/2026-10-15-remove-cloud/README.md) |
+| 自动检查 | 最近全仓检查通过；全仓 494 项通过、1 项因缺少本地 eval-022 作品跳过（2026-12-27），工作台单测包含在其中；缺失文件保存与恢复的 CAS 验收继续通过 | 本次文档交互验收见上方「最近有效验收」；此前组合验收见[连续创作验收](validation/2026-10-17-continuous-workbench/README.md)，Cloud 测试删除及数据保全的计数边界见[删除记录](validation/2026-10-15-remove-cloud/README.md) |
 | macOS 预览安装 | 本机 arm64 生产包首次启动、新建、同格式构建替换与完整回退 smoke 通过 | [安装验收](validation/2026-10-15-macos-install/README.md)；真实长任务副本回读保全；已补 ad-hoc 签名演练与安装保全；正式 Developer ID / 公证及后续下载首装按作者要求暂缓；其他机器和跨格式升级仍未验，见[签名验收](validation/2026-10-15-macos-signing/README.md) |
-| 桌面与窗口 | 2026-12-27 新套件一次运行 26 / 27 通过，原生全屏修复后定向通过。按文件选择用例见[桌面测试约定](../apps/desktop/AGENTS.md)。以往覆盖的细分布局与压力档位保留历史记录 | 历史验收包括[界面能力验收](validation/2026-10-17-agent-workbench/README.md)、[连续创作验收](validation/2026-10-17-continuous-workbench/README.md)、[按需编辑同步验收](validation/2026-10-17-agent-editor-sync/README.md)、[并发编辑验收](validation/2026-10-17-concurrent-editing/README.md)、[流式响应验收](validation/2026-10-16-streaming-responsiveness/README.md)、[键盘验收](validation/2026-10-15-keyboard-flow/README.md)、[作品入口](validation/2026-10-15-project-entry/README.md)、[安装](validation/2026-10-15-macos-install/README.md)、[执行恢复](validation/2026-10-15-harness-alignment/README.md) |
+| 桌面与窗口 | 2026-12-27 切换到 Pi 后，25 项整套通过，其余 2 项修正后定向通过。按文件选择用例见[桌面测试约定](../apps/desktop/AGENTS.md)。以往覆盖的细分布局与压力档位保留历史记录 | 历史验收包括[界面能力验收](validation/2026-10-17-agent-workbench/README.md)、[连续创作验收](validation/2026-10-17-continuous-workbench/README.md)、[按需编辑同步验收](validation/2026-10-17-agent-editor-sync/README.md)、[并发编辑验收](validation/2026-10-17-concurrent-editing/README.md)、[流式响应验收](validation/2026-10-16-streaming-responsiveness/README.md)、[键盘验收](validation/2026-10-15-keyboard-flow/README.md)、[作品入口](validation/2026-10-15-project-entry/README.md)、[安装](validation/2026-10-15-macos-install/README.md)、[执行恢复](validation/2026-10-15-harness-alignment/README.md) |
 
 较早的布局迭代、失败与修复过程保留在[变更记录](changelog.md)及各次验收记录中；下面的能力与缺陷以当前实现为准。
 
@@ -120,18 +126,18 @@
 | 独立章节、旧稿接入、版本初读与改稿 | `reading-order.ts`、`artifact/reading.ts`、`artifact/story-change.ts`、工作台与 `suim change` | [《渡钱》](validation/2026-12-27-author-revision/README.md)实际模型完成跨卷试写和采用。旧稿接入、逐字保护、选稿、停机恢复与选择性撤回有自动化验收 |
 | Open Story Directory / Package codec，路径是扫描得到的事实 | `packages/runtime/src/artifact` | 机制；eval-022 的 121 文件副本端到端 |
 | Canon：作品目录的 git 仓 | `git-canon-store.ts` | 机制、真实创作中的 6 个版本与大型副本 24 文件提交；不代表所有并发故障都经真实模型验证 |
-| 自有 Harness：checkpoint、命令事务、写入冲突检测、被打断之后补结果续跑（不做半途核对）、阶段提交、进展型兜底与每轮用量检查点 | `packages/runtime/src/harness` | 机制与有限真实调用：事务边界有故障注入；真实模型流被强杀后的续做与消息收尾已验证，不能推及所有恢复与压缩场景 |
-| 自主 Agent：读、写、检查、委派、独立 Review、提交 | `harness/agent.ts` | 真实调用：[桌面两节创作闭环](validation/2026-10-13-creation-workflow/README.md)；斗破前 120 章分段忠实抽取（并行委派、Source 审稿，[记录](validation/2026-10-03-doupo-segmented/README.md)）与留出评测的正文（[记录](validation/2026-10-03-doupo-mini/README.md)）；《三国演义》前五十回抽取到整合（[记录](validation/2026-10-04-sanguo-example/README.md)） |
+| Pi Durable 统一执行、投递、压缩、取消与恢复，作品侧检查冲突和提交回执 | `durable/`、`local/durable-session.ts` | Pi 原生读回、故障注入、真实 Git 与跨进程恢复。过往引擎的长时间运行数据不沿用 |
+| 自主 Agent：读、写、检查、委派、独立 Review、提交 | `agent/agent.ts` | 更换引擎前的真实调用：[桌面两节创作闭环](validation/2026-10-13-creation-workflow/README.md)；斗破前 120 章分段忠实抽取（并行委派、Source 审稿，[记录](validation/2026-10-03-doupo-segmented/README.md)）与留出评测的正文（[记录](validation/2026-10-03-doupo-mini/README.md)）；《三国演义》前五十回抽取到整合（[记录](validation/2026-10-04-sanguo-example/README.md)） |
 | 正文 / 审稿时效、Source 覆盖率 | `artifact/derived.ts` | 真实调用：审稿时效在桌面手动修订后再次验证；Source 覆盖率有抽取记录 |
 | AG-UI 事件、只读 attach、桌面 typed IPC | `sdk/run-event.ts`、`apps/desktop` | 机制、Electron E2E 与真实模型中断 / 重连 |
 | 桌面工作台：阅读编辑、比较、Review、故事轴、邻域图、状态查询、检查结果、模型设置 | `apps/workbench` | Electron E2E、真实模型创作闭环与 231 情节隔离副本走查 |
-| 目标（goal）：作者设定后自动续跑 | `local-session-controller.ts`、`harness/agent.ts` 的 `update_goal`、`conversation-goal-bar.tsx` | 真实调用：回归 `goal-text`、`goal-continue`（真实续跑一轮后收口）各 1 / 1；斗破 24 节留出带目标跑两次，Agent 自己标完成，检查点 100 万时撞线即停、目标不跑出窗口（[记录](validation/2026-10-17-doupo-holdout-pipeline/README.md)）；空转即停、检查点跨轮次、停止即暂停由机制用例覆盖；桌面 `/目标` 与状态条经 E2E |
+| 目标（goal）：作者设定后在同一轮内自动续跑 | `local-session-controller.ts`、`agent/agent.ts` 的 `update_goal`、`conversation-goal-bar.tsx` | 更换引擎前的真实调用：回归 `goal-text`、`goal-continue`（真实续跑一轮后收口）各 1 / 1；斗破 24 节留出带目标跑两次，Agent 自己标完成，检查点 100 万时撞线即停、目标不跑出窗口（[记录](validation/2026-10-17-doupo-holdout-pipeline/README.md)）；空转即停、检查点跨轮次、停止即暂停由机制用例覆盖；桌面 `/目标` 与状态条经 E2E |
 | 输入框 `/` 命令（`/目标` `/讨论` `/模型`） | `slash-commands.ts`、`agent-composer.tsx` | Electron E2E；管这段对话怎么跑，新对话与提交走按钮（[ADR-0039](adr/0039-slash-commands-by-need.md)） |
-| 讨论开关 | `harness/agent.ts`、`conversation-discuss-toggle.tsx` | 真实调用：回归 `mode-discuss` 1 / 1（2026-10-19）；faux 越界写入由工具面挡住，桌面 E2E 覆盖 `/讨论` 打开、标记关上、草稿不落盘、关上后 Agent 提交 |
+| 讨论开关 | `agent/agent.ts`、`conversation-discuss-toggle.tsx` | 更换引擎前的真实调用：回归 `mode-discuss` 1 / 1（2026-10-19）；faux 越界写入由工具面挡住，桌面 E2E 覆盖 `/讨论` 打开、标记关上、草稿不落盘、关上后 Agent 提交 |
 | CLI 与三个 host 接入（`init` / `update`） | `apps/cli`、`integrations/` | 编译产物实际调用；Codex host-native 真实创作（2026-09-05）；Claude Code host 真实运行：斗破前 120 章忠实抽取、提升与续写（2026-10-02，[host 对照记录](validation/2026-10-02-doupo-host/README.md)） |
 | 模型凭据：API key 与 OAuth 登录向导 | `model/`、设置页 | API key 经桌面 E2E；`openai`（Sign in with ChatGPT）的登录、调用与 token 刷新到真实调用；其余 OAuth 只到机制 |
 | 观测 | OpenTelemetry，Langfuse 可选 | 真实 Langfuse；整轮结果、调用编号、来源与内容开关已读回核对；Electron 观测 2/2，见[验收](validation/2026-10-14-langfuse/README.md) |
-| 盲评 `suim rank` | `harness/rank-experiment.ts` | 真实调用；与作者判断的一致率还没量过。默认 4 轮、轮换候选顺序，结果带评委实际的思考档位 `judge.thinking` 与每版字数 `chars`（评委偏爱更长的一版，换顺序压不住）。2026-10-17 在斗破留出的稿子上实测：评委不开思考时先出场的候选赢八成，结论多半由顺序决定；deepseek-flash 开思考后 Agent 稿对原作两种顺序全部一致，两版相近的 Agent 稿 4 轮全一致的结论在复测里约 3% 被推翻，约三成的节能分出高下（[记录](validation/2026-10-17-judge-position/README.md)）。两种口径见[路线图](roadmap.md)第 5 节 |
+| 盲评 `suim rank` | `local/rank-experiment.ts` | 当前 Pi 版本为受控盲评测试，旧版有真实调用。与作者判断的一致率还没量过。默认 4 轮、轮换候选顺序，结果带评委实际的思考档位 `judge.thinking` 与每版字数 `chars`（评委偏爱更长的一版，换顺序压不住）。2026-10-17 在斗破留出的稿子上实测：评委不开思考时先出场的候选赢八成，结论多半由顺序决定；deepseek-flash 开思考后 Agent 稿对原作两种顺序全部一致，两版相近的 Agent 稿 4 轮全一致的结论在复测里约 3% 被推翻，约三成的节能分出高下（[记录](validation/2026-10-17-judge-position/README.md)）。两种口径见[路线图](roadmap.md)第 5 节 |
 | 长篇 | 代作者多轮对话 | 真实调用：Claude 扮作者从零写成三卷 36 章、约 12.4 万字，检查通过（[记录](validation/2026-10-21-original-novel/README.md)）；没有作者反馈，不算「真实长篇」，不说明文学质量 |
 
 ## 证据等级
@@ -145,34 +151,34 @@
 ## 已知缺陷
 
 - **精确定位有边界。** 重复原句、同段出现未核对的手改、后续又改过待撤回的句子时，需重读后重新定位。撤回按变更行与原句核对，不会自动判断后文在语义上是否依赖本次修改。初读需要指定范围能放进所选模型窗口，不能据此声称完成了全书真人试读。
-- **安全依赖仍有维护项（2026-11-07）。**AG-UI 1.0.4 通过 Zod peer 范围直接解析到 SDK 声明的 4.6.7，两条临时 override 已删除。全量审计有 16 个中低危受影响依赖条目，主要位于开发、检查和打包工具链。本轮生产依赖审计为 0。[ADR-0041](adr/0041-zod-agui-dependency-alignment.md)
+- **依赖与兼容性。** 2026-12-27 使用 TypeScript 7.1.2、Biome 2.6.12 和 AG-UI 1.0.8。RxJS 与客户端固定在 7.8.1，避免同一项目中两份 Observable 类型不兼容。当前锁文件全量 `npm audit` 报告 0 条已知漏洞。该结果只对应本次检查。
 
 - **历史观测缺失未能唯一归因，短超时问题已修复**：按需编辑同步验收的本地执行记录为 3 次模型 / 6 次工具，Langfuse 再查仍为 2 / 2。对应服务端时间窗有请求体读取失败，但未带 trace ID；已独立复现客户端 1500ms 短超时会放弃正常慢响应，现恢复上游默认超时和重试，并为每个失败批次补脱敏诊断。退出仍有界，不重建观测队列。旧批次未补造，不能因新运行成功就断言历史根因已经确证，见[排查记录](validation/2026-10-17-continuous-workbench/telemetry.md)。
 
 - **持续使用的验收边界**：页面与短创作闭环已通过上述走查；已补齐 Agent 持续修改叠加多文件草稿、迟到保存成功 / 失败与重复冲突的受控组合，并有真实模型冲突后重读证据；跨作品、多轮修订与长对话叠加的多小时真实使用仍未系统验收。尚无完整无障碍验收。缺少这些证据不能靠要求作者反复排障来补，也不意味着已经验证的单项能力未实现。
 
-- **长篇**：尚无作者反馈过的 3 卷 30 Beat 完整作品。2026-10-22 Agent 在 Claude 扮作者的多轮对话里从零写成一部三卷 36 章的原创长篇（[记录](validation/2026-10-21-original-novel/README.md)），检查通过，但没有作者反馈、不说明文学质量；第三卷前六章又比意图长了三成，作者提一句才收回来，卷尾偏长仍在。其余大型真实运行是 Agent 对《三国演义》前五十回的忠实抽取（231 节；隔离副本已继续补全与全 Source 复核）与斗破前 120 章的抽取和留出评测。大型 checkpoint 的消息 / Context 对象去重、长列表和持续运行性能仍需规模数据测量；百万字符单文件已有合成编辑证据，不能代替真实长篇。[C 题库](c-question-bank.md) 17 道（目标不少于 20），2026-09-06 补硬状态后的回归是 13 / 17。
+- **长篇**：尚无作者反馈过的 3 卷 30 Beat 完整作品。2026-10-22 Agent 在 Claude 扮作者的多轮对话里从零写成一部三卷 36 章的原创长篇（[记录](validation/2026-10-21-original-novel/README.md)），检查通过，但没有作者反馈、不说明文学质量；第三卷前六章又比意图长了三成，作者提一句才收回来，卷尾偏长仍在。其余大型真实运行是 Agent 对《三国演义》前五十回的忠实抽取（231 节；隔离副本已继续补全与全 Source 复核）与斗破前 120 章的抽取和留出评测。Pi 对话文件的增长、长列表和持续运行性能仍需规模数据测量；百万字符单文件已有合成编辑证据，不能代替真实长篇。[C 题库](c-question-bank.md) 17 道（目标不少于 20），2026-09-06 补硬状态后的回归是 13 / 17。
 - **作者体验**：v7 工作台已在 2 Beat 样例上验收。Library 有最近作品列表与打开 / 新建，打开任意 Open Story Directory 会就地初始化；旧仓格式不迁移，初始化失败时文件夹保持原样。上下文栏与右栏可以拖拽调宽（[调宽验收](validation/2026-09-09-pane-resize/README.md)）。邻域图只画 frontmatter 声明的引用，看二跳就再点一次，不推断隐含关系。finding 的 Runtime 锚点仍只到文件，段落定位是窗口用审稿引文在 mdast 上对出来的，Reviewer 没引原文时退回到只锚文件。同一个文件被编辑器 buffer 与外部改动（作者、host agent、Agent）同时修改时只做 CAS 比较，入口是「比较外部修改」，不自动解决或覆盖任一方。Agent 整篇覆盖与删除也核对本轮读取版本；这些保护不等于外部任意进程写文件的全局锁，最终 hash 检查与文件替换间仍有跨进程竞态边界。
 - **A / B 决策卡**（针对一段给两个改法让作者选）还没做，但不是做不了：零件都在，缺的只是 `validateProductEvent` 的 CUSTOM 白名单里的一个事件名，以及一次「作者读到一段不满意」的真实场景来定给几个改法、怎么呈现。它也是「作者否决」这类证据最干净的采集口。零件清单见[作者工作台设计](workbench-design.md) 4.4 节「A / B 决策卡」。
 - **发行与认证**：已有 macOS arm64 自含 `.app` / zip 预览与同格式手工替换、冷备份回退验收；签名 / 公证脚本、ad-hoc 演练和篡改拒绝已验证，真实 Developer ID、公证、独立机器下载首次打开尚未完成，现按作者要求暂缓；没有自动更新器，详见[安装验收](validation/2026-10-15-macos-install/README.md)。设置页的登录向导接通了 pi-ai 全部 provider 的 API key / OAuth 流程（浏览器回调、设备码、手动粘贴授权码都能转述）。到「真实调用」的：API key（另经桌面 E2E）；`openai` 的 Sign in with ChatGPT——2026-10-02 登录并真实调用，10-03 凭据文件在一次真实刷新中被重写，当天 CLI 连跑多个一到两小时的运行没有一次因凭据失败。隔离服务的失效恢复与并发刷新已通过真实桌面 / CLI 组合验收，凭据轮换仍复用 pi-ai 和原文件锁；实际服务商的 refresh token 撤销及重新登录尚未验证，`openai-codex`、Anthropic 等其余 provider 的 OAuth 也不能因此标为已支持。订阅额度与作者自己的 Codex 共用，界面上的花费是按 API 价的估算，不是扣费。本地执行库暂不做跨 schema 转换，遇到旧版会拒绝且不改表；提示先完整备份、用兼容版本读取旧对话，只续作品则另建完整副本处理。同为 v6 / 当前 Story Language 的两个开发构建已验证替换安装与回退；不等于跨 schema 或历史正式版本升级已解决。启动失败现在通过原有工作台显示原因并可打开其他作品；正式交付仍须保证旧作品与对话可取回，不能以执行数据可丢代替。
 - **命令边界**：CLI 与桌面 IPC 保留两份手写传输目录，共用领域 schema 和摘要投影，理由见[系统架构](architecture.md)。旧 Cloud API、存储 adapter、同步服务与专属协议已按 [ADR-0030](adr/0030-remove-frozen-cloud.md) 删除。未来 Cloud 不是当前能力或桌面验收缺口。
 - **模型预检范围**：启动只预检这次对话用的模型。没单独配置的角色从 2026-10-05 起跟随对话的模型，预检查过的就是它们要用的；单独配置过的 writer / reviewer / source-extractor 不在预检里，凭据或模型有问题时失败发生在 turn 中途、token 已经花掉。可续做的调用失败现会给父模型真实 Task ID 和已有 `resume_task` 入口，独立模型失败、重载与原任务续做已定向验证；这不等于所有角色都做过提前预检。按实际会用到的 profile 预检需要先知道 Agent 会不会委派，未实现。
-- **无人值守没有方向闸**：创作路径没有预算，兜底有 `run_no_progress`、每轮用量检查点与作者打断。检查点保证没人看着时一轮最多用掉约一次整本抽取的量（GPT-6.1 Sol 上约 $12），但它只封住用量、不判断方向，**停不住「持续产出但方向错了」的 turn**，只能靠作者发现（完整说明见 [Harness 设计](harness-design.md)第 10 节）。检查点的阈值作者在设置页或 config.toml 的 `session.usage_checkpoint` 调。带交付工具的子任务另有 `unsubmittedStops >= 3` 的收口，那不是方向闸。真正的结构性改善是让作者补充的意图能沉淀回作品，见 [AGENTS.md](../AGENTS.md) 不变量 5。
+- **无人值守时仍可能写偏。** 没有预算上限。每次请求前检查根对话和子任务合计的用量。作者可在设置页或 `session.usage_checkpoint` 调整阈值。重复相同操作、连续被拒绝或按目标续跑却没有改动时，会停下或请作者确认。需要结构化交付的子任务最多收到两次提交提醒。这些检查无法判断有产出的工作是否符合创作方向。见 [Harness 设计](harness-design.md)第 10 节。
 - **Agent 会为了自洽改动作者定下的 Design**：斗破留出第二次运行，审稿指出四星到五星没有交代，根 Agent 把一节抽自原作的 Design 改成与原作相反的星级，而意图写明前 120 章照原作建模、不改设定。回复与 turn 结束对账都列出了 Design 改动，作者看得见；但「先查原作或保留幕后突破」这样的判断仍靠模型，没有闸，也不该加闸（[记录](validation/2026-10-17-doupo-holdout-pipeline/README.md)）。2026-10-19 试过在根 Agent 提示里加「改作者定下的 Design 前先对照意图与原作」，在原作口径的副本上复现三次都仍改成四星，意图原文就在开场快照里——它把前后自洽排在照原作前面，这句撤了。改从抽取补：抽取方法要求把原作幕后发生的变化写进 Beat，下一次真实抽取时核对（[记录](validation/2026-10-19-old-skills-audit/README.md)）。
 - **长期意图已验证短场景的持续维护，尚非全面覆盖**：六节三轮真实创作已验证首次写回、后续改口替换同一意图文件、保留未撤销偏好和新对话仅读复用，见[组合验收](validation/2026-10-14-continuous-recovery/README.md)。写回仍由 prompt 指导；每轮确定性对账只显示哪些文件改变，不判断全部要求是否正确保存。脚本偏好不冒充作者判断，多来源矛盾消解、长期组织和大上下文压缩后保持仍无充分证据。
 - **大材料补全已覆盖全部分段，审稿仍受窗口与语义判断限制**：三国隔离副本五段 231 节均实际回读；76 份延后情节全部读取，Source Checker 与覆盖对账通过。真实摘要后继续整合、正常停止后原任务恢复已有证据。全 Source 审稿约 656 KB，默认模型的开场预检拒绝；此次单独选用更大窗口的 Reviewer，不裁剪范围。首份正式 pass 漏掉辅助核查的四条问题，根 Agent 回读后修正；不能将完整输入、覆盖率或 pass 当作无语义遗漏的保证。跨卷整合与摘要成本仍高，见[验收](validation/2026-10-15-large-source/README.md)。
 - **`refs.beat` 的新写法尚未全量复核旧抽取**：抽取方法原来要「每节依赖的更早那一节写进 refs.beat」，与 Story Language 不一致，Agent 抽出的作品大量连上一节：示例三国 231 节 403 条、一半只跨一节；斗破前 120 章 153 节 449 条、28% 只跨一节。依赖闭包沿这条链传下去，`impact` 改前半本任何一节都召回后文的近九成。2026-10-04 两处措辞对齐为「紧挨着的上一节不用连」，闭包对上一节的依赖只算一跳、改 Beat 时总带上下一节（示例三国的召回降到后文的 3%）。同日斗破前 24 章重抽：只连上一节的从 22 条（33%）降到 0，跨节的依赖 44 → 42（[第七圈](validation/2026-10-03-doupo-mini/README.md)）；2026-10-15 又在三国隔离副本全部五段 231 节上验证跨卷补全，修正遗漏的早期依据并去除相邻冗余引用；120 章与公开三国样例仍没有全量重抽，旧数据里的相邻连线由闭包与故事轴兜住。
 - **只活在对话里的事实，在别处看不见**：Session 的消息列表持久、完整，但不过 Checker、没有版本、不进 Open Story Package，换一个 Session 或换 host agent 就看不见；Context 头部那句「非作品事实」只是标签，不是边界。风险判断见 [Harness 设计](harness-design.md)第 2 节。2026-10-22 原创长篇第三卷换了新对话，Agent 只靠作品文件就列全了前十轮作者说过的要求——这一次作者的话都写回了作品，但写回仍靠模型，没有闸。
-- **执行对象回收已接线，诊断还只在进程日志**：turn 结束后最多每天做一次，保留最近一小时对象；沿现存 Session / Task 的引用回收不可达节点与孤儿文件。删除事务核对活跃 turn 与扫描开始时的实体版本，跨连接启动又结束的 turn 也会使回收停止；可达对象丢失时停止删除并报警，不再静默忽略。历史旧库曾有大量字节丢失（2026-09-12），本次没有修复那些旧数据，也未提供桌面维护面板。故障注入已通过，见[边界回归](validation/2026-10-07-runtime-boundaries/README.md)。
-- **命令回执从不清理**：每条执行命令留一条，三国作品一次长运行后 9,108 条、库里约 12 MB。2026-10-07 起构造执行状态不再读它们，只在命令撞上没见过的 commandId 时按 id 查一条（原来整份读，每次约 160 ms，现在 0.2 ms），所以它只占磁盘、不再拖慢 turn。簿记成本随历史平方增长的问题 2026-10-01 已修（[Harness 审查](validation/2026-10-01-harness-review/README.md) F1，数字在那里）；一整部长篇的 Context payload 与主进程响应仍需真实负载验收。
-- **摘要已实测，长篇持续运行仍待验收**：2026-10-15 已替换旧的清空工具结果与 50% / 70% 压缩附注。真实模型在合成历史压力下分三批摘要，摘要结果落盘后受控退出再恢复，最新改口、已废止要求与原历史均保留；4 次调用与 Langfuse 的 purpose / ID / 用量对账一致。阈值仍需长篇负载调优，这不等于整部长篇持续运行验收，见[对齐记录](validation/2026-10-15-harness-alignment/README.md)。
-- **长对话历史浏览与受控流式响应已复测**：详情按动作键逐块读取，不再解开完整 checkpoint；保留 10,000 节点 / 32 MiB 编码字节缓存上限，完整恢复与格式不变。真实 1314 动作历史的首项 / 末项冷读在独立 Node 中分别为 2–6 / 85–90ms；桌面 IPC 的末项首次读取为 275–369ms，切换历史为 454–494ms，三轮未见渲染异常或详情横向溢出（[测量边界与逐次数据](validation/2026-10-14-version-and-conversation/README.md)）。查找仍按序扫描。[流式响应验收](validation/2026-10-16-streaming-responsiveness/README.md)已另用合成长历史和受控提供商覆盖持续输出、动作展开、输入、停止与断线补读，复用 React / Streamdown 缓存减少重复渲染；其中主工作面持续输出约 29 秒、当前回复约 1.4 万字符。两份记录都不是全部 checkpoint 恢复或长期内存的性能结论。
+- **执行格式变化。** Local v7 使用独立 Pi SQLite，对话历史和压缩记录由 Pi 管理。旧库会被拒绝打开，原文件保留，不自动迁移。要继续写作，先关闭旧应用，完整备份含隐藏文件的作品目录。只在另一份工作副本中移出旧 `.suiming`，保留 `.git` 和手稿再重新登记。旧会话仍需旧版本读取。
+- **事件故障。** Pi 和本地 AG-UI 事件分开提交。事件保存失败时工作台可能缺失本轮进度，调用方会收到错误。空闲通知已保存但结束事件缺失时，下一轮按该结果闭合。已确认的输入和工具不为补事件而重新执行。Git 回执独立确认作品版本。
+- **长历史的成本。** 本机 100 个合成空闲对话首次列表约 120 毫秒。复用由 SQLite 主文件和 WAL 变更失效的摘要后，同一进程约 2–3 毫秒。[合成 10 MiB 历史](validation/2026-12-27-author-revision/README.md)下，待送达列表单独读取 Pi InboxDoc，中位数 1.3 毫秒。动作详情按 Pi 任务编号读取。Pi 压缩保留原消息，尚未以整部长篇衡量持续运行开销。旧的[分批摘要记录](validation/2026-10-15-harness-alignment/README.md)来自原引擎。
+- **流式交互。** 在合成长历史窄窗场景，输入到下一帧 P95 为 11.4 毫秒，断线补读 902 毫秒，页面重载 656 毫秒，离线请求停止至空闲 343 毫秒。受控模型，单次测量。此前的[多布局压力测试](validation/2026-10-16-streaming-responsiveness/README.md)保留为历史依据。
 - **版本查找的语义范围**：版本页、比较基准和材料侧栏已经共用搜索，可按 rN / 数字 / 提交编号查找；10 / 100 / 500 版本完整结果、窄窗和跨版本文件保持已验收。revision 投影目前缺少有意义的修改摘要与日期，尚不能凭故事内容找到未知版本；不虚构对话归属或日期分组，不把「另一稿」做成 git 分支界面，见[作者工作台设计](workbench-design.md)第 4.4 节。
 - **花费是估算**：界面与 `suim session` 显示的花费是 token 数乘 pi-ai 目录里的单一美元单价，约等于 DeepSeek 的忙时价。DeepSeek 实际分忙闲时计费（[官方价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing)：忙时只在北京时间工作日 9–12、14–18 点，节假日全天闲时，闲时减半），所以闲时跑的运行实际花费约为显示值的一半到七成。2026-10-02 升级 pi-ai 之前，配置里的旧 id `deepseek-v4-flash` 已被 DeepSeek 路由到 V4.1（官方公告 V4 Flash 下线），那段时间按旧目录单价记的花费偏低，实际约为记账值的 1.5 倍（闲时）到 3 倍（忙时）。对账以服务商账单为准；要显示得准，得按 provider 接入分时与币种的计价，目前没做。
 
 ## 可以声明的能力与限制
 
-可以声明：共享领域内核、本地 git Canon、开放作品格式、CLI 与三个 host adapter 成立；自有 Harness、自主 Agent、标准事件与 Electron 创作闭环已实现，经过机制、真实进程与真实调用的验证。
+共享领域内核、本地 Git Canon、开放作品格式、CLI 与三个 host adapter 均可用。桌面与 CLI 通过 Pi Durable 运行自主 Agent。工作台使用持久的 AG-UI 事件。当前证据按上表区分受控模型测试、真实进程、实际模型和真人判断。
 
 不能声明：完整长篇文学质量、不劣于 host 的文学效果、桌面产品全部视觉与性能目标、正式发行、生产多用户 Cloud 或 SOTA。2026-09-06 的作者盲读仍优先于更早的「效果不劣于」判断。
 

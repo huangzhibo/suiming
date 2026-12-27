@@ -2,7 +2,7 @@
 
 本文只回答“要解决什么问题、产品最终必须成立什么”。文学价值见[故事创作宪法](../strategies/story-constitution.md)，实现边界见[系统架构](architecture.md)，技术选择见[技术栈](technology.md)。
 
-本文定义目标，不代表能力已经实现；完成证据见[当前状态](current-status.md)。桌面核心产品与自有 Harness 的决策见 [ADR-0011](adr/0011-desktop-product-and-autonomous-runtime.md) 与 [ADR-0012](adr/0012-own-suiming-harness.md)。
+本文定义目标，不代表能力已经实现；完成证据见[当前状态](current-status.md)。桌面核心产品与 Pi Durable 执行的决策见 [ADR-0011](adr/0011-desktop-product-and-autonomous-runtime.md) 与 [ADR-0043](adr/0043-pi-durable.md)。
 
 ## 1. 产品目标
 
@@ -115,7 +115,7 @@ Story Artifact 与 Story Language 是作品语义真源；机器 schema 必须�
 
 ### 5.1 作者意图与对话
 
-**作者意图是核心，不是「委托」**（2026-09-12 作者决定）。作者说一句，Agent 工作并报告，作者可以继续补充或调整方向。对话可长期保留、回读与继续，但不能替代作品长期记忆；耐久的作品意图以 `intent/**` 为中心（Canon，过 Checker，有版本），作者在对话里说的话只要对以后仍然成立就要写回作品。Session / Task 是机械边界（lease、checkpoint、按 turn 冻结的模型绑定），作者不需要知道它们存在。
+**作者意图是核心，不是「委托」**（2026-09-12 作者决定）。作者说一句，Agent 工作并报告，作者可以继续补充或调整方向。对话可长期保留、回读与继续，但不能替代作品长期记忆；耐久的作品意图以 `intent/**` 为中心（Canon，过 Checker，有版本），作者在对话里说的话只要对以后仍然成立就要写回作品。Session / Task 是机械边界（进程写权、Pi 对话记录、按 turn 冻结的模型绑定），作者不需要知道它们存在。
 
 一个 Session 只有一个根 Agent，负责理解这一轮要解决什么、选择动作、在 checkout 上修改并阶段提交。它可以直接执行，也可以把独立任务委派给 Worker；没有固定创作顺序，计划写在消息里而不是实体，作者不需要操作 DAG。Worker 只处理 task-local 输入，不能直接提交 Canon，所有候选由 Agent 收敛。子任务结果交付成功不代表判断正确或适用于新稿，采用前仍要核对输入与正文 / 审稿时效。Session、Task 与 Worker 的准确语义见 [Harness 设计](harness-design.md)。
 
@@ -129,7 +129,7 @@ turn 结束不表示作者的目标达成，达成与否由作者看作品定。
 
 没有预算，只有每轮用量检查点：一轮的用量到线就停下，作者说一句继续就接着做；理由与代价见 [Harness 设计](harness-design.md)第 10 节。
 
-host-native coding agent 的私有会话不伪装成 Suiming Session。它直接形成文件候选并通过本地提交边界接纳，因此共享 Story 正确性与版本事务，但不伪造 Suiming 的 checkpoint、trace 或恢复能力。
+host-native coding agent 的私有会话不伪装成 Suiming Session。它直接形成文件候选并通过本地提交边界接纳，因此共享 Story 正确性与版本事务，但不伪造 Suiming 的 Pi 执行记录、trace 或恢复能力。
 
 ### 5.2 必备能力
 

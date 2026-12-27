@@ -2,13 +2,13 @@
 
 本文决定实施顺序，不定义新的领域模型。目标与边界见[需求与目标](vision-and-requirements.md)、[系统架构](architecture.md)和[作者工作台设计](workbench-design.md)，执行模型见 [Harness 设计](harness-design.md)。
 
-当前执行 S0–S5：桌面是核心产品（[ADR-0011](adr/0011-desktop-product-and-autonomous-runtime.md)），执行用自有 SuimingHarness + pi-ai（[ADR-0012](adr/0012-own-suiming-harness.md)）。不把规范更新记作源码完成。
+S0–S5 的产品主线见 [ADR-0011](adr/0011-desktop-product-and-autonomous-runtime.md) 和 [ADR-0042](adr/0042-author-led-revision.md)。执行采用 [Pi Durable](adr/0043-pi-durable.md)。实际证据见[当前状态](current-status.md)。
 
 ## 1. 排序原则
 
 1. 真实创作与桌面产品是一条主线：作者修订、质量对照持续进行，视觉与交互从真实内容开始，不等待整部长篇全部验收。
 2. 先把共享 Runtime 的恢复与事务接缝做正确，再接 renderer；Local / Cloud 不复制引擎，不在 UI 临时实现执行状态机。
-3. 复用 pi-ai 模型协议，参考 pi-agent-core 逻辑自行实现唯一 Harness；执行状态、Context、交接与作品事务直接结合，不建设通用 Agent 平台或第二执行后端。
+3. 通用执行与作品能力分开演进。Pi Durable 是唯一执行内核。跨端复用创作工具与作品事务，避免对话或 UI 维护第二套执行事实。
 4. 每阶段交付一个可验证的纵向结果；真实作品、revision 和作者记录先备份，不能随执行数据迁移丢弃。
 5. Dataset 来自真实创作；机制测试不能代替模型与作者证据。Cloud Web、生产 identity / 计费和全功能 MCP 保持冻结，旧 Cloud 实现已删除，不维护冻结 adapter。
 
@@ -37,7 +37,7 @@ S0–S4 已完成。原计划文本同第 3 节一样不再保留，这里只记
 | 阶段 | 交付了什么 | 现在的形状 |
 | --- | --- | --- |
 | S0 规格与视觉 | workbench-v7 导航，六类状态在真实内容上对齐 | [作者工作台设计](workbench-design.md) |
-| S1 自有 Harness 与恢复 | 自有 loop、ModelCall / Action checkpoint、命令事务、文件 journal、持久父子交接 | [Harness 设计](harness-design.md)第 4–5 节，故障验收在第 14 节 |
+| S1 对话与恢复 | Pi Durable、创作工具、单写协调、用量、AG-UI | 进程故障、重复请求、重开和跨进程插话不重复执行已完成的工作 |
 | S2 自主 Agent | 一个持续的根 Agent、原子能力、按需委派与独立 Review、Context 压缩 | [Harness 设计](harness-design.md)第 2、6–7、9 节 |
 | S3 统一交互契约 | AG-UI + 类型化扩展、持久消息、AG-UI 官方客户端、只读 attach、typed IPC | [系统架构](architecture.md) 6.5 |
 | S4 桌面创作闭环 | 阅读 / 修改 / Review / 作者介入 / 比较 / 提交 / 退出重开与换模型，Electron E2E 覆盖 | [作者工作台设计](workbench-design.md)第 9 节 |
@@ -64,7 +64,7 @@ Harness 余下的切片（E：research 工具；F：`run_command`）见 [Harness
 - 一部不少于 3 卷 30 Beat 的真实作品跑完 Design → 正文 → 独立审稿 → 作者修订，记录失败、Context 缺口、Checker 误报 / 漏报、Reviewer 命中 / 误报、作者选择、修改距离、成本与时间；取得 Reviewer 非 pass 后 revise / accept 与作者否决 Agent 的记录。
 - 从失败中抽取不少于 20 道确定性长程题进入回归（登记在 [C 题库](c-question-bank.md)）；R 的强基线定为同模型、同 Intent 的整书或逐章直写；受约束 Agent 对 host-native 通用 agent 的对照列为固定实验。
 - paired eval 协议（先定规则再跑）：同一份 Design（固定一个 ProjectRevision）、同一组 Beat（第一卷全部）、同一预算上限，两条路各出一版正文：Suiming Agent（`suim session send` 写这几节，委派届时选定的 writer profile）与 host-native（Codex 或 Claude Code 按 Skill 与隔离 Writer agent）；旧仓不再作为对照臂（2026-09-06 作者决定：只基于自己的结果优化）。每轮作者盲读后的修订意见作为下一轮发给 Agent 的消息与契约修改依据，在同一份 Design 上重跑再盲读，最多三轮：作者愿意把某版留在书里就结束；三轮后仍不愿意，记下差距结束这组实验，不再加轮（2026-10-18 加上限）。评分三层：作者盲读（匿名编号，记排序与一句理由，`answer.md` 的形式）；Checker 与题库跑分（每版单 Beat check、硬状态、题库回归题命中）；独立 Reviewer 一轮（同一 Reviewer profile，finding 数与类别）。判定：作者盲读是主指标，其余两层解释差异；Suiming Agent 在盲读上不劣于 host-native 且 Checker / Reviewer 层不更差，验证门「受约束 Agent 不劣于通用 agent」成立；劣于则改进输入、方法与模型选择；不能据此宣称质量成立，桌面视觉仍按 S0–S5 与真实任务一起验证。成本与时间随每版记录，不作为质量指标。
-- 盲读评委 `suim rank`（2026-09-06 作者提出并实现）：让开发循环不必每轮等作者盲读。形状：一个隔离的评委子任务（`suim rank <beat-id> --candidate <file>...`，`harness/rank-experiment.ts`，结果作为 rank session 的 Task 结果持久化，不新增存储），拿该 Beat 的 Design、Intent 与 style，以及匿名打乱的候选正文，按作者盲读记录里的口径（人物能否投入、场面张力、想不想读下一章；旁白认证释义、复述、条款化、改意无依据、提前总结后果算 AI 味）给出排序与每版一句理由。这是默认口径，评本作的几份候选；对照原作或参照稿时用读者口径 `--rubric reader`（2026-10-03 作者定）：不带本作宪法与写作准则、不看 Design，只给紧挨着的前文与作品选定的样章，理由见下文「斗破忠实抽取与留出评测」。护栏：评委用与 Writer 不同的模型（`judge` profile，缺省回落到 `main`，结果记下是否与 Writer 同模型；同一个模型时名次只能当参考）；同一批候选默认跑 4 轮、轮换候选顺序（`--rounds`），只认各轮一致的结论，压位置偏差（2026-10-17 改，原来是 2 轮，见[评委位置偏差](validation/2026-10-17-judge-position/README.md)）；评委要开思考，结果记下实际的思考档位；每次作者盲读后算评委与作者的一致率（top-1 命中与排序相关），写进 [author-choices](author-choices/README.md)，一致率不达标就不许它当预筛；评委只做预筛与回归（改 prompt / 换模型后先让它比），作者仍是最终的门，也是唯一能定评测标准的人。不做的：不把评委分数当 Reward 去自动改 prompt，不让评委改写 Intent 或宪法。**现状**：一致率还没量过。原定的 eval-022 第二轮盲读随 eval-022 暂停而搁置，两种口径的评委都还没有和作者判断对过；在那之前，用它做的决定都靠作者对分歧片段的抽查兜底。
+- 盲读评委 `suim rank`（2026-09-06 作者提出并实现）：让开发循环不必每轮等作者盲读。形状：一个隔离的评委子任务（`suim rank <beat-id> --candidate <file>...`，`local/rank-experiment.ts`，结果作为 rank session 的 Task 结果持久化，不新增存储），拿该 Beat 的 Design、Intent 与 style，以及匿名打乱的候选正文，按作者盲读记录里的口径（人物能否投入、场面张力、想不想读下一章；旁白认证释义、复述、条款化、改意无依据、提前总结后果算 AI 味）给出排序与每版一句理由。这是默认口径，评本作的几份候选；对照原作或参照稿时用读者口径 `--rubric reader`（2026-10-03 作者定）：不带本作宪法与写作准则、不看 Design，只给紧挨着的前文与作品选定的样章，理由见下文「斗破忠实抽取与留出评测」。护栏：评委用与 Writer 不同的模型（`judge` profile，缺省回落到 `main`，结果记下是否与 Writer 同模型；同一个模型时名次只能当参考）；同一批候选默认跑 4 轮、轮换候选顺序（`--rounds`），只认各轮一致的结论，压位置偏差（2026-10-17 改，原来是 2 轮，见[评委位置偏差](validation/2026-10-17-judge-position/README.md)）；评委要开思考，结果记下实际的思考档位；每次作者盲读后算评委与作者的一致率（top-1 命中与排序相关），写进 [author-choices](author-choices/README.md)，一致率不达标就不许它当预筛；评委只做预筛与回归（改 prompt / 换模型后先让它比），作者仍是最终的门，也是唯一能定评测标准的人。不做的：不把评委分数当 Reward 去自动改 prompt，不让评委改写 Intent 或宪法。**现状**：一致率还没量过。原定的 eval-022 第二轮盲读随 eval-022 暂停而搁置，两种口径的评委都还没有和作者判断对过；在那之前，用它做的决定都靠作者对分歧片段的抽查兜底。
 
 #### 斗破忠实抽取与留出评测（2026-10-02 作者定）
 
@@ -91,7 +91,7 @@ Harness 余下的切片（E：research 工具；F：`run_command`）见 [Harness
 
 Cloud Web 复用桌面已完成的 React 工作台与同一事件契约，不再创建另一套 UI 或 Agent。解冻条件保留真实创作、质量与产品正确性证据；进入前明确远程作者编辑和候选持久化边界，复用现有 artifact / commit 语义，不预建 Cloud Draft 服务。
 
-届时基于共享 SuimingHarness、Canon 与开放作品格式重新设计远程执行、身份、同步与恢复，不沿用旧存储或协议作为既定前提。生产 identity / 计费、多人协作与全功能 MCP 按真实需求独立验收。
+届时基于共享 Pi Durable 扩展、Canon 与开放作品格式重新设计远程执行、身份、同步与恢复，不沿用旧存储或协议作为既定前提。生产 identity / 计费、多人协作与全功能 MCP 按真实需求独立验收。
 
 ## 6. 立即执行队列
 
@@ -99,15 +99,17 @@ Cloud Web 复用桌面已完成的 React 工作台与同一事件契约，不再
 
 本节开头是当前队列；下方保留各阶段当时的任务和退出依据。目标与边界见[需求与目标](vision-and-requirements.md)和 [ADR-0042](adr/0042-author-led-revision.md)，最新证据见[当前状态](current-status.md)。
 
+[Pi Durable](adr/0043-pi-durable.md) 现已统一承担执行。新旧引擎分别通过了同一《渡钱》短样本的确定性检查，同格式的两个 v7 构建已在副本上完成安装与回退。后续用同一条执行路径，固定模型、资源和样例，分别报告文学效果、用时、调用与重启后的作品状态。
+
 1. **先读后问。** 给没看过设计或运行记录的读者读[《渡钱》三章](validation/2026-12-27-author-revision/duqian.md)。在第二章末记录猜测、依据和想不想读下去。读完再问哪些地方可信、哪里多解释了。作者比较两稿，记录采用、放弃或返工的位置及理由。分开保留初读反应与看过设计后的判断。
 2. **换一本旧稿。** 用获授权的原稿从中间接手，不要求先做全书抽取。交叉检验语义影响遗漏、无关手改、已发版本、未采用建议和重启后仅凭作品换模型续写。失守的边界优先在普通测试中复现。需要真实窗口的行为跟随相应的[桌面场景](../apps/desktop/AGENTS.md)验收。
 3. **从一句话到结局。** 用相同要求、模型、材料和调用资源，对照通用 Agent 直接改原文与使用作品能力的结果。分别读开场、连续中段和尾卷，记录弃读点、后文是否兑现早期承诺、作者纠偏与成本。一次只改变一个策略。实际采用和真人判断单列，不用模型评委代替。
 
-### 依赖安全维护（2026-11-07 更新）
+### 依赖与执行格式维护（2026-12-27 更新）
 
-Electron 45 与独立的 Undici、fast-uri 安全更新按 [ADR-0040](adr/0040-electron-security-upgrade-validation.md) 验收；实际完成证据见[当前状态](current-status.md)。Zod 与 AG-UI、shadcn 的依赖对齐见 [ADR-0041](adr/0041-zod-agui-dependency-alignment.md)。后续每次升级 AG-UI 时核对 client、proto 的 Zod 依赖声明；上游允许安全的 Zod 4 后，删除对应定向 override，并重跑干净安装、schema 转换、消息回放与桌面验收。其余传递依赖告警按实际使用路径分别评估，不通过批量强制升级或跳过检查清空数字。签名、公证与独立机器首装仍按下方发行队列处理。
+升级 Pi 时同步检查消息、模型选项、委派、取消、压缩、进程重启和真实样例。换存储格式前必须保全原作品、会话与手稿，在副本上区分同格式替换和跨格式读取。上次验收见[当前状态](current-status.md)。
 
-AG-UI 1.0.4 升级与两条 Zod override 的删除已完成。客户端校验预算、完整回放与快照加增量、消息和动作顺序、长对话以及安装包替换回退均已验收。[当前状态](current-status.md)
+升级 AG-UI 时核对 client、proto、Zod 与 RxJS 的版本关系，验证消息回放、快照接续与长历史交互。桌面生产包验证实际依赖位置、首次启动、替换与回退。此前的依赖决定见 [ADR-0040](adr/0040-electron-security-upgrade-validation.md) 和 [ADR-0041](adr/0041-zod-agui-dependency-alignment.md)。签名、公证与独立机器首装仍按下方发行队列处理。
 
 当时的任务顺序与验收出口保留如下。
 
@@ -249,10 +251,10 @@ AG-UI 1.0.4 升级与两条 Zod override 的删除已完成。客户端校验预
 - 其余写法变量（文风、样章）：要有对照结果说明值得改，才在下一阶段里排，一次一个。段长已排进上面第 6 项。
 - Harness E / F（调研、`run_command`）、A / B 决策卡、新的 Library 与精细引用扩展。Cloud 与生产多用户能力继续冻结。
 - `commit` 工具的 summary：模型每次都写，执行时丢掉，作品版本的提交信息全是「提交」，版本页认不出哪一版改了什么（2026-10-21 原创长篇）。接进提交信息与版本列表，还是删掉这个参数，要和 [ADR-0022](adr/0022-searchable-version-history.md) 对版本摘要的判断一起定；作者真要回头找旧版本时再做。
-- 命令回执清理、维护面板：只在测量或实际失败说明影响后做。
+- 在真实长篇负载下测量 Pi 文件增长、冷启动和历史读取。仅在发现可复现的保全或维护需求时增加对应功能。
 - 大材料：更长 Source 的按卷整合还没写进计划模板；全 Source 审稿的窗口需求、根 Agent 回读大量 subject 哈希与反复摘要的成本仍高（[大材料记录](validation/2026-10-15-large-source/README.md)）。
 - Agent 的界面展示能力（[ADR-0037](adr/0037-agent-workbench-context.md)）在真实创作里看模型是否恰当地选择展示时机。
-- 发行：正式 Developer ID 签名、公证与独立机器下载首装按作者要求暂缓（[准备指南](macos-preview.md#签名与公证准备)）。恢复发行时再标号、明确版本跨度；遇到 Story Language / 执行库 / checkpoint 不兼容，先做具体转换或兼容旧版的恢复验证。真实服务商的授权撤销等专用测试账号，不撤销日常账号制造故障。
+- 发行：正式 Developer ID 签名、公证与独立机器下载首装按作者要求暂缓（[准备指南](macos-preview.md#签名与公证准备)）。恢复发行时再标号、明确版本跨度；遇到 Story Language / Local / Pi 执行格式 不兼容，先做具体转换或兼容旧版的恢复验证。真实服务商的授权撤销等专用测试账号，不撤销日常账号制造故障。
 
 每项结束更新能力证据、队列与变更记录，按明确子任务提交。仅规划不计实现完成。
 

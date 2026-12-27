@@ -27,29 +27,28 @@ Story Language 与 TypeBox schema 分别是 artifact 语义和机器边界的真
 2. **Capability first。** 先定义 Agent 为完成创作目标需要具备的能力，再设计 Domain Service、API、工具和界面。不得从页面、REST endpoint、模型 provider 或 Workflow 反推领域边界。
 3. 每个本地或 Cloud Project 只以已提交的版本化 Story Artifact 为作品权威。数据库、对象存储、Open Story Directory、编辑器、Context、索引和会话不得形成第二套 Canon；本地目录是可由人类和 host agent 直接修改的 checkout，文件修改只是 dirty candidate，Runtime 经 Checker 后从 diff 内部构造 ChangeSet，才推进本地 ProjectRevision。本地作品目录是普通 git 仓库，任何人都可以 commit——那是候选；权威只有受保护的 `refs/suiming/canon`，它只由过 Checker 的提交推进。「每个 Project 一个权威」不等于「全局一种存储」：当前只有 git Canon 实现；未来新增存储必须先通过 `CanonStore` 契约测试。
 4. Open Story Directory 是本地创建与 repository-native project 共用的唯一标准目录表示；Open Story Package 是同一逻辑路径空间的可移植快照。两者必须可读、可验证、可导入和可继续创作。交换格式不携带部署内部的 project、revision、attempt、run 或 artifact version identity。未来若实现跨设备同步，不做后台双写，也不把部署绑定混入作品格式。
-5. **作者意图是组织核心，不是「委托」。**耐久的中心是 `intent/**`——它是 Canon，过 Checker，有版本；作者在对话里说的话只要对以后仍然成立，就必须有路径提议写回它。Session / Task 是**机械边界**（lease、checkpoint、按 turn 的模型绑定），作者只看到「一个持续的对话」，产品不围绕它们建概念。一个 Session 就是一个根 Agent 与一份连续的消息列表，在作者的 checkout 上直接工作并拥有作品决策权，可阶段提交多个 ProjectRevision；Run / Attempt / Conversation 已于 2026-09-13 删除，不要重建。Capability 是设计词汇不是运行时构造，落地形态是 Agent / Worker 的工具集；recipe 只剩可选的写作方法（`STORY_TEXT_METHOD`）与可修改的计划模板，固定创作配方已删除，不要重建。Agent 可以直接执行或委派，计划写在消息里、随时调整，不是实体（没有 plan / 任务依赖），普通工具调用不自动成为 Task；已完成历史不重写；不新增 graph engine 或状态库。
+5. **作者意图是组织核心，不是「委托」。**耐久的中心是 `intent/**`——它是 Canon，过 Checker，有版本；作者在对话里说的话只要对以后仍然成立，就必须有路径提议写回它。Session / Task 是**机械边界**（Pi 对话、单写权、按 turn 的模型绑定），作者只看到「一个持续的对话」，产品不围绕它们建概念。一个 Session 就是一个根 Agent 与一份连续的消息列表，在作者的 checkout 上直接工作并拥有作品决策权，可阶段提交多个 ProjectRevision；Run / Attempt / Conversation 已于 2026-09-13 删除，不要重建。Capability 是设计词汇不是运行时构造，落地形态是 Agent / Worker 的工具集；recipe 只剩可选的写作方法（`STORY_TEXT_METHOD`）与可修改的计划模板，固定创作配方已删除，不要重建。Agent 可以直接执行或委派，计划写在消息里、随时调整，不是实体（没有 plan / 任务依赖），普通工具调用不自动成为 Task；已完成历史不重写；不新增 graph engine 或状态库。
 6. Worker 是 task-local agent loop，无持久人物记忆、不自由互传消息、不直接提交 Canon。结果先经校验持久保存，再以引用交还父调用，不让主模型转录完整 JSON 或正文。每次提交由 Agent 收敛为一个 ChangeSet；同一候选同一时刻一个写入 owner，独立并行须有输入与输出隔离及实际收益。
 7. 模型负责搜索、生成和语义判断；Checker 只验证 schema、引用、顺序、硬状态和版本等确定性边界。Review 帮助发现问题，但不拥有作品权限。
 8. Story Artifact 保存长期记忆。按表达意图检索是正式的 `read` 能力，搜索结果只是回到原始 artifact 的入口；Session、Task、事件、消息、trace、索引与摘要都是运行或派生数据，长期结论须写回作品。正文与审稿的时效由 Canon 历史派生，不另存 evidence；实际读取、硬依赖与可能的故事影响不能混为一谈。
-9. 本地 SQLite 保存 Session / Task 持久执行真源，**只**保存执行数据与部署登记，作品版本不在里面；OpenTelemetry 输出、Langfuse 等后端只承载可丢失的调用观测；Suiming Eval 保存故事专属质量与策略晋级证据。三者只用稳定 ID 关联，不互相镜像完整数据。
+9. Pi Durable SQLite 保存对话和任务。Local SQLite 保存事件与登记，作品版本不在里面；OpenTelemetry 输出、Langfuse 等后端只承载可丢失的调用观测；Suiming Eval 保存故事专属质量与策略晋级证据。三者只用稳定 ID 关联，不互相镜像完整数据。
 10. 所有界面共用 AG-UI 标准事件与类型化 Suiming 扩展，不长期保留双协议投影。消息与事件先持久化再发布，subscription 与 IPC 只是传输；发消息与恢复走命令，attach 只读，重连不重执行。AG-UI 的 threadId 就是 sessionId、runId 就是 turn id；作品提交与完整读取走 Runtime 领域 API。SDK、Local、CLI 与桌面已使用同一 SessionEvent 信封。
 11. 桌面与 CLI 共享同一 Story、Agent、Capability、Checker 和 Model Gateway 语义；Codex / Claude Code / Grok integrations 通过 Open Story Directory 与 `suim` CLI 复用同一 Story、Checker 与 ProjectRevision，不复制 Runtime。只有真实负载或评测证明需要，才引入 Redis、ClickHouse、通用 graph/workflow engine、向量数据库、CRDT、Ranker 或 Reward Model。
 12. 当前只验收长篇小说。先用真实创作、作者选择和修订建立可信 Dataset，再用同输入、同预算的真实长篇消融或 paired blind eval 验证复杂机制和策略晋级；旧仓不是默认基线。系统可以提出创作策略改进，不能自行修改故事宪法、作者 Intent 或评测标准。
 
 ## 工程边界
 
-- 技术栈为 Node 24、TypeScript 6、TypeBox 1.x；业务代码 TypeScript-only。
+- 技术栈为 Node 24、TypeScript 7、TypeBox 1.x；业务代码 TypeScript-only。
 - `packages/story` 不依赖网络、数据库、模型 provider 或 UI。
-- `packages/runtime` 是 deployment-neutral 的共享 Runtime，收纳 artifact、harness、原子 Capability、可选方法、events、model 与 application service；桌面与 CLI 不另建平行 Runtime；未来 Cloud 复用领域与执行语义，不预建 adapter。
+- `packages/runtime` 是 deployment-neutral 的共享 Runtime，收纳 artifact、agent、durable、原子 Capability、可选方法、events、model 与 application service；桌面与 CLI 不另建平行 Runtime；未来 Cloud 复用领域与执行语义，不预建 adapter。
 
-- Model Gateway 直接使用 `@earendil-works/pi-ai`，复用其 provider、消息、工具声明和流类型；显式 profile 选择模型，每个 turn 按 session 的模型绑定跑完，换模型从下一个 turn 起生效；systemPrompt 与工具面每次组装请求时用当前的。参考 pi-agent-core 逻辑自行实现 Harness，不依赖、fork、vendor 或按字段改名移植其内核，不再评估其他执行路径；pi-agent-core、其文件工具和 NodeExecutionEnv 依赖已移除。pi-ai 的版本以 `packages/runtime/package.json` 为准，升级时的坑见 [packages/runtime/AGENTS.md](packages/runtime/AGENTS.md)「模型与凭据」。
-- `SuimingHarness` 是唯一执行实现；根 Agent 与子任务共用一份自有 loop（`runTaskLoop`）与 execution store，不增加 pi Session / Lane / Operation 同义层。Session 是根 Agent（idle / running 两态，一份连续的消息列表），turn 是作者一条消息到模型停下，Task 是子智能体；作者停止、进程重启和网络重试都续同一份消息列表。Agent 使用受限的 checkout 文件工具（整个 checkout 可写，`.git` / `.suiming` 与 host 接入目录除外；不加载 host 的 Skill 与入口文件），子任务按角色缩小写范围；作者、host agent 与 Agent 共用一份候选。`commitCheckout` 采用选中的目录修改，`previewChange` / `adoptChange` 按原句试写与采用。两者共用 Checker 与 Canon 写入路径，没有 per-session worktree，也没有提交时的三方合并；作者消息与本次会话设置同一事务入 inbox。不得新增 per-capability run service、coordinator 或 executor。
-- **turn 结束不等于作者的目标达成**，系统不做这个判断——达成与否由作者看作品定。没有交付协议：模型一次响应里没有工具调用，turn 就结束回 idle；作者主动设了目标（ADR-0038）时由 Runtime 自动续下一轮，完成或需要作者拍板由模型用 `update_goal` 标，续跑与作者开的那一轮共用一个用量检查点窗口；未提交的候选留在 checkout 等下一轮，Agent 在回复里说明哪些改了还没提交。**没有预算，只有每轮用量检查点**：一轮里根与子任务的用量折合到 600 万 token（缓存读按一成、输出按五倍，与模型单价无关）就在下一次请求前停下回 idle，作者说一句「继续」从原处接着跑；理由与代价见 [Harness 设计](docs/harness-design.md)第 10 节。**没有暂停状态，也不做半途核对**（2026-10-06）：turn 非正常结束一律回 idle 加一句原因；从 checkpoint 接着跑时，没收到回复的请求作废重发，没有结果的动作补一条「被打断」或「没有执行」交给模型，被打断的子任务由模型用 `resume_task` 续——与 Claude Code、Codex 相同，理由见 Harness 设计第 5 节，不要把 paused、resume 或按工具的重放核对加回来。外部模型请求可能结果未知，不承诺 exactly-once。
-- `packages/sdk` 持有命令目录。**目前是两份而不是一份**（`SUIM_CLI_COMMANDS` / `LOCAL_COMMANDS`），传输适配也不是生成的；已经合一的是它们共用的部分：领域对象 schema 只在 `domain-schema.ts` 定义一次，Session 摘要 / 作品状态 / Checker 结果 / revision 摘要各只有一份投影，同名命令只允许一份 payload（例外是 `project.diff` 与 `session.send`：CLI 同步跑完一轮、桌面异步回执，理由写在 `packages/sdk/test/domain-schema.test.ts`）。全量改名与自动生成刻意不做，理由见[系统架构](docs/architecture.md)——不要把这条读成「已经是一份」。只有一个 agent loop（`runTaskLoop`）、一个 artifact 搜索函数（`searchStoryCandidate`；原文按字查找另走 `findInMaterial`）、一个 Review 能力实现（`harness/review-task.ts`）；审稿是 `review/<id>.md`、材料笔记是 `source/<id>/notes/<n>.md`，两者都是普通 artifact，时效与覆盖率按需从历史派生（`artifact/derived.ts`）。
+- [ADR-0043](docs/adr/0043-pi-durable.md) 确定 `@earendil-works/pi-durable` 独占执行。根 Agent 和所有子任务使用 Pi 对话，`@earendil-works/pi-ai` 负责模型协议，Model Gateway 绑定角色、模型、思考档位与凭据。一个作者 turn 使用相同绑定，换模型在下一轮生效。不要再建 agent loop、执行表、checkpoint 归档、备用运行器或多引擎层。
+- Session 是工作台上的一个连续对话，只有 idle 和 running。子任务由 Pi 建立独立上下文，普通工具调用不提升为创作任务。工作台、CLI 与 host 共用同一个 checkout。Agent 不能写 `.git`、`.suiming` 或 host 接入目录，不加载 host 入口。子任务按角色缩小范围。只有作品层可以经 Checker 推进 Git Canon。
+- turn 结束只表示这轮停下。作者设定目标后，Pi 的 `onYield` 可在本轮继续，模型用 `update_goal` 报完成或需要作者决策。所有请求含子任务和压缩共用每轮用量检查点，默认折算 600 万 token，缓存读计一成，输出计五倍。停止后保留工作稿和消息，作者发新消息才接续。只读连接不唤醒任务，不重放不确定的文件动作，采用结果查 Git 回执。子任务可由 Agent 用 `resume_task` 续做。模型调用不承诺恰好一次。
+- `packages/sdk` 持有命令目录。**目前是两份而不是一份**（`SUIM_CLI_COMMANDS` / `LOCAL_COMMANDS`），传输适配也不是生成的；已经合一的是它们共用的部分：领域对象 schema 只在 `domain-schema.ts` 定义一次，Session 摘要 / 作品状态 / Checker 结果 / revision 摘要各只有一份投影，同名命令只允许一份 payload（例外是 `project.diff` 与 `session.send`：CLI 同步跑完一轮、桌面异步回执，理由写在 `packages/sdk/test/domain-schema.test.ts`）。全量改名与自动生成刻意不做，理由见[系统架构](docs/architecture.md)——不要把这条读成「已经是一份」。只有一条执行路径（Pi Durable）、一个 artifact 搜索函数（`searchStoryCandidate`；原文按字查找另走 `findInMaterial`）、一个 Review 能力实现（`agent/review-task.ts`）；审稿是 `review/<id>.md`、材料笔记是 `source/<id>/notes/<n>.md`，两者都是普通 artifact，时效与覆盖率按需从历史派生（`artifact/derived.ts`）。
 - 标准事件 schema 复用上游，Suiming 扩展用自己的 TypeBox 边界。事件带持久序号，对外消息可恢复；完整 Story Artifact 与 diff 不进入事件流，客户端 view state 不是运行真源。
-- 作品版本在作品目录的 git 仓里，SQLite 与 content-addressed object directory 只承担执行数据与执行对象。详细模型 trace 通过 OpenTelemetry 发送到可替换后端。
+- `.suiming/sessions/` 下每个对话一份 Pi SQLite。原始消息、inbox、任务、结果与用量从 Pi 取。`.suiming/local.sqlite` 只登记作品和对话文件、协调写者、持久化 AG-UI 投影。OpenTelemetry 可以关闭。执行数据不随作品导出。
 - 桌面 `apps/desktop` 的主进程持有 Runtime 与凭据，`apps/workbench` 的 React + Vite 工作台经 typed IPC 接入；TanStack Query 管领域查询，AG-UI 官方客户端（`@ag-ui/client`）管消息 view state，只用它拼消息，不用它的 run 与 HTTP 传输。首个真实 IPC 切片验证恢复与交互；重载 renderer 不停正在跑的 turn，明确退出应用则保存并有界结束，重开恢复。CLI 拥有 `suim` 与 machine contract。
-- 核心执行由 Suiming 自行实现，pi-ai 只承担模型调用与协议；Codex / Claude Code / Grok 继续作为 host-native 入口，不构建 managed 第二后端或多引擎抽象。新版 pi 已有持久 Harness，不能用旧版本占位代码作为自建理由；不宣称自建自动带来更高质量、更低成本或独占可视化能力。
 - 凭据按 provider 实际认证、额度与限制接入，删除仅凭订阅标签禁止 automation 的判断及无独立用途的配置；未验证的登录、刷新或调用方式不标为支持，不能宣称另一产品订阅可直接用于标准 API。
 - Codex / Claude Code / Grok integrations 是一等本地入口，但只是各 host 的薄 instruction / Skill / command adapter。host 可以直接修改 checkout；`suim commit` 扫描实际文件 diff 并在 Runtime 内部构造 ChangeSet，adapter 和模型都不手写 ChangeSet，也不直接读写 `.suiming`。CLI 还必须为 host 暴露 Context、Search、Source、Design impact、Review 与 Release 等经过验证的领域能力，不能只剩通用文件命令。
 - story package codec 是 Open Story Directory 与 Open Story Package 的共同机器边界；Story Language 保留路径必须完整 round-trip，仓库辅助文件可以共存但不得进入 artifact snapshot。Runtime 只接受当前格式；开发期旧数据直接一次性重写或丢弃，不实现 legacy codec / importer。
@@ -68,7 +67,7 @@ Story Language 与 TypeBox schema 分别是 artifact 语义和机器边界的真
 
 证据最高到「真实调用」。已完成[三卷原创长篇运行](docs/validation/2026-10-21-original-novel/README.md)与[跨卷改稿短样本](docs/validation/2026-12-27-author-revision/README.md)。两次验证的目标与版本不同。尚无作者对完整长篇的采用证据，不能据此宣称文学质量或不劣于 host。
 
-本阶段是[路线图](docs/roadmap.md)的 S5：真实长篇质量、Harness 余下切片（E / F）、认证与发行。具体队列只在路线图第 6 节维护，完成度与已知缺陷见[当前状态](docs/current-status.md)。
+本阶段是[路线图](docs/roadmap.md)的 S5：真实长篇质量、跨卷改稿与 Pi 执行可靠性、认证与发行。具体队列只在路线图第 6 节维护，完成度与已知缺陷见[当前状态](docs/current-status.md)。
 
 Cloud Web、远程 Agent 产品、生产 identity / 计费、多人协作、Reader、短剧、全功能 MCP 与通用 graph engine 不进入本轮；旧 Cloud 实现已按 [ADR-0030](docs/adr/0030-remove-frozen-cloud.md) 删除；未来按届时核心重新设计，不保留空壳接口或旧存储选型。Story Language 在验证门前不承诺兼容；真实作品、revision 与作者记录迁移前备份，不随开发执行数据一起丢弃。
 

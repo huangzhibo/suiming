@@ -8,9 +8,9 @@
 
 > **版本化 Story Artifact 保存作品长期记忆；单一 Agent 在作者的 checkout 上用受限文件工具迭代创作；Checker 验证确定性边界；Review 提供可反驳的判断；checkout 的 diff 作为一个 ChangeSet 原子推进 ProjectRevision。**
 
-`suiming` 是唯一产品和代码根。核心产品是 Electron 桌面创作工作台，主进程直接运行 Suiming Runtime，以自有 `SuimingHarness` 执行模型 / 工具循环，通过 `pi-ai` 调用模型。作者也可通过 `suim session send` 和 Codex / Claude Code / Grok 创作；host-native 直接编辑作品目录再由 `suim` 检查提交。Cloud 实现已移除，远程运行、同步与 Web 留待未来按需求设计。
+核心产品是 Electron 桌面创作工作台。桌面主进程和 `suim` 共用 Runtime。Codex、Claude Code 和 Grok 可以直接编辑同一个 checkout，通过 CLI 使用作品能力。
 
-执行由自有 Harness 实现（为什么自建、参考了什么见 [Harness 设计](harness-design.md)第 1 节），pi-ai 只是多 provider 调用层；不建设通用 Agent 平台。
+[ADR-0043](adr/0043-pi-durable.md) 将模型迭代、调度、消息、取消、压缩和恢复交给 Pi Durable。Suiming 定义创作角色、可见材料、可改范围与采用条件。版本权威始终在作品目录的 Git Canon。
 
 | 名称 | 含义 |
 | --- | --- |
@@ -18,7 +18,7 @@
 | `suim` | 唯一本地 executable；无子命令打印用法，子命令提供 agent-facing CLI |
 | 作品目录 | 一个普通 git 仓库，工作树就是作者和 host agent 直接编辑的 checkout |
 | `refs/suiming/canon` | 受保护的 Canon ref，只由过 Checker 的提交推进（`CANON_REF`） |
-| `.suiming/` | Local Project 的部署私有状态：SQLite 执行库（`local.sqlite`）、内容寻址对象目录（`objects/`）、checkout 写入 journal。不是作品内容，目录扫描按 private 忽略 |
+| `.suiming/` | 本地私有登记与事件库、每段对话的 Pi SQLite、作品锁和写入 journal。整体排除在作品格式外 |
 | `suiming-story` | 旧开发仓与一次性迁移来源，不是当前 Runtime |
 
 ## 2. 最简心智模型
@@ -43,11 +43,11 @@
 | --- | --- | --- |
 | Story | Story Language、Checker、硬状态重放、Frame 投影、Release 的纯规则 | 网络、数据库、模型调用 |
 | Artifact | identity、路径 codec、Canon 存储（git）、ChangeSet 构造、Open Story Directory / Package codec | 故事含义、文学判断 |
-| Harness | 单一 SuimingHarness、Agent / 子任务工具、Session / Task、持久事件、模型绑定 | Story Canon、独立的通用 Agent 平台 |
+| 执行 | Pi Durable conversation、submission、task、entry 和扩展文档 | Suiming 提供工具与角色约束，Local 负责进程协调和 AG-UI 传输 |
 | Product | `suim` CLI、桌面端、host integrations | 独立 Story 规则 |
 | Eval | Dataset、C 题库、运行绑定、盲评 | 作品真值、单一 LLM verdict |
 
-设计顺序固定为：作品目标 → 能力 → 输入与效果边界 → Runtime service → CLI / IPC / API → 界面。**「Capability」在代码里没有对应的类型或注册表**，它是这条设计顺序的词汇：落地形态是 Agent / Worker 的工具集（`harness/agent.ts`、`harness/tools.ts`）与 `packages/sdk` 的命令目录。写文档时不要把它说成一个运行时构造。
+设计顺序固定为：作品目标 → 能力 → 输入与效果边界 → Runtime service → CLI / IPC / API → 界面。**「Capability」在代码里没有对应的类型或注册表**，它是这条设计顺序的词汇：落地形态是 Agent / Worker 的工具集（`agent/agent.ts`、`agent/tools.ts`）与 `packages/sdk` 的命令目录。写文档时不要把它说成一个运行时构造。
 
 ## 4. Story Artifact 与版本
 
@@ -58,7 +58,7 @@ Artifact 的标识不能混用：
 - `namespace` 区分 Target 与每个 `sourceId`；
 - Story Language identity 是 namespace 内的 `(kind, localId)`；引用按它写（frontmatter 是 `character: [黄盖]`，不是路径），所以跨 Volume 移动不改变 beat id；
 - 路径是它在 Open Story Directory 里的位置。**identity 与路径都是事实，一起扫出来一起带着**（`CandidateArtifact.path`），不是一个从另一个推出来的；
-- 执行对象使用 `eo_` + sha256(mediaType、NUL 分隔符、内容 hash) 的内容寻址 ID，算法不因删除 Cloud 而改变，旧对话仍能读回对象。本地 Canon 使用 git commit / blob；派生层通过 `CanonStore.fileDigests` 比较内容，只要求同一实现内可比较。
+- Pi entry 和 task 的编号只在会话文件内有效，查询必须带 sessionId。子对话另有 taskId，角色结果用原始 entry 的引用。
 
 **路径不从 `index.yaml` 反推**（2026-09-14 改）。反推时，Checker 拿到的卷号来自它自己推出来的路径，story-outline 里那条「文件所在的卷必须与 index 一致」的规则永远自证通过；真正在拦的是扫描阶段的 `noncanonical_story_path`，而它抛异常、不产生 Checker 诊断，一个还没写进 index 的新 Beat 文件会让 `status` / `diff` / `check` / `commit` 与 turn 开场的扫描一起读不出来。现在扫描保留真实路径，那条双向规则第一次做实事，诊断给出「加进卷里或删掉文件」两条出路；`noncanonical_story_path`、`path_projection_mismatch`、`story_beat_not_indexed` 与 `storyBeatVolumeById` 已删，不要重建。
 
@@ -108,7 +108,7 @@ Markdown 主体承载完整因果设计；frontmatter 只保存路由与稀疏�
 
 硬状态 IR 以 `(scope, subject, property)` 为键，只表达后文不能容忍误判的少量边界；`character` 与 `reader` scope 只承载 `secret.revealed` 并可被读取，这是知情边界与读者视角的确定性基础。
 
-「某个时点的硬状态」**靠重放得到，没有增量快照结构**：`StateProjection` 是 `initial` 加一串按 Beat 排序的 `changes`（`story/src/ir/types.ts`），查询 t 时点就是把晚于 t 的 `changes` 过滤掉再 `evaluate`（`harness/design-view-context.ts`）。规模上限因此是「重放到 t」而不是「重放全书」，但对靠后的 t 两者相同。真要做增量快照时，`StateProjection` 的形状已经够用，不需要新实体。
+「某个时点的硬状态」**靠重放得到，没有增量快照结构**：`StateProjection` 是 `initial` 加一串按 Beat 排序的 `changes`（`story/src/ir/types.ts`），查询 t 时点就是把晚于 t 的 `changes` 过滤掉再 `evaluate`（`agent/design-view-context.ts`）。规模上限因此是「重放到 t」而不是「重放全书」，但对靠后的 t 两者相同。真要做增量快照时，`StateProjection` 的形状已经够用，不需要新实体。
 
 Checker 不从自然语言发明 Canon，也不证明该投影的状态没有遗漏；人物动机、关系、主题、伏笔与自然语言是否支持投影，由模型 Review 判断。
 
@@ -116,11 +116,11 @@ Checker 不从自然语言发明 Canon，也不证明该投影的状态没有遗
 
 ### 6.1 一个引擎，持续 Agent 与原子能力
 
-`SuimingHarness` 是唯一执行实现，Context、领域工具、父子交接、控制和作品事务接入均由 Suiming 维护。执行模型、生命周期、恢复规则、工具清单与故障验收都只在 [Harness 设计](harness-design.md)里写一份，本节只写它和其它边界的关系。
+Pi Durable 是唯一的执行内核，直接通过 `defineExtension`、`defineTool` 与 `GenerationTask` 的钩子接入创作能力。职责、存储和故障验收见 [Harness 设计](harness-design.md)。
 
 Agent 的动作覆盖发现与 Context、Source、Design、正文、检查、Review 与提交；Release 不是 Agent 的工具，由 `suim release publish` 生成。写作方法（`STORY_TEXT_METHOD`）是可选方法而不是状态机：Agent 可以直接写作或委派，不强制先 brief 再 Writer、先 authoring 再 Review 再 resolution。独立 Review 仍要求隔离 Context 和准确被审版本。
 
-一个 Session 就是一个根 Agent；普通工具调用不新建 Task，需要独立工作目标或 Context 时才创建子 Task。**委派基本是串行的**：`executeChild` 以父动作 id 作为子 Task 的 `key` 同步 `await`，没有并发调度器。并行只开给写入不重叠的委派——同一次回复里的多个 `source-reader`，以及带 `beatRange` 的 `source-extractor`——由 `runTaskLoop` 按工具声明的 `parallel` 一起推进、按派出顺序交付，边界见 [Harness 设计](harness-design.md)第 9 节。所有任务复用一个 loop 和同一引擎，不新增 per-capability service、coordinator 或 executor。
+一个作者对话有一份 Pi SQLite 和一个根 conversation。委派、初读和审稿使用隔离的子 conversation。普通工具任务由 Pi 管理，不成为作者看到的子智能体。全是读操作或写入范围经校验互不重叠时，Pi 可以并行执行。
 
 **计划不是实体**：没有 `plan` / `execute_task`，也没有显式任务图，模型要分步就在消息里分步（[Harness 设计](harness-design.md)第 2 节）。留下的是父子委派与结果依赖分开——子任务不等待尚未结束的父 Agent，已完成历史不重写。实际读取、执行依赖和可能的故事影响分别表达；不引入第二套状态库或有效性规则。详细取舍见 [Graph Engineering 研究](history/graph-engineering-assessment.md)。
 
@@ -142,21 +142,17 @@ Frame 决定每次 loop 的初始 Context，模型在 loop 中用只读工具按
 
 角色读取边界由具体任务契约决定：Agent 在 checkout 上渐进发现；独立 Reviewer 在指定审查域内补查；采用隔离 Writer 时防止无关父会话影响，Source Reader 不被 Target 创作目标污染。作者打开同一视图不等于模型读过它。
 
-Story Search 是正式的发现能力，也是 artifact 检索的**唯一函数**：Agent 的 `search` 工具与 CLI `search` 都调 `searchStoryCandidate`（`artifact/story-search.ts`）。原文按字查找（`search_source`、`search_material`）另走 `findInMaterial`（`harness/material.ts`），返回码点区间供 `source_span` 锚定，不做结构导航与排序。它在候选的解码文本上做结构导航、精确文本与中文双字片段匹配（超过两字的汉字段落会拆成相邻二元组），命中结果定位到原始 artifact 与原文范围，排序和摘要是可删除派生值。语义检索只有经中文长篇消融证明收益后才进默认路径。
+Story Search 是正式的发现能力，也是 artifact 检索的**唯一函数**：Agent 的 `search` 工具与 CLI `search` 都调 `searchStoryCandidate`（`artifact/story-search.ts`）。原文按字查找（`search_source`、`search_material`）另走 `findInMaterial`（`agent/material.ts`），返回码点区间供 `source_span` 锚定，不做结构导航与排序。它在候选的解码文本上做结构导航、精确文本与中文双字片段匹配（超过两字的汉字段落会拆成相邻二元组），命中结果定位到原始 artifact 与原文范围，排序和摘要是可删除派生值。语义检索只有经中文长篇消融证明收益后才进默认路径。
 
 ### 6.4 执行状态与恢复
 
-只有两种实体：`Session` 是根 Agent，`Task` 是有目标和输入契约的子智能体；turn 不是实体。它们的语义、两态生命周期、inbox、lease、按 turn 的模型绑定与被打断之后怎么续见 [Harness 设计](harness-design.md)第 2–5、10 节；创作路径没有预算，只记用量，另有每轮用量检查点（同上第 10 节）。
+作者输入、模型绑定、更改目标与 Pi admission 使用同一次 Pi 事务。Pi 原生记录保存原始参数和结果，界面按需读取，子任务只把引用和摘要交给父调用。正文、审稿和长期选择分别写进对应作品文件，经 Checker 后才能采用。
 
-调用前保存决定与预期输入；子结果校验、写入执行对象并确认完成后，父调用才消费。子任务把正文、审稿这类大交付物写成作品文件，交回父 Agent 的只有路径与一句结论，不让主模型转录完整结果。执行消息复用 pi-ai 类型并保存在执行存储，Langfuse 和 UI transcript 不承担恢复真源。
-
-Local SQLite 使用版本检查、幂等 command receipt 与 owner / lease 边界，以每次领取的唯一 ownerId 作 fencing，拒绝旧 owner 的迟到确认（`execution-persistence.test.ts`「SQLite 双连接各自新建 session：两边的都留下，后写的不抹掉先写的」）。作品事务与对应 receipt 同事务确认，文件系统用 journal 恢复。外部模型请求在崩溃时可能结果未知，不承诺 exactly-once。提交 fence 只覆盖单次事务，不能使后续 turn 永久失去中断能力。
+每个 checkout 同时只有一个活跃写者。其他入口可以只读查看，或通过本机 IPC 转发新消息给它。进程消失时，读者显示上轮中断。下次明确发消息才接管，查验 Git 回执并交给模型决定下一步。工作稿保留在原地。
 
 ### 6.5 唯一界面事件契约
 
-对外事件是 AG-UI 标准消息、工具与交互事件加类型化 Suiming 扩展（`SessionEventBody = AGUIEvent`，`sdk/src/run-event.ts`）；作品版本通知和持久运行状态通过扩展表达。旧 RunEvent 词汇由此替换，不保留 RunEvent → AG-UI 双协议日志或投影服务——**`SessionEvent` 这个名字只表示持久传输信封**，不是第二套事件词汇。产品事件直接从自有 Harness 的持久确认点产生，不保存 pi 事件日志。
-
-事件持久化并带 Session 内单调序号；消息可短批保存，但必须先持久化再发布（`run-event-stream.test.ts`「事件先保存再发布」「事件保存失败后不发布、不给后续事件放行」）。状态与事件需原子确认，或能从同一 checkpoint 幂等补发（`workspace.test.ts`「状态与产品事件原子确认：事件 INSERT 失败时 turn 不会先收口」）。subscription、IPC 只是传输，作品、完整 diff 与 ProjectRevision 始终走 Runtime 领域 API 回读。
+AG-UI 标准事件与类型化 Suiming 扩展组成唯一的 `SessionEvent`。Pi 的提交观察器把已确认的消息、工具进度和子任务结果投影到本地事件日志，日志落盘后才通知界面。其序号只用于客户端接续，不能驱动执行。Pi SQLite 和界面事件库各自提交，界面写入故障不会撤销模型的已确认结果，重发命令也不会重跑模型。
 
 发消息、打断与恢复走命令目录；attach 只读已有执行，首次返回对外消息快照，之后按 `afterSequence` 补缺失事件（桌面 IPC 是 `local-workspace.ts` 的 `session.attach`，CLI 是 `suim session events --after`）。断线和 renderer 重载只解除订阅，不中断 turn、不新开 turn。**AG-UI 的 threadId 就是 sessionId、runId 就是 turn id**，二者稳定关联但不混同；协议结束不是作品完成。
 
@@ -180,7 +176,7 @@ Review 使用独立 Task、独立 Context 与 `reviewer` profile，不强制不�
 
 ```text
 Codex / Claude Code / Grok + Skill → 编辑 Open Story Directory → suim --json check / commit
-suim session send                 → 进程内 SuimingHarness → checkout → 提交
+suim session send                 → 进程内 Pi Durable → checkout → 提交
 桌面端（核心产品）                  → Electron 主进程内 Runtime，typed IPC 承载命令与事件
 ```
 
@@ -188,21 +184,21 @@ suim session send                 → 进程内 SuimingHarness → checkout → 
 - `suim` 是唯一 executable。无子命令打印用法；`session send` 开一个 turn 并可用 `--events` 流式输出统一事件；其余命令非交互，输出前按目录校验，exit code 从错误类别派生（`sdk/src/error-category.ts` 的正则规则加少量 override，不是手抄表）。CLI 只调用 Runtime service，不直操 store。
 - 开工用 `init [path] --agent <host>`，维护接入用 `update`（发现全部已安装 host）或 `update --agent <host>`（补接或指定刷新），不暴露内部 project ID。`update` 要求作品已初始化，只更新辅助文件并保留作者模型配置；CLI 与桌面的补写结构、首次登记和失败清理共用 `LocalProjectService.initWithStarter`。见 [ADR-0013](adr/0013-cli-init-and-update.md)。
 - host-native 模式使用 host 自己的模型与工具，文件修改只是 dirty candidate，不伪装成 Suiming Session。它与 Suiming Agent 改的是同一份候选，没有交接机制，不要两边并行跑（4.3）；Harness 也不加载 host 的接入文件（[Harness 设计](harness-design.md)第 6 节）。Skill 只解释读取顺序、Story Language 与 CLI contract，安装检查与命令表对账。
-- 桌面端按[作者工作台设计](workbench-design.md)交付阅读、直接编辑、diff、证据联动与运行控制。Runtime、凭据与 session owner 在 Electron 主进程，renderer 只经有限 preload / typed IPC 访问；重载 renderer、关窗与退出时 turn 怎么收尾见 [Harness 设计](harness-design.md)第 11 节。第二个窗口或 CLI 不创建重复 Agent：running 的 Session 持有进程 lease，`session send` 走持久 inbox 并按 commandId 幂等（同上第 3 节）。
+每个作者 turn 内，Agent 可以多次采用改动。对话模型在本轮冻结，作者插话由 Pi 按命令 ID 收取，切换模型在下一轮生效。目标续写在同一轮共享用量检查点。
 - 派生视图中的编辑必须转换回拥有该事实的原始 artifact，再经同一 ChangeSet 验证。默认自主模式允许 Agent 提交可回退 revision，不设逐项接受门；外部不可逆动作与权限升级另行授权。
 
 ## 9. Cloud 的未来边界
 
 旧 Cloud API、PostgreSQL / S3 adapter、同步服务与 CLI 命令已按 [ADR-0030](adr/0030-remove-frozen-cloud.md) 删除。Cloud 仍是未来可选方向，当前不提供云端存储、同步或远程执行。不维护另一套 Canon 接口，也不预选未来存储和传输技术。
 
-重新启动时按届时核心与真实需求设计部署、认证和同步，复用 Story Language、Checker、Canon 契约与 SuimingHarness。同步应显式、可核对，冲突不能静默覆盖；作品格式不混入账户、部署或执行状态。
+重新启动时按届时核心与真实需求设计部署、认证和同步，复用 Story Language、Checker、Canon 契约与 Pi Durable 扩展。同步应显式、可核对，冲突不能静默覆盖；作品格式不混入账户、部署或执行状态。
 
 此次删除不操作用户文件、数据库或外部 Cloud 数据。旧 SQLite 的绑定表保留原样但不再创建、访问；旧配置的 cloud 段被忽略。完整冷备份和跨目录恢复仍按[恢复边界](repository-recovery.md)执行。
 
 ## 10. 存储与安全
 
 - **Local Canon：作品目录的 git 仓**，`refs/suiming/canon` 是权威；revision = commit，快照 = tree，history = 祖先链。提交回执写成 commit message 的 `Suiming-Command-Id` / `Suiming-Fingerprint` trailer，崩溃后按 commandId 核对。
-- **Local 执行：`.suiming/local.sqlite`**，只存执行数据与部署登记——Session / Task、持久事件、inbox、命令回执、执行对象、「哪个目录是哪个 Project」。它不持有 Canon。大执行对象的字节进 `.suiming/objects` 的 content-addressed 目录。库只认 schema v6，尚不提供跨 schema 转换；遇到不兼容格式先保全整个作品目录，再用兼容版本读取旧对话。另建副本移出执行目录只能继续作品，不能算对话迁移；具体见[恢复边界](repository-recovery.md)与[安装回退](macos-preview.md)。
+- **本地执行**使用 `.suiming/sessions/*.sqlite`。其中原生 Pi 数据与 Suiming 扩展共同描述一段对话。`.suiming/local.sqlite` v7 只登记作品和对话文件、协调写者并保存界面事件。冷备份要包括隐藏目录及 SQLite 的附属文件。
 
 - 模型凭据只有一条路：pi-ai 的 `Models.login(provider, type, interaction)`，API key 与 OAuth 都走它，凭据只落在用户级 credential store 或环境变量，配置只保存非敏感路由，renderer 不读取 secret。认证按实际 provider 能力处理，不按订阅标签拒绝 automation；未验证的登录方式不标为支持。
 - 执行点重新检查项目边界与 baseRevision，不依赖模型自觉遵守；trace 默认不采集 prompt 与正文。
@@ -218,7 +214,7 @@ integrations/{codex,claude-code,grok}
 目录树和命名已经说明了大部分结构，这里只写从中读不出来的形状：
 
 - 包的依赖边界（`packages/story` 不碰网络与数据库、`packages/runtime` deployment-neutral）见 AGENTS.md「工程边界」；story 的隔离由 `scripts/check-story-isolation.mjs` 强制。
-- runtime 的 deployment-neutral 靠端口做实：`SuimingHarnessOptions.project` 的类型曾是具体类 `LocalProjectService`，使执行与本地存储实现耦合。现在它依赖 `HarnessProjectPort`，`harness/` 对 `local/` 的 import 归零，由 `project-port.test.ts` 钉住。
+- `runtime/src/agent` 包含角色、工具、作品 Context 与提示。`durable` 将它们接入 Pi 并从已提交记录投影对话。两者通过 `StoryProjectPort` 访问作品，不依赖 `local`。Local 组装 SQLite、写者、IPC 和退出控制。
 - `apps/desktop` 是主进程（Runtime、凭据、session owner），`apps/workbench` 是它的 renderer，也留给后续 Cloud Web 复用。两者互不 import，只经 preload 挂的 `window.suiming` 通信，契约是 `@suiming/sdk` 的 `DesktopBridge`；renderer 只依赖 sdk，碰不到 Runtime 与凭据，这是分成两个目录的用处。renderer 2026-10-05 之前叫 `apps/web`：它离开桌面打不开，monorepo 里 `apps/web` 却通常是网站；也没叫 `ui`，那通常是共用组件库（将来抽出桌面与 Cloud Web 共用的组件，`packages/ui` 正是它的位置）。`workbench` 与文档里的「作者工作台」、代码里的 `WorkbenchState` 是同一个词。
 - `packages/eval` 在 M6 有真实 Dataset 后才创建，现在不存在。
 - `integrations/*` 是共用一份 Skill 的薄安装入口，内容由 `npm run generate:host-files` 生成进 `apps/cli/src/host-files.ts`。

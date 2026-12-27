@@ -15,7 +15,7 @@ ADR 记录重要架构选择在当时的背景、理由和后果。当前规范�
 | [0009](0009-redesign-after-code-audit.md) | Amended | Checker 累积诊断与确定性检查、唯一执行实现、exit code 派生、一个 Review / 合并 / 搜索实现仍有效；worktree、RunEvent、DesignCommit、MaterialEvidence、Worker loop 已删除或被替换；「生成的命令目录」刻意不做 |
 | [0010](0010-git-as-canon-storage-engine.md) | Accepted | 作品目录是普通 git 仓，`refs/suiming/canon` 只由过 Checker 的提交推进；提议的 bare repo 形状作废 |
 | [0011](0011-desktop-product-and-autonomous-runtime.md) | Amended，已实现 | 桌面是核心产品、原子能力、AG-UI 标准事件加扩展、host-native 仍有效；执行底座由 0012 修订，「一份 Run 完成完整委托」由 2026-09-13 的 Session 模型取代 |
-| [0012](0012-own-suiming-harness.md) | Accepted，已实现 | 自建唯一的 SuimingHarness、只依赖 pi-ai 仍有效；Run / Task / Attempt 与同 Attempt 恢复由 Session / Task 取代 |
+| [0012](0012-own-suiming-harness.md) | Superseded by [0043](0043-pi-durable.md) | 保留自建执行内核当时的判断与背景 |
 | [0013](0013-cli-init-and-update.md) | Accepted | CLI 用 init 开工作品、update 维护接入；保留作者模型配置，初始化失败撤回补写文件 |
 | [0014](0014-runtime-read-write-and-collection-boundaries.md) | Accepted | 文件与领域查询共用角色读范围；按顺序组成不重叠的并行组；受控写入互斥；GC 复用实体版本验证扫描仍有效 |
 | [0015](0015-desktop-send-rejection.md) | Accepted | 首次发送明确被模型预检拒绝时退回草稿；结果不明与确认重试仍保留原命令 ID |
@@ -45,5 +45,7 @@ ADR 记录重要架构选择在当时的背景、理由和后果。当前规范�
 | [0039](0039-slash-commands-by-need.md) | Accepted | 协作模式收成讨论开关（工具面保证只读）；`/` 命令管这段对话怎么跑：`/目标`、`/讨论`、`/模型`，新对话与提交走按钮，删自定义命令 |
 | [0040](0040-electron-security-upgrade-validation.md) | Accepted | Electron 安全升级核对组合依赖、真实二进制与 ASAR 安装包；不以独立 PR 的 CI 代替桌面及替换安装验收 |
 | [0041](0041-zod-agui-dependency-alignment.md) | Accepted | Zod 与 AG-UI、shadcn 协同升级；只对已核对版本保留定向覆盖，按上游依赖修复和组合验收删除 |
+| [0042](0042-author-led-revision.md) | Amended by [0043](0043-pi-durable.md) | 以读者体验和作者决定组织改稿。执行选择由 0043 更新 |
+| [0043](0043-pi-durable.md) | Accepted | Pi Durable 独占模型、工具、子对话与恢复，Suiming 负责作品语义、权限和界面投影 |
 
 2026-09-13 起的几项大改没有单独立 ADR：Session 取代 Conversation / Run / Attempt、去掉 per-session worktree、去掉预算、evidence 改为从 Canon 历史派生、删除 Cloud 执行与 TUI。决定与理由见 [Harness 设计](../harness-design.md)第 2、10、15、16 节与 [派生状态设计](../derived-evidence-design.md)。

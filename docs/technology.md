@@ -2,14 +2,14 @@
 
 本文记录已确认的技术选择及其边界。技术服务产品目标，不定义 Story Language；框架发生变化时，Story Artifact、领域 API 和 Eval 语义应保持稳定。
 
-桌面产品由自有 Runtime / SuimingHarness + pi-ai 支撑：执行方向见 [ADR-0012](adr/0012-own-suiming-harness.md)与 [Harness 设计](harness-design.md)，桌面目标见 [ADR-0011](adr/0011-desktop-product-and-autonomous-runtime.md)，完成度见[当前状态](current-status.md)。
+桌面与 CLI 复用 Runtime，执行选择见 [ADR-0043](adr/0043-pi-durable.md)，桌面目标见 [ADR-0011](adr/0011-desktop-product-and-autonomous-runtime.md)。
 
 ## 1. 技术选择
 
 | 层 | 技术 | 用途 |
 | --- | --- | --- |
 | Runtime | Node.js 24；Electron 内置 Node 需实测兼容 | 桌面与 CLI 共享 TypeScript Runtime；桌面在主进程内运行 |
-| Language | TypeScript 6，strict | 全部业务代码与协议 |
+| Language | TypeScript 7，strict | 业务代码、协议、项目引用和测试类型检查。工作台 ESLint 使用 Babel 的 TypeScript / JSX 解析器，类型检查统一交给 tsc |
 | Schema | TypeBox 1.x | Story Language、能力输入输出和 HTTP schema |
 | Monorepo | npm 11 Workspaces | 少量 app/package 的直接管理；暂不引入 Turborepo/Nx |
 | 工作台前端 | React 19 + Vite + TanStack Query + shadcn/ui + Streamdown（Markdown 渲染，含流式）+ CodeMirror 6（源码编辑与 merge 比较） | 桌面首先实现，后续 Cloud Web 复用作品编辑与复杂视图；正文、设计文档与 Agent 消息共用一条 Markdown 管线 |
@@ -19,10 +19,10 @@
 | CLI | Commander + TypeBox-derived JSON schema | `suim` executable、host-agent commands、headless automation |
 | Host integrations | Codex / Claude Code / Grok 原生 instructions、Skills 与 `suim --json` | 在现有 coding-agent 产品中直接创作同一个 Local Project |
 | Local Canon | 作品目录的 git 仓（isomorphic-git）| `refs/suiming/canon` 是权威：revision = commit，快照 = tree，history = 祖先链 |
-| Local Store | SQLite（Node `node:sqlite`）+ content-addressed object directory | **只有执行数据**：Session / Task、inbox、持久事件、命令回执、执行对象、部署登记与同步状态 |
+| Local Store | SQLite（Node `node:sqlite`） | Pi 持久对话与 Local 登记、事件分库保存 |
 | 界面事件 | AG-UI 标准事件 + 类型化 Suiming 扩展；已替换旧事件词汇 | 一份持久事件契约，经进程内 subscription 与桌面 IPC 消费；不长期双写两套协议 |
 | Model | `@earendil-works/pi-ai` | 多 provider 调用、tool calling、structured output 与 streaming |
-| Agent Harness | Suiming 自行实现，参考 pi-agent-core 逻辑 | 唯一模型 / 工具循环、持久动作、交接、控制与恢复；pi-agent-core 依赖已删除，没有预算，有每轮用量检查点（[Harness 设计](harness-design.md)第 10 节） |
+| Agent Harness | `@earendil-works/pi-durable` | 唯一的模型与工具循环、子对话、请求投递、取消、重试和压缩 |
 | Telemetry | OpenTelemetry；Langfuse 可选 | 模型与工具 trace、成本、延迟和辅助评分 |
 | Test | Node.js test runner + `tsx`；Playwright 驱动真实 Electron | 领域与恢复测试、桌面 E2E 与真实创作验收 |
 | Quality | Biome + TypeScript | 格式、lint 与类型检查 |
@@ -53,7 +53,9 @@ renderer 用 `@ag-ui/client` 管理对外消息（`apps/workbench/src/desktop-ag
 
 Electron 是核心作者应用；`apps/desktop` 承载主进程 / preload，`apps/workbench` 承载首先用于桌面的共享 React 工作台。Runtime、Local Store、凭据与 session owner 位于主进程，renderer 经受限 typed IPC 调用同一命令目录；不建立 localhost server，不把 Node Runtime 放进 renderer。CPU 密集的纯计算可移出主线程，不复制运行状态机。
 
-执行用自有 SuimingHarness，pi-ai 只提供模型协议（为什么自建见 [Harness 设计](harness-design.md)第 1 节）。自有 Harness 的可靠性通过本项目故障注入与实际运行验收，不从可修改性推导更优质量或更低成本。Agent 拿到的是受限文件工具，没有通用 bash 工具（[系统架构](architecture.md) 6.2）。
+执行内核采用 Pi Durable。Pi Durable、pi-ai、pi-telemetry 和 chord 同步锁版本。角色、创作工具、讨论权限、用量可见性和作品事务由 Runtime 提供。升级要检查 SQLite 存储、取消、跨进程接续和真实模型用例。详见 [Harness 设计](harness-design.md)。
+
+仓库使用单一 TypeScript 7.1.2 编译器。设计系统 lint 通过 `@babel/eslint-parser` 解析 TS / JSX，不加载第二份 TypeScript。AG-UI 1.0.8 依赖 RxJS 7.8.1，应用保持同版以共享 Observable 类型。
 
 重载 renderer、关窗与退出时 turn 怎么收尾见 [Harness 设计](harness-design.md)第 11 节。打包须验证 Electron 内置 Node、`node:sqlite`、中文输入、长文本和退出恢复；先验收 macOS，再按平台实际验证声明支持。安装、升级、备份与导出属于产品交付，不能以开发服务器能打开代替。
 
@@ -75,7 +77,7 @@ host-native 模式使用 Codex / Claude Code / Grok 已配置的模型、凭据�
 
 ### Local SQLite 与 Open Story Directory
 
-本地产品使用 Node.js 自带的 `node:sqlite`，避免要求用户安装 PostgreSQL、Docker 或 Cloud account。SQLite 只保存执行数据与部署登记——Session、Task、inbox、持久事件、命令回执；作品版本在作品目录的 git 仓里；大型或二进制字节进入 `.suiming` 下按内容寻址的 object directory。作品的事务与 baseRevision 语义由 git Canon 承担（`CanonStore` 契约，`change_set_stale` 拒绝陈旧基线）；SQLite 这边只对执行数据做版本检查，保留本机进程锁并以每次领取的 ownerId 拒绝旧 owner 写入，不模拟分布式 Worker 服务。
+本地使用 Node 自带的 `node:sqlite`。每个对话独占一份 Pi Durable 数据库。另一份 Local 数据库处理对话查找、工作台事件和单写协调。删除会话不影响已采用的版本。
 
 Open Story Directory 是 Local Project 的 checkout，也是 repository-native integrations 的目录格式。外部工具可以直接修改它，Runtime 通过确定性扫描和内容 hash 计算 status / diff，经 Checker 后在内部生成 ChangeSet；外部工具不提交 ChangeSet schema。更新多文件 checkout 时使用 journal + 临时文件 + atomic rename，并在下次启动时恢复；SQLite transaction 与文件系统无法假装成一个跨介质事务。
 
@@ -91,7 +93,7 @@ Suiming 直接使用 OpenTelemetry 埋点，现有 pi-telemetry 显式 Telemetry
 
 Langfuse 是可选的 OpenTelemetry 后端，用于查看调用树、经数据策略允许的 Prompt 与响应、延迟、token、缓存、成本、错误和辅助 score。它帮助我们避免自建通用 trace UI，但可关闭、替换或自托管，故障不能影响创作和任务恢复。CLI 退出时调用有界 shutdown，由 SDK 导出已结束的 span 并关闭 provider，不再叠加两次等待；桌面主进程在 5 秒的退出窗口内为保存和观测收尾分配时间。执行存储保留恢复所需消息、准确调用绑定与 Context 引用、动作结果、权威用量和 trace 关联；数据归属见 Harness 设计。trace 可丢失，不能作为这些数据的唯一保存位置。
 
-桌面主进程 → Workspace → Controller → Harness → Gateway 全程接了观测。开发时从仓库根目录运行 `npm run dev:desktop`，启动脚本加载根 `.env`，已有进程环境优先；直接运行 Electron 需由启动环境提供配置。Langfuse keys 只留在主进程。OTLP 发送 v4 header，并向子 observation 传播 session、turn / Task 与 project 的可筛选关联字段。Review 归属父 Task；模型、工具与阶段提交 Checker 分别记录。缓存 token 按互斥分类上报，费用使用实际消息用量中的金额。默认不采集 prompt / 正文，通用异常仅记录类型；导出沿用 OTLP 默认超时与重试，退出等待单独有界；失败批次用脱敏原因、数量、耗时和 span / trace ID 定位，不记录异常原文或响应正文，不影响领域结果。验收见[Langfuse 检查与修复](validation/2026-09-11-langfuse-audit.md)。
+桌面主进程 → Workspace → Controller → Pi Durable → Gateway 全程接了观测。开发时从仓库根目录运行 `npm run dev:desktop`，启动脚本加载根 `.env`，已有进程环境优先；直接运行 Electron 需由启动环境提供配置。Langfuse keys 只留在主进程。OTLP 发送 v4 header，并向子 observation 传播 session、turn / Task 与 project 的可筛选关联字段。Review 归属父 Task；模型、工具与阶段提交 Checker 分别记录。缓存 token 按互斥分类上报，费用使用实际消息用量中的金额。默认不采集 prompt / 正文，通用异常仅记录类型；导出沿用 OTLP 默认超时与重试，退出等待单独有界；失败批次用脱敏原因、数量、耗时和 span / trace ID 定位，不记录异常原文或响应正文，不影响领域结果。验收见[Langfuse 检查与修复](validation/2026-09-11-langfuse-audit.md)。
 
 Langfuse 的 Prompt、Dataset、Experiment 和 Score 不作为 Suiming 真源。故事专属 Eval 需要绑定完整 ProjectRevision、Context、候选、随机重复、paired blind result、作者修改和发布反馈，由 Suiming 保存；需要观察时可以把其 score 副本发送给 Langfuse。完整 Prompt、provider payload 和 stream event 不默认长期复制进 Local SQLite。
 
@@ -104,9 +106,9 @@ Langfuse 的 Prompt、Dataset、Experiment 和 Score 不作为 Suiming 真源。
 - `Model Gateway` 是 Suiming 的应用模块，负责模型选择、凭据、调用记录和失败分类；
 - 每类模型任务显式选择稳定的 `modelProfileId`；静态配置把 profile 映射到 pi `Model`、provider-specific 参数与凭据引用，不建立自动 Router 或模型配置数据库；
 - profile 是 `main`（对话用的根 Agent）、`reviewer`、`writer`、`source-reader`、`source-extractor` 与 `judge`（`model/config.ts` 的 `MODEL_PROFILE_IDS`）。只有 `main` 必须配置，其余省略时跟随这次对话的模型（作者没在输入框另选时就是 `main`；`rank` 这类不在对话里的调用用 `main`）；各 profile 可指向不同模型，也可共享同一 provider 和凭据；Langfuse 不是模型调用前置条件；
-- Model Gateway 直接使用 pi 的 `Model`、`Context`、stream event 和 provider-specific options；不重新定义平行的 provider message、tool 声明或 stream event；工具 execute、动作效果与持久结果是 Suiming 的应用契约；
-- 每个 turn 冻结解析后的 provider、model、参数与工具声明（[Harness 设计](harness-design.md)第 4 节），每次模型调用从消息列表和受控工具结果构造临时 pi `Context`；只持久化恢复、计费和 Eval 所需的结果或引用，详细 trace 通过 OpenTelemetry 输出；pi Context 不是会话、任务或作品真源；
-- 工具与结果通过现有 schema、Checker 和 tool contract 校验，错误作为工具反馈供模型修正；不靠强制类型转换掩盖无效输出，也不固定只允许一次修复。恢复需要的原始消息、结果与 Context 引用先持久化；transport error 与语义错误分别处理，不能透明换模型或重复已确认副作用；
+- Model Gateway 直接使用 pi-ai 的 `Model`、`Context` 和流式调用。Pi Durable 负责消息、工具声明的编排和执行。Suiming 提供角色、作品能力、参数校验和诊断。
+- 模型选择在 turn 边界确认。每次新输入按当前角色和讨论权限安装扩展。每次模型调用由 Pi 组装上下文，模型调用和压缩使用同一网关。原始消息、交付和用量留在 Pi，详细观测通过 OpenTelemetry 输出。
+- 工具参数与结果由 schema、Checker 和 tool contract 校验。模型可以按错误反馈修正，不能因调用出错而透明换模型或重复已确认的作品写入。
 - 高杠杆任务使用 provider-specific `stream` / `complete` 参数；`streamSimple` / `completeSimple` 只用于确认不需要原生差异的调用；
 - 长期上下文不靠 pi 的跨 provider thinking 转换交接，耐久的结论写回作品（不变量 8）。换模型只发生在 turn 边界，Session 的消息列表照常接着用，其中的 thinking 块由 pi-ai 按目标 provider 转换（[Harness 设计](harness-design.md)第 4 节）；
 - 原始 provider payload、response id、usage、stop reason、thinking/tool 事件和错误进入可追溯 trace，但不进入 Story Canon。
@@ -161,13 +163,11 @@ maxTokens = 32768
 
 | 技术 | 暂不采用的原因 | 重新评估条件 |
 | --- | --- | --- |
-| TypeScript 7（原生编译器） | 2026-10-07 评估：在本仓上 0 错误、182 个 JS 产物逐字节相同，`npm run check` 22.6 s → 13.5 s，只省约 10 s。7.0 没有编程接口，工作台设计系统检查用的 `@typescript-eslint/parser` 只支持到 6.0，要靠官方的两版并存（`@typescript/native` 指向 7、`typescript` 别名到 `@typescript/typescript6`）——实测不冲突，但多一个过渡状态，编辑器与命令行也不是同一个版本。同日查的主流：VS Code、typescript-eslint 自己两版并存，Electron、pi 只装 7；Playwright、Vite、Next.js、Vue、Angular、Astro、TanStack Query 与两家模型 SDK 仍在 6.0 | TypeScript 7.1 正式版（计划 2026-11-24，带稳定的编程接口）发布、typescript-eslint 也发布了支持 7.1 的版本，就直接换成只装一份 7；检查速度先成了瓶颈、或 typescript-eslint 迟迟不跟，就用并存方案 |
 | Redis / BullMQ | 增加一致性与运维边界；本地没有分布式任务队列需求 | 远程执行成为真实需求且任务领取出现可测瓶颈 |
 | Tauri | Runtime 是 Node，Tauri 需要把它做成 sidecar 并经 IPC / HTTP 通信，把 Electron 主进程能直接消掉的进程边界加回来 | Runtime 不再依赖 Node，或 Electron 体积成为分发的实证障碍 |
 | Obsidian 插件 | 最快能用，但产品会绑在别人的平台、插件模型和私有状态上，与拒绝 fork coding agent 的理由相同 | 不重新评估；把目录当 vault 打开阅读不在此限 |
 | ClickHouse | 适合海量 trace 分析，不适合 Story Canon | 官方云观测量超出 Langfuse/托管后端能力 |
-| LangGraph / Temporal | 显式任务结构由同一 SuimingHarness 承载，不新增通用工作流执行器 | 当前执行方向已确定，不建设替代内核 |
-| pi-agent-core Harness / Codex App Server / 完整 Agent framework | 已确定参考逻辑自行实现 SuimingHarness，不依赖或移植其他内核（[Harness 设计](harness-design.md)第 1 节） | 不作为当前设计的替代路径 |
+| LangGraph / Temporal / 其他 Agent 内核 | Pi Durable 已覆盖通用执行职责 | 新增引擎会分裂执行与恢复语义 |
 | TUI（曾有的 `apps/tui`，基于 `@earendil-works/pi-tui`） | 2026-09-13 删除：它是一千行的开发者控制台，产品是桌面，把 Run / Attempt 的词汇改到 Session 等于重写一遍 | 不重新评估 |
 | CopilotKit / A2UI / TanStack AI | 已选 AG-UI 与它的官方客户端，不需要额外 agent loop、通用生成 UI 平台或自带运行时的 React 层；TanStack AI 2026-10-05 换掉，理由见上文 | 出现现有组件与领域工具无法表达的真实交互 |
 | 通用的工具 / 中断组件工厂（TanStack AI 的 `/ui`、CopilotKit 的生成 UI 这一类） | Runtime 不发标准 `TOOL_CALL_*`，工具动作投影成 `suiming.action`，两者并存即双协议投影；这类工厂要为每个工具名注册组件，未注册的调用在转录里消失，而工具有 18 个以上，也与 workbench-v7 的一致性验收冲突 | **已裁决：attach 不补成双向。**决策卡的问答往返走普通消息——模型在文本里问、停下，作者的回答是 inbox 的下一条——与 attach 无关，attach 保持只读，不变量 10 不动。因此也不需要 AG-UI 的 interrupt 往返通道，自建卡片即可。剩下的唯一缺口是 `validateProductEvent` 的 CUSTOM 白名单要放行一个新事件名 |
@@ -184,8 +184,8 @@ maxTokens = 32768
 桌面是核心本地发行物；host integrations 由 host 调用同一个 `suim`。本地作品能力不依赖 Cloud：
 
 ```text
-Electron renderer → typed IPC → 主进程 Runtime → git Canon + SQLite / 对象目录
-                                      ├→ SuimingHarness → pi-ai → model provider
+Electron renderer → typed IPC → 主进程 Runtime → git Canon + Pi SQLite + 本地登记与事件
+                                      ├→ Pi Durable → pi-ai → model provider
 suim CLI      → 同一 Runtime           └→ 本地作品目录
 Codex / Claude Code / Grok → checkout + suim 领域命令
 ```

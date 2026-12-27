@@ -114,6 +114,8 @@ my-book/
 
 需要 Node.js 24 以上与 git。桌面端目前只在 macOS 上验证过，其他平台未验证。
 
+**已有作品先做[完整冷备份](docs/repository-recovery.md#完整备份与迁移)。** 当前版使用 Pi Durable 和 Local v7。它会保留旧执行库并提示版本不兼容。若只继续作品，可在另一份完整副本中移出旧 `.suiming`，保留 `.git` 和手稿，再重新打开。旧对话用原版本查看。
+
 ### 桌面工作台
 
 ```sh
@@ -229,7 +231,7 @@ apps/
 
 packages/
   story/     Story Language、Story Core、Checker（不依赖网络、数据库与模型）
-  runtime/   作品存储、SuimingHarness（Agent loop 与恢复）、事件、模型网关、本地服务
+  runtime/   作品存储、Pi Durable（唯一执行内核）、创作工具、事件、模型网关、本地服务
   sdk/       命令目录、领域 schema 与事件信封
 
 integrations/    Codex / Claude Code / Grok 的薄接入（Skill 与入口说明）
