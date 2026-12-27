@@ -246,6 +246,13 @@ export class LocalWorkspace implements LocalCommandClient {
 	activeSessionIds(): string[] {
 		return this.#sessions?.activeSessionIds() ?? [];
 	}
+	/** Pi 结束生成后还要保存对账与终止事件。切换作品、删除对话和停止回执都要等本地写者收尾。 */
+	async #sessionState(only?: string) {
+		const state = await this.project.loadExecutionEntities(only);
+		const active = this.activeSessionIds();
+		for (const session of state.sessions) if (active.includes(session.id)) session.status = "running";
+		return state;
+	}
 	async shutdown(): Promise<void> {
 		this.#unsubscribeExecution?.();
 		this.#unsubscribeExecution = undefined;
@@ -281,7 +288,7 @@ export class LocalWorkspace implements LocalCommandClient {
 		if (!command.startsWith("models.")) await project.refreshHead();
 		switch (command) {
 			case "session.list":
-				return { projectId: project.projectId, sessions: sessionSummaries(await project.loadExecutionEntities()) };
+				return { projectId: project.projectId, sessions: sessionSummaries(await this.#sessionState()) };
 			case "workspace.files":
 				return {
 					projectId: project.projectId,
@@ -558,7 +565,7 @@ export class LocalWorkspace implements LocalCommandClient {
 					await this.#sessions.waitForIdle({ timeoutMs: CANCEL_SETTLE_TIMEOUT_MS });
 				}
 				this.#changed();
-				const settled = (await project.loadExecutionEntities(args.sessionId)).sessions.find(
+				const settled = (await this.#sessionState(args.sessionId)).sessions.find(
 					(item) => item.id === args.sessionId,
 				);
 				if (!settled) throw new ArtifactError("session_not_found", args.sessionId);

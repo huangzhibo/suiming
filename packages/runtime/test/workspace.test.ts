@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { createModels, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
+import { Projection } from "../src/durable/projection.js";
 import {
 	composeReviewFile,
 	JsonFileCredentialStore,
@@ -82,6 +83,36 @@ async function untilIdle(workspace: LocalWorkspace): Promise<void> {
 	}
 	assert.fail("turn 没有结束");
 }
+
+test("Pi 已停止生成但还在写本轮对账时，工作台不会提前允许切换作品", async (t) =>
+	fixture(async (project) => {
+		const { gateway } = fauxGateway([reply("完成")]);
+		const workspace = new LocalWorkspace(project, async () => gateway);
+		const writing = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		const summary = Projection.prototype.summary;
+		t.mock.method(
+			Projection.prototype,
+			"summary",
+			async function (this: Projection, ...args: Parameters<typeof summary>) {
+				writing.resolve();
+				await release.promise;
+				await summary.apply(this, args);
+			},
+		);
+		try {
+			const { sessionId } = await workspace.invoke("session.send", { commandId: "finish-summary", text: "讨论" });
+			await writing.promise;
+			assert.deepEqual(workspace.activeSessionIds(), [sessionId]);
+			assert.equal((await workspace.invoke("session.list", {})).sessions[0]?.status, "running");
+			release.resolve();
+			await untilIdle(workspace);
+			assert.equal((await workspace.invoke("session.list", {})).sessions[0]?.status, "idle");
+		} finally {
+			release.resolve();
+			await workspace.shutdown();
+		}
+	}));
 
 test("执行查询独立于作品文件有效性，并保留上一轮失败的结构化原因", async () =>
 	fixture(async (project, root) => {
