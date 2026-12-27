@@ -38,7 +38,10 @@ async function vectorCache(projectId: string): Promise<DatabaseSync | undefined>
 		await mkdir(dir, { recursive: true, mode: 0o700 });
 		const { DatabaseSync } = await import("node:sqlite");
 		db = new DatabaseSync(join(dir, `${sha256Hex(projectId)}.sqlite`));
-		db.exec("CREATE TABLE IF NOT EXISTS vectors (id TEXT PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID");
+		// 每行约 2 KiB。普通表让 BLOB 留在数据页，主键索引只带键和行号。
+		// 新库以较大页面减少空洞，旧库沿用原布局。映射只影响此连接的读取，仍逐行核对校验值。
+		db.exec("PRAGMA page_size = 16384; PRAGMA mmap_size = 67108864");
+		db.exec("CREATE TABLE IF NOT EXISTS vectors (id TEXT PRIMARY KEY, value BLOB NOT NULL)");
 		return db;
 	} catch {
 		db?.close();

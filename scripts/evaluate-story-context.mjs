@@ -97,9 +97,8 @@ async function verifyCache() {
 	assert.ok(Buffer.from(fresh.buffer).equals(Buffer.from(fromFull.buffer)), "同一段原文的向量受批内其他文字影响");
 	const [cached] = await embed.encode([visible], "passage");
 	assert.deepEqual(cached, fresh);
-	const db = new DatabaseSync(join(home, ".suiming", "cache", "passages", `${sha256Hex(id)}.sqlite`), {
-		readOnly: false,
-	});
+	const path = join(home, ".suiming", "cache", "passages", `${sha256Hex(id)}.sqlite`);
+	const db = new DatabaseSync(path);
 	try {
 		assert.equal(db.prepare("SELECT count(*) AS n FROM vectors").get().n, 2);
 		db.exec("UPDATE vectors SET value=zeroblob(length(value))");
@@ -108,6 +107,16 @@ async function verifyCache() {
 	}
 	const [repaired] = await embed.encode([visible], "passage");
 	assert.ok(Buffer.from(fresh.buffer).equals(Buffer.from(repaired.buffer)), "损坏的向量未重算");
+	const checked = new DatabaseSync(path, { readOnly: true });
+	try {
+		const { n } = checked.prepare("SELECT count(*) AS n FROM vectors WHERE value != zeroblob(length(value))").get();
+		assert.equal(n, 1, "只修复这次可见的缓存行，不能读入或重建隐藏片段");
+	} finally {
+		checked.close();
+	}
+	await rm(path);
+	const [rebuilt] = await embed.encode([visible], "passage");
+	assert.deepEqual(rebuilt, fresh, "清空本机索引不改变同一段的向量");
 }
 
 // 将一次修改限制在最后一章。只变更内存中的候选，记录已热的书增量回查耗时。
