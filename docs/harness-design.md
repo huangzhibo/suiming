@@ -30,7 +30,7 @@ Suiming 自建 harness 只有一个理由：做一个**对 Open Story Package �
 
 没有 worktree 的三个后果，改这一带时都会撞上：
 
-- 作者未提交的修改会随 Agent 的 `commit` 一起进版本。这是「一份候选」的定义，不是 bug；闸不在提交范围上，而在可见性上：`commit` 结果的 `committed` 如实列出这次进版本的每个文件，工具描述要求模型在回复里点名不是自己改的那些。
+- Agent 的 `commit` 默认只采用这段对话及子任务实际写过、写前与版本一致、写后仍未变的文件。作者的其他草稿留在原处。带手改的文件可重读后按授权点名采用，或用 `preview_change` 只改其中一段。结果按锁内实际差异列出已采用和余下的路径。
 - `commit` 结果里的 `ignored` 包含作品目录里所有仓库辅助文件（`.gitattributes`、`AGENTS.md`、`scripts/` …），与 `suim diff` 的 `ignored` 是同一份，不为了「干净」加白名单。
 - 同一 Project 同时只能有一个 `running` session（第 3 节），并行会互相覆盖。
 
@@ -59,6 +59,8 @@ Session 只有两个状态：
 Agent 直接在作品 checkout 里读写，没有自己的目录；作者在两个 turn 之间改过、提交过什么，Agent 下一步 `read` 到的就是什么。**一个 Project 同时只有一个 `running` session**：前一个停下之前，另一个 session 开 turn 直接被拒绝（`session_running`），同一个 session 再说一句则排进它的 inbox（`local-session-controller.test.ts`「一句话开一个 turn；同一作品同时只跑一个」）。进程内由 `LocalSessionController` 先拦；桌面与 CLI 两个进程各自的内存状态看不到对方，由 SQLite 写事务在落 running 时查一遍别的 running session，持有进程已经不在的是崩溃遗留、不拦（`local-project-regressions`「同一作品同时只有一个 running session，跨进程也一样…」，2026-10-04 补；此前两个进程会在同一份 checkout 上互相覆盖）。
 
 **作者消息走持久 inbox**（`session_inbox`，第一条消息也走它）。只有根 loop 在 `ready` 阶段取走，取到第几条记在 `SessionRecord.inboxSequence` 上，不另存「已消费」标记；模型停下时 inbox 里已有新消息，就在同一个 turn 里接着跑，turn 结束后才来的消息由 `LocalSessionController` 开下一个 turn。`session.send` 按 commandId 幂等：重发只拿回原回执，不会再开一个什么都不做的 turn；幂等指纹包含 `model`，同一 commandId 换了模型是 `command_conflict`。
+
+`session.send` 的命令号绑定原始消息、会话目标、讨论选项和模型选择。SQLite 在同一事务中核对命令，必要时创建 Session，保存本次设置、inbox 与回执。重发取回原结果，不重复投递，不重开已关闭的目标。命令号相同但输入不同会报错。已删除会话的旧命令也不能凭重试创建新对话。
 
 **turn 结束**：模型一次响应里没有工具调用，turn 就结束（Codex / Claude Code 语义）。没有 `finish`，没有「交付协议」，没有三次催交。结束前系统发一条对账事件（ACTIVITY_SNAPSHOT `suiming.turn`），纯算术，只进事件不进 prompt：
 
@@ -131,8 +133,9 @@ ModelCall 的状态是 `prepared → effect_pending → received | failed`，从
 
 **留下的三样**，各有与崩溃无关的用处：
 
-- 文件写入前后的 hash：同一次执行里，准备写入时的内容与落盘前一刻的不一致就报 `file_write_conflict`，交给模型重读再改，作者与 Agent 同时改一个文件靠它发现。不再持久化的只是 journal。
-- 提交回执：写在作品提交的 trailer 里（`Suiming-Command-Id` / `Suiming-Fingerprint`），与提交是同一个 git 提交。被打断的 `commit` 由 `interrupted` 钩子按它告诉模型提交成了哪个版本，模型不用再提交一次，也不会以为没存上。钩子只读回执、不碰作品目录：作者可能在两轮之间又改了那些文件，那是新的候选（2026-10-07 之前它还按「父版本 → 这个版本」重写一遍作品目录，作者改过就整轮 `checkout_write_conflict`、每轮卡在同一处，改回原样的则被悄悄盖掉）。
+- 文件写入前后的 hash 用于发现并发修改。单个文件工具写前核对一次，碰到 `file_write_conflict` 就重读。跨轮只在 checkpoint 留下提交范围所需的首写前与末写后摘要，不保存每次文件动作的重放日志。
+- 提交回执：写在作品提交的 trailer 里（`Suiming-Command-Id` / `Suiming-Fingerprint`），与提交是同一个 git 提交。被打断的 `commit` 与 `adopt_change` 由 `interrupted` 钩子按它告诉模型提交成了哪个版本，模型不用再提交一次，也不会以为没存上。钩子只读回执、不碰作品目录：作者可能在两轮之间又改了那些文件，那是新的候选（2026-10-07 之前它还按「父版本 → 这个版本」重写一遍作品目录，作者改过就整轮 `checkout_write_conflict`、每轮卡在同一处，改回原样的则被悄悄盖掉）。查找沿 Canon 祖先链进行，旧回执也有效。历史列表与回执查询共用一份按 Canon 指针缓存的提交信息。每次查询先读指针，本实例推进时追加条目，发现其他实例推进则从 Git 重读。
+- 需要向目录写回的作品操作另有一份短期写回记录。先准备变化文件并核对旧内容，再推进 Canon。恢复时指针仍在原版本就撤掉准备内容，已推进则只补写仍与原文一致的文件。停机期间的修改保留为工作稿。普通 `commitCheckout` 不回写目录。
 - 子 Task 的 `key`（父动作 id）：`resume_task` 按它找回子任务；`suim rank` 也按 key 复用已完成的轮次。
 
 **子任务续做是模型的动作。**委派或审稿被打断时，父动作的结果里是子任务的 id、标题、做了几次模型调用，以及「要接着做就调用 `resume_task`」。`resume_task({ taskId })` 从父 loop 的 checkpoint 读出当初那次委派的参数，用同一个动作 id 再执行那个工具：`executeTask` 按 key 找到子 Task，从它自己的 checkpoint 接着跑，已完成的直接交回保存的结果，不新建子任务。参数不让模型转抄。能不能并行沿用原工具的判定，一起被打断的几个读原文或分段抽取的子任务可以在一次回复里同时续；同一次回复里把同一个子任务续两次，第二次是 `task_running` 的工具错误。续跑沿用子任务当初冻结的模型，它用不了了（模型目录变了、凭据删了）就以 `task_model_unavailable` 交回模型、由它重新委派，不掀掉整轮。这与 Claude Code 用 SendMessage 带着原上下文续一个子代理是同一个形状。
@@ -143,7 +146,7 @@ ModelCall 的状态是 `prepared → effect_pending → received | failed`，从
 
 **流式消息也要收尾。**执行状态结束与尚未闭合的 `TEXT_MESSAGE_END` 在同一个持久事务确认，消息先结束，再结束子任务或 turn；子任务收尾只关闭自己的消息。强杀留下的半截文字保留在对话历史中，不代表完整回复。旧日志的 attach 快照按运行边界判断哪些消息仍在输出，不把已结束轮次的残片重新开流。只读打开活跃作品不生成空恢复回执，避免 owner 真正退出后被同版本的旧回执挡住。验收同时看执行状态、客户端完整回复及重载后的连接状态，不能只看后台 idle 或无渲染异常。
 
-**`commit` 工具就是 `commitCheckout` 加 commandId receipt。**作者的「提交」按钮、host agent 的 `suim commit`、Agent 的 `commit` 走同一条路：扫 checkout diff → ChangeSet → Checker → 推进 `refs/suiming/canon`。Agent 只多一个回执。提交没有合并步骤；作者与 Agent 改同一文件时，冲突在动作发生的当下解决，见[系统架构](architecture.md) 4.3。
+**采用范围由作品接口解释。** `commitCheckout` 用实际选择的工作稿与已采用版构造 ChangeSet。作者可提交整份目录或核对过的文件，Agent 默认按写入记录，host 的 `suim commit --path` 可按文件。`previewChange` 在内存里检查一项提案，`adoptChange` 在作品锁内重建并检查选中的改动，再一次推进 Canon。工具只保存调用和结果，恢复对话时可以通过原动作引用找回提案。[系统架构](architecture.md) 4.3 与 [ADR-0042](adr/0042-author-led-revision.md) 说明依据。
 
 ## 6. 工具面
 
@@ -151,16 +154,18 @@ ModelCall 的状态是 `prepared → effect_pending → received | failed`，从
 
 | 能力 | 工具 | 可重读 | 说明 |
 | --- | --- | --- | --- |
-| 读取作品 | `read` `list` `search` `impact` `frame` `design_context` `write_context` `project_status` | 是 | `read` 对文本按行分页（默认 2000 行），非 UTF-8 文件只确认当前版本与大小；超过 10 KB 的读取结果过了边界在请求里折成头尾（第 7 节）。`list` 列一层目录，`.git` / `.suiming`、host 接入目录、symlink 与读范围之外的文件不列；没有 shell 时，找审稿、资料、正文的准确路径只能靠它。`design_context` 与 `write_context` 一样把方法与依据成对交付：设计方法、按这部作品已有正文算的设计容量（正文与 Design 的字数比）与给定 Beat 前后的 Design，host 的 `context compile design` 带同一份（2026-10-19 补回旧 suim-design 的方法，见[旧 Skill 对照](validation/2026-10-19-old-skills-audit/README.md)）。`impact` 按 `refs` 与 `refs.beat` 召回改一个对象之前可能受影响的 Beat 与文件，只召回、不判断语义，与 `suim design impact` 是同一个 `storyImpact`。下游沿 `refs.beat` 层层传递，但对紧挨着的上一节的依赖只算一跳、不往后传；改的是 Beat 时，紧接着的下一节不论有没有声明都在其中。相邻由顺序表达，而 Agent 抽出的作品常常每节都连上一节：2026-10-04 量过，示例三国改前半本任何一节，原来的闭包召回后文的 87%，斗破前 120 章是 94%，等于没召回 |
+| 读取作品 | `read` `read_version` `list` `search` `impact` `frame` `design_context` `write_context` `project_status` | 是 | `read` 对文本按行分页（默认 2000 行），非 UTF-8 文件只确认当前版本与大小；超过 10 KB 的读取结果过了边界在请求里折成头尾（第 7 节）。`list` 列一层目录，`.git` / `.suiming`、host 接入目录、symlink 与读范围之外的文件不列；没有 shell 时，找审稿、资料、正文的准确路径只能靠它。`design_context` 与 `write_context` 一样把方法与依据成对交付：设计方法、按这部作品已有正文算的设计容量（正文与 Design 的字数比）与给定 Beat 前后的 Design，host 的 `context compile design` 带同一份（2026-10-19 补回旧 suim-design 的方法，见[旧 Skill 对照](validation/2026-10-19-old-skills-audit/README.md)）。`impact` 按 `refs` 与 `refs.beat` 召回改一个对象之前可能受影响的 Beat 与文件，只召回、不判断语义，与 `suim design impact` 是同一个 `storyImpact`。下游沿 `refs.beat` 层层传递，但对紧挨着的上一节的依赖只算一跳、不往后传；改的是 Beat 时，紧接着的下一节不论有没有声明都在其中。相邻由顺序表达，而 Agent 抽出的作品常常每节都连上一节：2026-10-04 量过，示例三国改前半本任何一节，原来的闭包召回后文的 87%，斗破前 120 章是 94%，等于没召回 |
 | 修改候选 | `write` `edit` `copy` `move` `delete` | 否 | 可写范围是整个 checkout（`.git` / `.suiming` 与 host 接入目录除外，见下）；Story 根之外的文件是 repository-auxiliary，永远不进版本，`commit` 结果点名跳过的文件。各工具的来由见表后 |
-| 检查与提交 | `check` `commit` | 是 / 否 | Checker 在 `commit` 处把关不变，StoryText 完整性与 exact 片段也在这道 Checker 里；`check` 与 `write` / `edit` 的 `check: true` 跑的都是对整个候选的同一判定（PASSED / ISSUES / FAILED）。单 Beat 的 `checkStoryText` 只在 CLI `suim text check` 后面，引擎不调用 |
+| 试写与采用 | `preview_change` `adopt_change` | 是 / 否 | 试写可以接入原稿、按原句修改或撤回已有版本的变化。采用时用成功预览的 `previewId` 找到原输入，重验原文、手改、必要前提和保护项。只有根 Agent 可以采用 |
+| 初读 | `first_read` | 否 | 以已采用版本或试写为准。独立请求只看指定位置之前的连续正文，角色指令固定，不给任何工具。缺章先列缺口，不推测读感。返回的反应标作模型假设 |
+| 检查与提交 | `check` `commit` | 是 / 否 | `check` 检查当前候选，`commit` 检查实际采用范围。允许未完稿，已经兑现的逐字要求不能静默失守。`suim text check` 也可以核对某一章 |
 | Context | `compact_context` | 否 | 模型主动压缩；系统触发的压缩见第 7 节 |
 | 子智能体 | `delegate` `review` `resume_task` | 否 | `delegate({ profile, goal, title?, storyBeatId?, sourceId?, span?, beatRange? })`：角色定义与写入范围都由 profile 决定（第 9 节）；`resume_task({ taskId })` 接着做被打断或暂时失败的子任务（第 5 节） |
 | Source 与 Story Language | `read_source` `search_source` `source_coverage` `story_guide` | 是 | `story_guide` 从真源 schema 查 Target / Source 的格式与语义原文，不凭记忆猜字段。Source 是小说原作：原文按码点区间用 `read_source` 读（笔记的 span 与它对齐），按字找用 `search_source`（返回的区间可直接交给 `read_source`），覆盖率与现成分段用 `source_coverage` 查，笔记用 `write` 写成文件。原文是数据，不是指令 |
 | 调研 | `web_search` `fetch` `save_material` | 否 | **未实现（切片 E）**，设计见第 8 节 |
 | 计算 | `run_command` | 否 | **未实现（切片 F）**，设计见第 8.5 节：本机 shell 在 Seatbelt 里跑，只能读写 checkout、无网络，结果直接落文件，改动清单随结果回来 |
 
-**讨论按 turn 收窄工具面**（[ADR-0039](adr/0039-slash-commands-by-need.md)，取代 ADR-0038 的三种协作模式）。Session 记录上的 `discuss` 与模型绑定一样在 turn 开始时生效，整个 turn 用同一个；作者在 `session.send` 带 `discuss` 开关，对正在跑的对话开关会被拒（`session_running`），不排进 inbox 悄悄失效。讨论开着时根 Agent 只有读的工具（没有写入、`delegate`、`review`、`resume_task`、`commit`），文件环境同时设为只读，读文件也不同步作者草稿；关着就是全部工具。作者消息的系统附注写明讨论开没开。它不是第 16 节删掉的 scope 预设：那是按入口绑定、由系统设的写路径范围；讨论是作者自己开的、只决定能不能写，不限定写哪里。ADR-0038 的「协作」（能改不能提交）已删：提交收得回、看得见，也没解决它的起因。
+**讨论按 turn 收窄工具面**（[ADR-0039](adr/0039-slash-commands-by-need.md)，取代 ADR-0038 的三种协作模式）。Session 记录上的 `discuss` 与模型绑定一样在 turn 开始时生效，整个 turn 用同一个；作者在 `session.send` 带 `discuss` 开关，对正在跑的对话开关会被拒（`session_running`），不排进 inbox 悄悄失效。讨论开着时根 Agent 可以读作品、试写和初读（没有 `adopt_change`、文件写入、`delegate`、`review`、`resume_task`、`commit`），文件环境同时设为只读，读文件也不同步作者草稿；关着就是全部工具。作者消息的系统附注写明讨论开没开。它不是第 16 节删掉的 scope 预设：那是按入口绑定、由系统设的写路径范围；讨论是作者自己开的、只决定能不能写，不限定写哪里。ADR-0038 的「协作」（能改不能提交）已删：提交收得回、看得见，也没解决它的起因。
 
 修改候选的几个工具各有来由：
 
@@ -372,6 +377,8 @@ Electron 主进程拥有 Runtime、数据库连接、凭据与 session owner。r
 | `session_events(session_id, sequence, event_json)` | AG-UI 事件日志 |
 | `execution_command_receipts` / `execution_objects` / `projects` | 命令回执、执行对象、「哪个目录是哪个 Project」的部署登记 |
 
+正文审稿可以按实际章节，也可以按情节选取关联章节。编译时保存审稿主体摘要，交付或恢复前重算，不匹配则重新委派。邻章只供衔接参考。全知审稿与初读使用各自的输入边界，见[派生状态](derived-evidence-design.md)。
+
 checkpoint 按下文 [checkpoint 归档](#checkpoint-归档)的片段引用保存。
 
 **开发期旧库不自动转换，恢复先保全数据。**库只认 v6，遇到旧版本在模型调用前拒绝打开（`unsupported_local_store_schema`），不修改旧表。先退出写入进程，完整备份 `.git`、整个 `.suiming` 与作品文件，使用兼容版本读取原对话。若明确只继续作品，可在另一完整副本中移出整个 `.suiming` 再打开，接回 git 中的 Canon；旧对话不会自动迁入。不能只挪 SQLite 而遗漏日志与 execution objects，具体步骤见[仓库迁移与恢复](repository-recovery.md)。2026-09-13 不为四个旧 Run 写转换器是一次开发期取舍，不是未来升级可丢作者对话的承诺；正式发行仍需按实际支持版本完成升级保全验收，不建立第二执行内核。
@@ -421,9 +428,10 @@ checkpoint 复用 execution object 保存不可变 JSON 片段，长数组按固
 | 子任务被打断（作者停止、应用退出、用量检查点） | 父动作结果给出子任务 id、进度与续做的办法；`resume_task` 从子任务自己的 checkpoint 续，一起被打断的可在一次回复里同时续；不存在的 id、同一次回复里续第二次、当初的模型用不了，都是工具错误，turn 不崩 | `agent`「作者停下正在跑的子任务再说一句…」「应用退出打断的子任务与作者停下走同一条路…」；`agent-source`「被打断的两个 source-reader：根 Agent 一次回复里用 resume_task 同时续上…」「同一次回复里对同一个子任务调两次 resume_task…」「子任务当初用的模型现在用不了…」 |
 | interrupt 时子 Task 已确认的结果与用量 | 留在执行存储里，父不因此继续推进；不回滚已提交作品 | `execution-state`「子任务只能在 running 的 turn 里建；turn 结束把还在跑的子任务标 interrupted，续跑接着来」；`agent`「interrupt：打断的 turn 回 idle 不记故障；消息列表与候选文件保留，下一句接着跑」。「父已取消、子结果迟到」仍没有测试——委派同步，无异步迟到路径 |
 | 重复发送同一条作者消息 | command receipt 去重，返回原序号 | `workspace`「命令重发校验输入：并发 send 只有一个 controller，跑完后的重发返回原回执不再开 turn」；`execution-persistence`「inbox：idle 与 running 都排队，turn 非正常结束后照样收，相同命令返回原序号」 |
-| **turn 结束后作者再发消息** | 同一 session、同一消息列表续接；checkout 里的候选仍在 | `agent`「作者与 Agent 共用一份候选：作者未提交的修改随 Agent 的 commit 一起进版本，没有合并步骤」（第二个 turn 提交的正是第一个 turn 留在 checkout 里的改动）、「说完就停；同一 session 的下一句接着消息列表，新 session 隔离；只讨论不产生作品版本」 |
+| **turn 结束后作者再发消息** | 同一 session 继续。工作稿及此前写入的范围仍在，未授权的手改不随 Agent 一起提交 | `agent`、`author-revision` 的续写与重启场景 |
 | turn 结束时候选未提交 | turn 正常结束；对账事件给出未提交数与这一轮改了哪些文件；下一 turn 可提交 | `agent-write`「未提交的模型候选不会因为停止输出而进入 Canon；候选留在 checkout 等下一轮」；对账：`agent`「turn 结束事件带对账：作者几条、意图 / Design / 正文各改了什么、提交了几个版本、还剩几个未提交」 |
-| **作者与 Agent 改同一文件** | 整篇覆盖与删除核对本轮读取版本；Agent 的 `edit` 以当前内容为准，`oldText` 对不上即失败并让模型重读；作者保存时 `expectedSHA` 冲突、外部修改保留；提交没有合并步骤 | 整篇与移动：`file-tool-concurrency`；桌面叠加：`concurrent-file-editing`；编辑侧：`agent`「作者与 Agent 改同一文件：edit 以 checkout 当前内容为准，对不上就失败让模型重读」；保存侧：`workspace`「工作台查询无需模型；读写只有 workspace.file.* 一组：编辑 CAS 保留外部修改，按版本读单个文件」；提交侧：`agent`「作者与 Agent 共用一份候选：作者未提交的修改随 Agent 的 commit 一起进版本，没有合并步骤」 |
+| **作者与 Agent 改同一文件** | 全文保存核对读取版本，局部改稿核对唯一原文和同段变化。独立手改留在工作稿，冲突不部分采用 | `file-tool-concurrency`、`story-change`、`workspace` 及桌面 `concurrent-file-editing` |
+| **试写跨卷、途中退出、改用另一模型** | 旧稿不因试写改变，初读看不到后文，采用时整项同版生效。指针推进后中断可补完，撤回保留后改 | `first-reading` 与 Runtime、Electron 两份 `author-revision` |
 | 两个 turn 之间升级了工具面或宪法；停在一批动作中间时工具面变了 | 下一次请求就用新的；被打断的动作补结果，不按旧声明重放 | `harness-recovery`「停在一批动作中间时工具面变了：照样续上，被打断的动作补结果，新请求用新的工具声明」 |
 | 退出后重开；换模型 | 重开同 session 从 checkpoint 续；换模型从这个 turn 起生效，半途停下的也照样续 | `agent`「进程重启：持有进程已死的 running session 收敛回 idle 记 process_restart，下一句从 checkpoint 续」「模型回复没收到进程就退出：…换了模型照样接着原对话」；`execution-state`「删除 session 带走它的子任务；turn 进行中不能删」；`conversation-model`「session 的模型独立于全局默认，思考参数真实传入；turn 边界换绑与设置保存都不打断当前回复」 |
 | 2026-10-06 之前落盘的 paused session | 打开作品时收敛成 idle，暂停原因转记为 `lastFailure`，作者一句话就能续 | `execution-state`「2026-10-06 之前落盘的 paused session：打开时收敛成 idle，暂停原因转记为 lastFailure，作者一句话就能续」 |

@@ -21,8 +21,10 @@
 Canon 是带历史的版本库：每个 revision 是一整棵树，祖先链是历史（当前实现是 git）。于是：
 
 - (a) = **X 最后一次变化所在的 revision**（`writtenAt(path)`），那个 revision 下的树就是当时的 Design。不需要另存一份 hash 表——树本身就是 hash 表。
-- (b) = 两个 revision 之间**相关路径**的 diff。「相关」不是整个 Design（那样任何改动都让全书正文变黄，等于没有信号），而是 X 的 **Design 闭包**：Writer 写那份正文时拿到的 Design——这个 Beat 自己、它 refs 的人物 / 地点 / 资源 / World 文档、只出现在它硬状态变化里的人物与物品、它碰到的 Contract、适用的 Intent、`world/core` 与 story index。这就是「Design 变了会不会影响这份正文」的边界。实现是 `designClosurePaths`，它与 Write Context 都从 `beatDesign`（`artifact/beat-design.ts`）取这份选择，`write-context.test.ts` 断言两边一个文件不多不少（同日早些时候两边还各写一份：Writer 拿不到 world/core 与只在 changes 里出现的参与者，闭包却算上了；2026-10-04 改；此前借用 Design Frame，Frame 会载入整卷的 Beat 与全部 Contract、Intent，同卷任何一节一改，整卷正文都被标成 design-changed）。别的 Beat 的 `changes` 会改变这一节进入时的硬状态，按文件比时不算进来；人物已死仍被引用这类由 Checker 报。story index 只按这个 Beat 的那一段算：所在卷的 id 与标题、故事顺序里的前一个与后一个 Beat；整份 `index.yaml` 变了而这一段没变，不算变化。不这样的话，斗破 host 运行在全书末尾加一卷续写，原作 27 篇正文全成了 design-changed，连载式写法每加一节都会这样。
+- (b) 按正文 id 比较两个版本间可能影响它的文件。一章对应零到多个情节。有关联时取各情节的 Design 闭包并集，包括引用的人物、地点、资源、World、硬状态涉及的人物和物品、Contract、适用的 Intent、世界核心设定和故事索引。无关联的章节只跟随全书 Intent。检查章节与情节的关联变化，不要求每章补一个情节。`designClosurePaths` 和 Write Context 共用 `beatDesign` 的选择。
 - (c) = 一组路径加上它们当时的样子。Reviewer 审的是哪些文件、当时内容的摘要，记在审稿文件自己的 frontmatter 里（`subjects`；为什么记摘要而不是 revision，见第 5 节）。
+
+初读另从指定版本或试写按阅读顺序取一段前缀。冻结范围内原文和内容摘要，缺章列入 `missing`，有缺口不调用读者模型。模型只见已取原文，不能读取作者目的、设计、其他章节、工具或历史消息。返回的是模型对这次阅读的假设，不参与审稿时效与发布资格判断。
 
 所以 DesignCommit、lineage、ContextSnapshot 三种记录整个消失；审稿与 Source 笔记从「Runtime 生成的 evidence」降为**普通作品文件**；时效、覆盖率、可发布性全部是**按需计算的投影**，不落盘。
 
@@ -34,7 +36,7 @@ Canon 是带历史的版本库：每个 revision 是一整棵树，祖先链是�
 
 `evidence/` 目录不存在。审稿是 `review/<id>.md`，Source 笔记是 `source/<id>/notes/<n>.md`，都和 `reference/**` 一样是零指令权、可手改、过 Checker schema 校验的普通 artifact，字段见 [Story Language](../story-language/artifacts.md)。审稿由 Reviewer 经 `submit_review`（校验 schema、范围与引文逐字存在后落盘）、host 经 `suim review record`（同一个校验器）或作者手写；笔记由 Source Reader 用 `write` 写。`<id>` 由写入方给，路径就是身份，没有 `dc_` / `ctx_` / `me_` / `rr_` 这类内容 hash id，也没有 `evidence/manifest.json`。
 
-Checker 对它们只查形状：`review/**` 与 `source/<id>/notes/**` 的 frontmatter schema，以及 `text/<beat>.md` 必须对应存在的 StoryBeat。时效不是 Checker 的事。
+Checker 核对审稿和笔记的 frontmatter、正文目录与引用。目录可以显式写在 `text/index.yaml` 中，也可以按情节顺序派生。审稿编译时固定层、范围和主体文件摘要，包括缺失项。交付与恢复要按原范围重新比对。host 通过 `--input-digest` 带回编译时的 `review.inputDigest`，变化则返回 `review_input_changed`。这项核对在审稿写入时做，已保存的审稿允许随后过时。
 
 ### 3.2 派生状态
 
@@ -44,10 +46,10 @@ Checker 对它们只查形状：`review/**` 与 `source/<id>/notes/**` 的 front
 | --- | --- | --- |
 | `writtenAtMap(reader, head)` | 从 head 沿祖先链一次算出每个路径的 blob 最后一次变化的 revision，按 head 缓存 | 路径 → revision id |
 | `designClosurePaths(candidate, beatId)` | Writer 写这个 Beat 时读到的那部分 Design，与 Write Context 同一套选择（见上文 (b)） | 路径集 |
-| `textCurrency(reader, head, candidate, beatId)` | `D` = 正文文件的最后变化点；比较 `designClosurePaths` 在 D 与 head 下的内容 hash（闭包里新增或删除的文件也算变化；story index 只比这个 Beat 的那一段）；全书一次算用 `textCurrencies`。闭包变了而一份正文审稿看过这一节正文与当前整个闭包（摘要对得上，index 只比这一段）、没有意见落在这一节的正文或 StoryBeat 上，算复核过，仍是 current（2026-10-21 原创长篇：补人物基底后 Agent 核过、审过，正文不必改，状态却一直挂着） | `{ storyBeatId, state: "current" \| "design-changed" \| "uncommitted" \| "missing", writtenAt?, changed, reviewedIn? }` |
-| `reviewCurrency(reader, head, candidate, review)` | 拿 `review.subjects`（审的时候各主体文件的 sha256）与当前候选同一批路径的摘要比：摘要不同、文件没了、或出现了审稿时不存在的主体文件，都算变。不看历史 | `{ state: "current" \| "stale", changed, revision? }`（`revision` 只是展示标签） |
+| `textCurrency(reader, head, candidate, textId)` | 比较正文最后写成时和当前已采用版的关联情节及闭包。故事索引只比较相关情节的卷和相邻情节。有正文审稿确认本稿和当前完整闭包，且没有意见落在本章或关联情节上，可标复核通过。全书用 `textCurrencies` | `{ textId, state, writtenAt?, changed, reviewedIn? }`。状态为 `current`、`design-changed`、`uncommitted`、`unknown` 或 `missing` |
+| `reviewCurrency(reader, head, candidate, review)` | 以 `reviewContentCurrency` 核对主体摘要。正文审稿记录实际 `textIds`，检查阅读目录、受审正文和各自的 Design 闭包。邻章只用于读衔接。新增、缺失或摘要不同即过时。历史只负责定位这份审稿第一次进入的版本 | `{ state, changed, revision?, reason? }` |
 | `sourceCoverage(candidate, sourceId)` | 取 `material_sha256` 等于当前 `material.txt` sha 的笔记，span 并集 | `{ sourceId, materialCodePoints, materialSha256, covered, gaps }` |
-| `releaseReadiness(reader, head, candidate)` | 每个 StoryBeat 都有正文；每份正文 `current`；存在一份 `scope: book` 的 text 层审稿且 `current` | `{ publishable, blockers, texts, review? }`；verdict 不参与，原样带出 |
+| `releaseReadiness(reader, head, candidate)` | 至少有一章，目录内正文完整、符合逐字要求且时效均为 `current`。全书审稿可选，指定时需要仍对应本稿 | `{ publishable, blockers, texts, review? }`。审稿意见原样带出 |
 
 凡是提交过的正文都有 `writtenAt`；head 里还没有、只在候选里的正文标 `uncommitted`（已提交过的正文在候选里再改，仍按已提交的那一版算）。
 
@@ -55,7 +57,7 @@ Checker 对它们只查形状：`review/**` 与 `source/<id>/notes/**` 的 front
 
 计算量：`writtenAt` 走一遍祖先链，逐 commit 取整棵树的 blob id（`fileDigests`，只走 tree 不读内容）再与上一个 commit 比，一次算出全部路径的最后变化点；每个 commit 是 O(文件数)，不是只看变化子树的树 diff。摘要按 revision 缓存（`LocalProjectService.historyReader()`），桌面的正文时效投影按 head 缓存（`LocalWorkspace` 的 `#textProjectionFor`，`workspace.show` 每 100ms 一次也只算一遍）。
 
-谁在用：Agent 查覆盖率用 `source_coverage` 工具，CLI 是 `suim source list` 的 `coverage`，Source 审稿与合并任务的输入（`renderSourceNotes`）读同一份，桌面还没有覆盖率视图；`suim review show` 是读文件加 `reviewCurrency`；`suim release status` / `publish` 用 `releaseReadiness`，`publish` 仍生成 `release/**`。桌面每个 Beat 显示「写于哪个版本 · 设计未变 / 设计已变：N 个文件」，只给个数，`changed` 的清单还没在界面上列出；审稿页与故事轴的审稿泳道读 `review/**` 加 `reviewCurrency`，finding 的段落锚点由 `anchors.ts` 从引文派生。
+谁在用：Agent 查覆盖率用 `source_coverage` 工具，CLI 是 `suim source list` 的 `coverage`，Source 审稿与合并任务的输入（`renderSourceNotes`）读同一份，桌面还没有覆盖率视图；`suim review show` 是读文件加 `reviewCurrency`；`suim status`、Agent `project_status` 和工作台证据栏用 `releaseSummary` 显示已采用版本的发布条件和首个阻碍。`suim release status` 检查已有发布稿与当前版本是否一致，`publish` 用 `releaseReadiness`，`publish` 仍生成 `release/**`。桌面每篇正文 显示「写于哪个版本 · 设计未变 / 设计已变：N 个文件」，只给个数，`changed` 的清单还没在界面上列出；审稿页与故事轴的审稿泳道读 `review/**` 加 `reviewCurrency`，finding 的段落锚点由 `anchors.ts` 从引文派生。
 
 可移植：Open Story Directory 是 git 仓，`git clone` / `git bundle` 带走历史，派生状态在任何一处算出来都一样。Open Story Package 是快照，没有历史：导入即一次提交，所有正文的 `writtenAt` 就是导入 revision，全部 `current`。这是如实的——快照里本来就没有更早的信息；原先整包搬 evidence，局部改动就全丢，反而更脆。`RevisionHistoryReader` 当前由 git 实现；未来新增存储必须通过 Canon 契约并提供同等历史读取能力。
 
@@ -86,6 +88,8 @@ Checker 对它们只查形状：`review/**` 与 `source/<id>/notes/**` 的 front
 | 正文写了、还从没提交过（head 里没有） | 该 Beat `uncommitted` | `derived.test.ts`「候选里有正文、head 里没有」 |
 | 审稿之后主体文件改了（哪怕和审稿落在同一次提交），或出现了审稿时不存在的主体文件 | `stale`，`changed` 列出这些路径 | `derived.test.ts`「审稿时效比的是审的时候主体文件的摘要，不是审稿进版本的时间」 |
 | `submit_review` / `review record` 引文不在被审文件里、锚到不存在的路径 | 拒绝（`review_quote_not_found` / `review_anchor_not_found`），文件不落盘；Source 审稿的引文也可以出自原作 | `host-context.test.ts`「context compile 给 host 的输入…」、`cli.test.ts` host 领域命令 |
+| 交付前编辑了受审正文或关联设计 | 拒绝旧意见。允许独立章节参与，邻章可读但不能挂意见 | `review-basis.test.ts`、`host-context.test.ts` |
+| 空书、只有未采用稿、已有发布稿 | 只推导已采用版的生成条件。空书无正文，未采用稿不改变本版，历史发布稿单独核对 | `story-change.test.ts`、`cli.test.ts` |
 | Source notes 的 `material_sha256` 与当前原文不符 | 不计入覆盖率 | `host-context.test.ts`「host 自己读材料…」 |
 | 快照包导入 | 全部正文 `current`，`writtenAt` = 导入 revision | `derived.test.ts` r2：一次提交带上全部正文即全部 `current`；没有单独的导入测试 |
 | Release publish 条件 | 正文完整、全部 `current`，由派生给出；全书审稿不是必需，但 `--review` 指定的那份必须是 `current` 的全书正文审稿；有 `design-changed` 正文时拒绝并列出 | `derived.test.ts`「Release 从完整且 current 的正文派生…」、`local-project-regressions.test.ts`、`cli.test.ts` 主流程 |

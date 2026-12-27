@@ -43,7 +43,7 @@ Story Language 与 TypeBox schema 分别是 artifact 语义和机器边界的真
 - `packages/runtime` 是 deployment-neutral 的共享 Runtime，收纳 artifact、harness、原子 Capability、可选方法、events、model 与 application service；桌面与 CLI 不另建平行 Runtime；未来 Cloud 复用领域与执行语义，不预建 adapter。
 
 - Model Gateway 直接使用 `@earendil-works/pi-ai`，复用其 provider、消息、工具声明和流类型；显式 profile 选择模型，每个 turn 按 session 的模型绑定跑完，换模型从下一个 turn 起生效；systemPrompt 与工具面每次组装请求时用当前的。参考 pi-agent-core 逻辑自行实现 Harness，不依赖、fork、vendor 或按字段改名移植其内核，不再评估其他执行路径；pi-agent-core、其文件工具和 NodeExecutionEnv 依赖已移除。pi-ai 的版本以 `packages/runtime/package.json` 为准，升级时的坑见 [packages/runtime/AGENTS.md](packages/runtime/AGENTS.md)「模型与凭据」。
-- `SuimingHarness` 是唯一执行实现；根 Agent 与子任务共用一份自有 loop（`runTaskLoop`）与 execution store，不增加 pi Session / Lane / Operation 同义层。Session 是根 Agent（idle / running 两态，一份连续的消息列表），turn 是作者一条消息到模型停下，Task 是子智能体；作者停止、进程重启和网络重试都续同一份消息列表。Agent 使用受限的 checkout 文件工具（整个 checkout 可写，`.git` / `.suiming` 与 host 接入目录除外；不加载 host 的 Skill 与入口文件），子任务按角色缩小写范围；作者、host agent 与 Agent 共用一份候选与一条提交路径（`commitCheckout` + receipt），没有 per-session worktree，也没有提交时的三方合并；作者消息经持久 inbox 进入消息列表。不得新增 per-capability run service、coordinator 或 executor。
+- `SuimingHarness` 是唯一执行实现；根 Agent 与子任务共用一份自有 loop（`runTaskLoop`）与 execution store，不增加 pi Session / Lane / Operation 同义层。Session 是根 Agent（idle / running 两态，一份连续的消息列表），turn 是作者一条消息到模型停下，Task 是子智能体；作者停止、进程重启和网络重试都续同一份消息列表。Agent 使用受限的 checkout 文件工具（整个 checkout 可写，`.git` / `.suiming` 与 host 接入目录除外；不加载 host 的 Skill 与入口文件），子任务按角色缩小写范围；作者、host agent 与 Agent 共用一份候选。`commitCheckout` 采用选中的目录修改，`previewChange` / `adoptChange` 按原句试写与采用。两者共用 Checker 与 Canon 写入路径，没有 per-session worktree，也没有提交时的三方合并；作者消息与本次会话设置同一事务入 inbox。不得新增 per-capability run service、coordinator 或 executor。
 - **turn 结束不等于作者的目标达成**，系统不做这个判断——达成与否由作者看作品定。没有交付协议：模型一次响应里没有工具调用，turn 就结束回 idle；作者主动设了目标（ADR-0038）时由 Runtime 自动续下一轮，完成或需要作者拍板由模型用 `update_goal` 标，续跑与作者开的那一轮共用一个用量检查点窗口；未提交的候选留在 checkout 等下一轮，Agent 在回复里说明哪些改了还没提交。**没有预算，只有每轮用量检查点**：一轮里根与子任务的用量折合到 600 万 token（缓存读按一成、输出按五倍，与模型单价无关）就在下一次请求前停下回 idle，作者说一句「继续」从原处接着跑；理由与代价见 [Harness 设计](docs/harness-design.md)第 10 节。**没有暂停状态，也不做半途核对**（2026-10-06）：turn 非正常结束一律回 idle 加一句原因；从 checkpoint 接着跑时，没收到回复的请求作废重发，没有结果的动作补一条「被打断」或「没有执行」交给模型，被打断的子任务由模型用 `resume_task` 续——与 Claude Code、Codex 相同，理由见 Harness 设计第 5 节，不要把 paused、resume 或按工具的重放核对加回来。外部模型请求可能结果未知，不承诺 exactly-once。
 - `packages/sdk` 持有命令目录。**目前是两份而不是一份**（`SUIM_CLI_COMMANDS` / `LOCAL_COMMANDS`），传输适配也不是生成的；已经合一的是它们共用的部分：领域对象 schema 只在 `domain-schema.ts` 定义一次，Session 摘要 / 作品状态 / Checker 结果 / revision 摘要各只有一份投影，同名命令只允许一份 payload（例外是 `project.diff` 与 `session.send`：CLI 同步跑完一轮、桌面异步回执，理由写在 `packages/sdk/test/domain-schema.test.ts`）。全量改名与自动生成刻意不做，理由见[系统架构](docs/architecture.md)——不要把这条读成「已经是一份」。只有一个 agent loop（`runTaskLoop`）、一个 artifact 搜索函数（`searchStoryCandidate`；原文按字查找另走 `findInMaterial`）、一个 Review 能力实现（`harness/review-task.ts`）；审稿是 `review/<id>.md`、材料笔记是 `source/<id>/notes/<n>.md`，两者都是普通 artifact，时效与覆盖率按需从历史派生（`artifact/derived.ts`）。
 - 标准事件 schema 复用上游，Suiming 扩展用自己的 TypeBox 边界。事件带持久序号，对外消息可恢复；完整 Story Artifact 与 diff 不进入事件流，客户端 view state 不是运行真源。
@@ -54,6 +54,7 @@ Story Language 与 TypeBox schema 分别是 artifact 语义和机器边界的真
 - Codex / Claude Code / Grok integrations 是一等本地入口，但只是各 host 的薄 instruction / Skill / command adapter。host 可以直接修改 checkout；`suim commit` 扫描实际文件 diff 并在 Runtime 内部构造 ChangeSet，adapter 和模型都不手写 ChangeSet，也不直接读写 `.suiming`。CLI 还必须为 host 暴露 Context、Search、Source、Design impact、Review 与 Release 等经过验证的领域能力，不能只剩通用文件命令。
 - story package codec 是 Open Story Directory 与 Open Story Package 的共同机器边界；Story Language 保留路径必须完整 round-trip，仓库辅助文件可以共存但不得进入 artifact snapshot。Runtime 只接受当前格式；开发期旧数据直接一次性重写或丢弃，不实现 legacy codec / importer。
 - **能力交给模型，可见性交给系统。**prompt 是真手段，模型能做的事会随它变强而变好；不要为了「不依赖模型」去造闸，那会把产品做窄。判据不是「模型能不能做」，是「**没做会不会有人发现**」。**失败静默、代价延后转移**的行为要有确定性的对账或显示——不是不信任模型，是不能只有模型自己知道做没做：意图写回只有 `AGENT_PROMPT` 一句指示，模型多半做得到，但 eval-022 跑了 4 个 Run、`intent/` 一个字没改，一周没人发现；缺的是对账（这一轮作者说了几条、几条真的改了 `intent/**` 或 Design，纯算术），不是闸——2026-10-01 起每个 turn 结束都带这份对账。**一旦失守直接坏作品**的行为则必须结构性保证，与模型强弱无关：Checker 拒绝、路径越界、subagent 没有 Canon 提交权、malformed output 由 tool contract 拒绝，都属此类。
+- [按创作目的改稿](docs/adr/0042-author-led-revision.md)。先读原文，允许无大纲接手旧稿。章节、情节和改稿范围相互独立。初读仅获得指定截止点之前的正文，假设不能当作真人证据。编辑审稿绑定编译时的主体，章节用正文 id。Agent 默认只提交已核对的本对话写入，手改不能自动夹带。试写不写目录，采用需重验，单独撤回须保留后改。
 - 新增领域实体、持久状态、协议或服务前，必须证明终局必需且现有边界无法表达。
 - **AI-native 能力对等。**正常操作以作者表达意图、Agent 自主执行为主；作者能完成的作品操作，Agent 也必须有对应能力，不能让手动保存、选文件或点击界面成为 Agent 的前置步骤。能力复用现有领域边界，界面只是入口；覆盖保护、Checker 与权限仍由系统保证。遇到冲突先让 Agent 获得读取、比较和解决的能力，不把缺少工具转嫁成作者的手工任务。
 - UI/UX 一致性是验收要求：同层布局、同类控件、状态语义与导航行为遵循[作者工作台设计](docs/workbench-design.md)第 7 节，复用已有组件与全局 token；新增能力先融入现有交互，避免重复入口与页面私有样式。公共规则修改后检查受影响工作面。
@@ -65,7 +66,7 @@ Story Language 与 TypeBox schema 分别是 artifact 语义和机器边界的真
 
 桌面工作台与自主 Agent 已贯通，执行收敛到 Session 模型（形状见上面的不变量与工程边界，细节以[系统架构](docs/architecture.md)与 [Harness 设计](docs/harness-design.md)为准；一路怎么走到这里的见[变更记录](docs/changelog.md)）。
 
-证据最高到「真实调用」：2026-09-16 重构后第一次完整真实对话存为[基线](docs/validation/2026-09-16-first-real-session/README.md)，2026-10 起开发期评估改用斗破前 120 章的忠实抽取与留出评测（[路线图](docs/roadmap.md)第 5 节）。没有完整长篇；2026-09-06 作者盲读指出的阅读质量问题仍是当前的质量结论，不能沿用更早的「不劣于 host」。
+证据最高到「真实调用」。已完成[三卷原创长篇运行](docs/validation/2026-10-21-original-novel/README.md)与[跨卷改稿短样本](docs/validation/2026-12-27-author-revision/README.md)。两次验证的目标与版本不同。尚无作者对完整长篇的采用证据，不能据此宣称文学质量或不劣于 host。
 
 本阶段是[路线图](docs/roadmap.md)的 S5：真实长篇质量、Harness 余下切片（E / F）、认证与发行。具体队列只在路线图第 6 节维护，完成度与已知缺陷见[当前状态](docs/current-status.md)。
 
@@ -86,7 +87,8 @@ npm run format       # biome 自动修
 npm link -w @suiming/cli   # 全局 suim 指向本仓；旧仓同名，只能有一个在 PATH 上
 
 node --import tsx apps/cli/src/bin.ts --json status    # 从源码跑 suim
-npm run test:desktop   # 构建 renderer + 真实 Electron E2E；只改测试时可直接 node --import tsx --test apps/desktop/test/desktop.test.ts
+npm run test:desktop -- author-revision   # 增量构建并只跑改稿场景，可列多个文件短名
+npm run test:desktop   # 确需完整桌面验收时跑一次，局部修复只回归受影响的场景
 cd apps/workbench && npx shadcn add <component>   # 用钉住的 shadcn 生成组件到 src/components/ui（base-vega / Base UI），之后跑 npm run format
 npm run regression:harness -- --only check --trials 1   # 真实模型回归，--only 可写任务名或分组（writer / design / check / smoke），节奏见下
 ```

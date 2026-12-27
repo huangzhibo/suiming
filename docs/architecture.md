@@ -23,19 +23,19 @@
 
 ## 2. 最简心智模型
 
+按 [ADR-0042](adr/0042-author-led-revision.md)，先界定作者要改变什么和希望读者经历什么。每次可以停在讨论、阅读、试写、采用或交付准备的任一处。
+
 ```text
-作者目标 / 作品 Intent
-  ↓
-Agent 在 checkout 上读取、修改、自检
-  ↓
-Agent 按需委派，独立 Review 找问题
-  ↓
-checkout diff → ChangeSet → Checker → 原子提交
-  ↓
-ProjectRevision 保存阶段成果 → Agent 继续做下去，或如实说明做到哪了
+作者的阅读问题或创作目标
+    ├─ 选取证据 → 原文与长期决定 / 读者可见前缀 / 全知编辑
+    └─ 提出修改 → 精确试写或选中的工作稿 → 复核原文、前提与授权范围
+                                         ↓
+                              实际差异 → Checker → 一个 ProjectRevision
+                                         ↓
+                             回到原文 / 独立撤回 / 检查交付条件
 ```
 
-作者目标和 Intent 决定要解决什么；Story Artifact 记录作品是什么；Checker 只核对确定性边界；模型负责搜索、生成与语义判断。人类、host coding agent 和 Suiming Agent 三条路径修改作品的方式相同：改文件，成为候选，经 Checker 后作为一个 ChangeSet 提交。
+作者工作台、CLI 和外部 host 面向同一作品。Agent 可以自行探索和试写。模型负责找线索和判断读感，作品读写负责核对、版本和恢复。只有正式采用才改变权威版本。
 
 ## 3. 领域边界
 
@@ -68,7 +68,7 @@ Artifact 的标识不能混用：
 
 未修改 artifact 经导入再导出保持原始字节；修改只重新序列化被修改的 artifact。一个事实只由拥有它的 artifact 表达，人物轨迹、关系反向边、Contract 生命周期、时间线、影响图都从明确 revision 派生，不能独立编辑。
 
-### 4.2 两种 Commit
+### 4.2 作品版本与一次改稿
 
 - `ProjectRevision` 是基础设施版本：**一个 git commit**，id 就是 commit sha，快照就是它的 tree，history 就是 canon ref 的祖先链。它允许尚未闭合的 StoryContract，用来保存合法的工作进度。**类型上只有 `{id, parentId}`**，版本里有哪些文件要读快照。它曾经带一份逐 artifact 清单，git store 为了填它要把每个 revision 的整棵 tree 连字节读出来再逐个 sha256：eval-022 的 121 文件 / 21 版本，未走缓存的 `history()` 234 ms，随版本数线性增长；而 `workspace.show` 每 100 ms 调一次、`readProjectStatus` 每个 turn 开场调一次，两处都只用 `{id, parentId}`，瘦身后 5 ms。**不要往版本身份上加字段**：加一个就是加一次全树读取，`git-canon-real-work.test.ts` 断言 `Object.keys` 恰好是这两个。本地 git 的 tree 本身就是清单。`history()` 仍按 head 缓存，因为它是每秒十次的查询。
 - 没有第二种 Commit。DesignCommit 与 StoryText lineage 已删：正文的 Design 时效、审稿时效、Source 覆盖率与能不能发布都从 Canon 历史派生，定义见[派生状态](derived-evidence-design.md)。Design 重开不删除正文，只让受影响的正文变黄；Release 只接受每篇正文都 `current`。
@@ -77,15 +77,20 @@ Artifact 的标识不能混用：
 
 作品目录本身是 git 仓库（`artifact/git-canon-store.ts`）。**任何人都可以在里面 commit——那是候选**；`suim commit` 跑完 Checker 才推进受保护的 `refs/suiming/canon`。门禁仍是结构性的：普通 commit 再多也进不了 Canon。作者当然可以 `git update-ref` 手动搬 ref 绕过去，但那与直接改 `.suiming` 里的数据库是同一级别的动作，不是新增的弱化。
 
-Checker 只在 promote 时跑。候选 commit 按定义就是未检查的，这正是「候选」的意思；要在候选时也跑就得往作者的仓库里装 git hook——那是第二套机制、可绕过、且侵入作者的仓库，`suim check` 已经在那里。
+普通 git 提交仍是候选。可以主动 `suim check` 或预览，在推进权威引用时必须对实际候选运行 Checker。预览的通过结果不能替代采用时的复核。
 
-ChangeSet 只从 diff 构造：人类、host agent 与 Suiming Agent 改的是同一个 checkout，`commit` 扫描实际文件、按 identity 计算候选、运行 Checker、原子推进 canon ref。没有第二种提交方式，也没有 `rename` 操作：identity 变了就是 delete 加 create，Checker 的引用检查兜底，Beat id 本身不可变（`artifact.test.ts`「identity 改名表现为 delete 加 create；未同步确定性引用时不能提交」）；同一 identity 换了路径是 `replace`（4.1）。验证失败不产生部分写入。基线陈旧的 ChangeSet 被 `change_set_stale` 拒绝，不静默覆盖（`canon-store-contract.ts`）。本地提交没有合并步骤——只有一份候选，就不存在两份候选要 rebase。回退是一个新 ChangeSet，不删除历史。
+**选择什么进入版本。** `LocalProjectService` 在作品锁内读当前版本和工作文件。两种入口都只从实际差异生成 ChangeSet，调用同一 `GitCanonStore.commit` 推进版本。identity 变化按删除和新建处理。
 
-**一份候选、一条提交路径。**作者、host agent 与 Suiming Agent 改的是同一个 checkout，没有 per-session worktree（为什么去掉、带来哪些后果，见 [Harness 设计](harness-design.md)第 2 节）。`project.diff` 是三方改动的合集，`commit` 把它整个推进 Canon；作者未提交的修改会随 Agent 的下一次 `commit` 一起进版本，这是「一份候选」的直接后果，`commit` 的结果如实列出进版本的每个文件（`agent.test.ts`「作者与 Agent 共用一份候选」）。冲突在动作发生的当下解决，不攒到提交：Agent 的 `edit` 在 prepare 阶段读当前内容，`oldText` 对不上就是可修复的工具错误，模型重读再改（`agent.test.ts`「作者与 Agent 改同一文件：edit 以 checkout 当前内容为准」）；作者在编辑器保存走 `workspace.file.save` 的 `expectedSHA`，文件被 Agent 改过就报冲突并保留外部修改（`workspace.test.ts`「编辑 CAS 保留外部修改」）。同一 Project 同一时刻只有一个 `running` session；作品锁只锁 open 与 commit，所以 host 与 Agent 同时大改同一部作品会互相覆盖，不要并行跑。
+- 工作文件走 `commitCheckout`。作者可在版本页选文件并凭比较时的摘要采用，CLI 可用 `commit --path`。作者直接提交完整目录的命令仍保留。Agent 的默认范围仅限该对话有写入依据的文件。被作者后来改过、与写入前已有的手改混在一起时要求重读并明确选稿。返回清单来自锁内差异。
+- 原文改稿走 `previewChange` 和 `adoptChange`。一次 `StoryChange` 表达按原句修订、按序接入原稿或撤回一个版本。基线是已有版本，精确引文必须唯一，按原文同时定位，复核所在段、指定依赖与保护项。分别对当前采用稿和作者工作稿应用修改。前者决定新版本，后者保留未选文字。撤回生成反向差异并另存一个版本。找不到确定位置就保留现场并返回冲突。
+
+**写到一半退出。** 需要更新 checkout 时，先存变化文件的预期原文摘要、目标内容和基线、目标版本号，再推进 canon ref。若重开时仍在基线，清掉未生效的准备记录。若指向目标版本，只补写仍匹配预期内容的文件，保留停机期间的手改。作品侧回执用命令号和指纹识别重交。版本指针原子推进，多个普通文件的落盘可以分步恢复。
 
 **正文不做内容级自动合并。**作者在仓里自行 `git merge` 时，建仓写入的 `.gitattributes` 把 `text/**` 标为 `merge=binary`。两侧各改一章的不同段落，自动拼出的正文未必连贯，而 Checker 无法验证文学连贯性。本地提交只有一份候选，不需要三方合并服务。
 
 ### 4.4 审稿、笔记与派生状态
+
+阅读目录单独表达原文顺序，见 [StoryText](../story-language/artifacts.md#阅读顺序)。正文时效从关联情节与意图派生。独立试读按版本或试写截取可见前缀，摘要只覆盖给读者的原文。读者任务无工具，既不看编剧说明和结局，也不带父对话。缺稿列出范围，不发起一次假装完整的试读。审稿在编译时绑定主体范围和内容，提交意见时重新核对，旧意见只能代表原先的稿子。
 
 没有 evidence 层。审稿是 `review/<id>.md`、读材料的笔记是 `source/<id>/notes/<n>.md`，都是普通 Story artifact（字段见 [Story Language](../story-language/artifacts.md)），走同一条 diff → ChangeSet → Checker 路径进版本；Checker 只查它们的形状（`packages/story` 的 `review-file.ts` / `source-note.ts`）。「这份审稿对当前稿还算不算数」「材料读到哪了」「能不能发布」都是 `artifact/derived.ts` 按需算的投影，不落盘，定义见[派生状态](derived-evidence-design.md) 3.2。审稿时效比的是审稿 frontmatter 里 `subjects` 记下的主体文件摘要，不是审稿进版本的时间（`derived.test.ts`「审稿时效比的是审的时候主体文件的摘要，不是审稿进版本的时间」）。
 
@@ -125,7 +130,7 @@ Design / Write / Source / Review 不是带权限预设的入口，只是桌面�
 
 Agent 直接在作者的 checkout 上工作，与作者、host agent 共用一份候选和一条提交路径（4.3）。Agent 与子任务只拥有限制在 checkout 根内的工具，清单与哪些可重读见 [Harness 设计](harness-design.md)第 6 节。`.git`、`.suiming` 与 host 接入目录（`.agents` / `.claude` / `.codex` / `.grok`）由 `ConfinedExecutionEnv` 挡在读写之外，其余整个 checkout 可写，是不是作品文件由 codec 与 Checker 在 `commit` 判。**没有 shell，也没有 `rg`**——`search` 背后是纯函数 `searchStoryCandidate`，不调用任何外部二进制（`confined-env.test.ts`「受限环境：路径逃逸、symlink 与只读策略都被拒绝，没有 shell」）。**子任务拿不到 `commit`，也不能再委派**，它的交付出口只有 `submit_task`（Reviewer 是 `submit_review`）。可修复的工具 / 领域错误作为反馈；持久化失败或 owner 失效立即停止推进，`stopReason === "length"` 单独处理。
 
-候选不是 Canon。Agent 的阶段提交走与作者的「提交」按钮、host 的 `suim commit` 完全相同的 `commitCheckout`，只多一个 commandId 回执：动作结果没存上就被打断时，续跑按它告诉模型这次提交其实成了。成功后 session 基线推到新版本，同一 turn 可以继续工作；一次提交不会自动结束这一轮。被打断的动作不重做也不核对，补一条「执行时被打断」交给模型（[Harness 设计](harness-design.md)第 5 节）；重复提交的第二次 diff 为空，不会多出版本。
+工作文件提交与试写采用都经作品层核对（4.3）。试写用对话里成功的预览动作来引用，工作台和 Agent 按同一 id 查验采用回执。保留提案无需新的工作流表。执行收到结果前退出，下一轮按回执说明是否已生效。
 
 桌面文件访问还可经临时编辑器端口同步对应草稿，继续使用原保存 CAS 与共享草稿；无独立草稿库或执行队列，CLI 不连接桌面缓冲。同步、冲突合并与 Canon 提交的边界见 [ADR-0036](adr/0036-agent-editor-sync.md)。
 
