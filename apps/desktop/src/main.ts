@@ -24,7 +24,9 @@ import { editorFilesBridge } from "./editor-files.js";
 import { rendererRequests } from "./renderer-requests.js";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
-const renderer = resolve(here, "../../workbench/dist/index.html");
+const workbenchDir = resolve(here, "../../workbench/dist");
+const renderer = join(workbenchDir, "index.html");
+const appIcon = join(workbenchDir, "suiming.png");
 const rendererURL = pathToFileURL(renderer).href;
 /** 主进程给窗口的回复：错误不经 Electron 的远程调用包装，窗口拿到的就是能直接展示的话。 */
 type Reply<T> = { ok: true; value: T } | { ok: false; error: { code: string; message: string } };
@@ -238,6 +240,7 @@ export function startDesktop(
 			minWidth: 960,
 			minHeight: 640,
 			title: "燧明 · 创作工作台",
+			icon: appIcon,
 			// 与 renderer 的 --background 一致；原来是 2026-09-11 换中性主题前的米色，启动时闪一下。
 			backgroundColor: "#ffffff",
 			titleBarStyle: "hiddenInset",
@@ -297,6 +300,8 @@ export function startDesktop(
 			// 启动时连变量都没有。环境变量优先，没有就用 Chromium 解析出的系统代理（与其他桌面应用一致）。
 			// 必须在任何模型调用与登录之前装好，所以放在 ready 之后的第一步。
 			useEnvironmentProxy(proxyFromPacResult(await session.defaultSession.resolveProxy("https://api.openai.com/")));
+			// 开发时覆盖 Electron 的 Dock 图标。安装包由系统按外观选择原生图标。
+			if (!app.isPackaged) app.dock?.setIcon(appIcon);
 			ipcMain.handle("suiming:command", async (event, request: { command: LocalCommandName; input: unknown }) => {
 				if (!event.senderFrame || !trusted(event.senderFrame.url)) throw new Error("Untrusted renderer");
 				try {

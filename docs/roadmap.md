@@ -109,7 +109,7 @@ Cloud Web 复用桌面已完成的 React 工作台与同一事件契约，不再
 
 升级 Pi 时同步检查消息、模型选项、委派、取消、压缩、进程重启和真实样例。换存储格式前必须保全原作品、会话与手稿，在副本上区分同格式替换和跨格式读取。上次验收见[当前状态](current-status.md)。
 
-升级 AG-UI 时核对 client、proto、Zod 与 RxJS 的版本关系，验证消息回放、快照接续与长历史交互。日常检查和工作台生产构建在 Ubuntu ARM64 上跑。桌面交互与生产包仍在 macOS 上验证，覆盖实际依赖位置、首次启动、替换与回退。此前的依赖决定见 [ADR-0040](adr/0040-electron-security-upgrade-validation.md) 和 [ADR-0041](adr/0041-zod-agui-dependency-alignment.md)。签名、公证与独立机器首装仍按下方发行队列处理。
+升级 AG-UI 时核对 client、proto、Zod 与 RxJS 的版本关系，验证消息回放、快照接续与长历史交互。日常检查和工作台生产构建在 Ubuntu ARM64 上跑。桌面交互与生产包仍在 macOS 上验证，覆盖实际依赖位置、应用图标、首次启动、替换与回退。此前的依赖决定见 [ADR-0040](adr/0040-electron-security-upgrade-validation.md) 和 [ADR-0041](adr/0041-zod-agui-dependency-alignment.md)。签名、公证与独立机器首装仍按下方发行队列处理。
 
 当时的任务顺序与验收出口保留如下。
 

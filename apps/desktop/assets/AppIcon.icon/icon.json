@@ -1,0 +1,63 @@
+{
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "Ink.svg",
+          "name": "笔焰",
+          "fill-specializations": [
+            {
+              "value": {
+                "linear-gradient": [
+                  "extended-srgb:1.000,1.000,1.000,1.00",
+                  "extended-srgb:1.000,0.946,0.869,1.00"
+                ]
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "linear-gradient": [
+                  "extended-srgb:1.000,0.739,0.297,1.00",
+                  "extended-srgb:1.000,0.214,0.066,1.00"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.75
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.18
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  },
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": [
+          "extended-srgb:1.000,0.291,0.071,1.00",
+          "extended-srgb:0.714,0.025,0.102,1.00"
+        ]
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "linear-gradient": [
+          "extended-srgb:0.188,0.132,0.175,1.00",
+          "extended-srgb:0.069,0.049,0.089,1.00"
+        ]
+      }
+    }
+  ]
+}

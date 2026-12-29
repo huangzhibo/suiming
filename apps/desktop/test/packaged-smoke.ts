@@ -63,11 +63,19 @@ test("macOS 安装包：首次启动、新建、替换安装、启动拒绝与�
 		}
 	}
 	await install(currentZip);
+	const iconFile = execFileSync(
+		"/usr/libexec/PlistBuddy",
+		["-c", "Print :CFBundleIconFile", join(installed, "Contents/Info.plist")],
+		{ encoding: "utf8" },
+	).trim();
+	const icon = await readFile(join(installed, "Contents/Resources", iconFile));
+	assert.ok(icon.equals(await readFile(new URL("../assets/Suiming.icns", import.meta.url))), "安装包应使用燧明界图标");
 	let app = await launchDesktop({ directory, executablePath });
 	try {
 		const page = await app.firstWindow();
 		const errors = collectPageErrors(page);
 		await page.getByRole("button", { name: "开始新作", exact: true }).waitFor();
+		await page.getByRole("img", { name: "燧明界", exact: true }).evaluate((image) => image.decode());
 		report.runtime = await app.evaluate(({ app }) => ({
 			packaged: app.isPackaged,
 			version: app.getVersion(),

@@ -1,15 +1,17 @@
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
+function AppIcon({ className }: { className?: string }) {
+	return <img src="./suiming.png" alt="燧明界" width={68} height={68} className={className} />;
+}
+
 /** 读作品时的安静加载态。 */
 export function LoadingScreen() {
 	return (
 		<main className="grid h-screen place-items-center bg-background">
 			<div className="drag absolute inset-x-0 top-0 h-12" />
 			<div className="flex flex-col items-center gap-4">
-				<div className="grid size-[54px] place-items-center rounded-xl bg-muted font-serif text-[29px] text-foreground">
-					燧
-				</div>
+				<AppIcon />
 				<span className="text-xs text-muted-foreground">正在打开作品…</span>
 			</div>
 		</main>
@@ -28,9 +30,7 @@ export function WelcomeScreen({
 	return (
 		<main className={cn("relative h-screen overflow-y-auto bg-background px-[12vw]", error ? "py-12" : "py-[14vh]")}>
 			<div className="drag absolute inset-x-0 top-0 h-12" />
-			<div className="mb-11 grid size-[54px] place-items-center rounded-xl bg-muted font-serif text-[29px] text-foreground">
-				燧
-			</div>
+			<AppIcon className="-ml-[7px] mb-8" />
 			<span className="text-[10px] font-semibold tracking-[2px] text-muted-foreground">
 				SUIMING / 长篇创作工作台
 			</span>

@@ -1,6 +1,6 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { cp, glob, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { release, tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { packager } from "@electron/packager";
@@ -11,6 +11,12 @@ if (process.platform !== "darwin") throw new Error("macOS 预览包需要在 mac
 const output = resolve(process.argv[2] ?? join(root, "dist/macos"));
 const desktop = JSON.parse(await readFile(join(root, "apps/desktop/package.json"), "utf8"));
 const electron = JSON.parse(await readFile(join(root, "node_modules/electron/package.json"), "utf8"));
+// Packager 会自动找同名的 .icon。两份资源分开命名，只有 macOS 26 + Xcode 26 起才编译分层图标。
+const icons = [join(root, "apps/desktop/assets/Suiming.icns")];
+if (Number(release().split(".")[0]) >= 25) {
+	const xcode = spawnSync("xcodebuild", ["-version"], { encoding: "utf8" });
+	if (Number(/^Xcode (\d+)/.exec(xcode.stdout)?.[1]) >= 26) icons.push(join(root, "apps/desktop/assets/AppIcon.icon"));
+}
 const stage = await mkdtemp(join(tmpdir(), "suiming-package-"));
 try {
 	const dependencies = execFileSync(
@@ -96,6 +102,7 @@ try {
 		executableName: "Suiming",
 		appBundleId: "org.suiming.desktop",
 		appCategoryType: "public.app-category.productivity",
+		icon: icons,
 		platform: "darwin",
 		arch: process.arch,
 		electronVersion: electron.version,

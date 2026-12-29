@@ -33,6 +33,7 @@
 
 ## 安装包验收
 
+- 图标源文件是 [AppIcon.icon](assets/AppIcon.icon/icon.json)。改图后同步导出 [Suiming.icns](assets/Suiming.icns) 和[工作台 PNG](../workbench/public/suiming.png)，保留 macOS 标准外边距。macOS 26 与 Xcode 26 及以上还会编译分层图标，安装包的 Dock 外观交给系统选择。
 - `npm run package:mac` 从 npm 已安装的桌面生产依赖闭包打包；不要把整个仓库交给打包器，那里有 .env、测试入口与本机资料。`ELECTRON_ZIP_DIR` 可复用与版本、架构完全匹配的官方 zip 缓存。
 - `npm run test:mac-package` 单独跑 `test/packaged-smoke.ts`，要求 `SUIMING_TEST_MAC_ZIP` 与 `SUIMING_TEST_PREVIOUS_MAC_ZIP`；从 zip 解出完整应用，复用 `launchDesktop({ executablePath })` 启动生产入口，不退回 test-dist。不要与其他桌面 E2E 同时跑，以免窗口焦点相互干扰。
 - 新增启动打开错误时同时检查最近作品重开与 `--project` 两条路径。错误须通过现有工作台提示可见，不能只有 console，也不能因为打开失败而不创建窗口。
