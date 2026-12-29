@@ -1,5 +1,7 @@
 # 变更记录
 
+- **2026-12-30** 对照了依赖精简和压缩格式对 [macOS 安装包体积](current-status.md#安装包体积对照)的影响。发布说明精简与打包优化记入[下一版桌面发行](roadmap.md#下一版桌面发行)，保留现有 `v0.2.0`。
+
 - **2026-12-30** [v0.2.0 开发预览](https://github.com/huangzhibo/suiming/releases/tag/v0.2.0) 首次提供 Apple 芯片 Mac 的桌面安装包和 SHA-256 校验文件。已用 Developer ID Application 签名并通过 Apple 公证。装订票据后重新打包，解压副本通过 Gatekeeper 和本机安装、替换与回退验收。六个工作区包和内部依赖统一升至 `0.2.0`，安装测试新增应用版本检查。
 
 - **2026-12-29** 对话框按 Enter 发送，Shift + Enter 换行。保留 ⌘ + Enter 和 Ctrl + Enter 发送，更新按钮提示和快捷键帮助。
