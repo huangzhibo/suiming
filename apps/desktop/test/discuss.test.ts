@@ -45,6 +45,9 @@ test("讨论：/讨论 打开后只读不碰草稿，点标记关上后照方案
 
 		assert.equal(await toggle.count(), 0, "新对话默认关着讨论，标记不占位置");
 		await input.fill("/讨论");
+		await input.press("Shift+Enter");
+		assert.equal(await input.inputValue(), "/讨论\n", "换行不选中命令菜单项");
+		await input.fill("/讨论");
 		await page.keyboard.press("Enter");
 		await pressed(true);
 		assert.match(await toggle.innerText(), /讨论/);

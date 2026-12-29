@@ -154,7 +154,8 @@ export function HelpDialog({ open, onOpenChange }: { open: boolean; onOpenChange
 					</Section>
 					<Section title="快捷键">
 						<ul className="list-disc pl-4">
-							<li>⌘ S 保存；⌘ Enter 发送；Esc 关闭弹层或清除刷选。</li>
+							<li>Enter 发送消息，Shift + Enter 换行。</li>
+							<li>⌘ S 保存，Esc 关闭弹层或清除刷选。</li>
 						</ul>
 					</Section>
 				</div>

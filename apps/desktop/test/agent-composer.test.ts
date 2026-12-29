@@ -62,18 +62,22 @@ test("原生对话：引用与附件、IME、迟到回包及发送重试、消�
 			.setInputFiles({ name: "unsupported.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF") });
 		await form.getByText("读取失败", { exact: true }).waitFor();
 		await page.getByRole("button", { name: "移除引用：unsupported.pdf", exact: true }).click();
-		await input.fill("请根据引用分析主角的选择");
+		await input.fill("请根据引用分析主角的选择。");
+		await input.press("Shift+Enter");
+		await page.keyboard.insertText("先说他担心什么。");
+		assert.equal(await input.inputValue(), "请根据引用分析主角的选择。\n先说他担心什么。");
 		await input.dispatchEvent("keydown", {
 			key: "Enter",
 			code: "Enter",
-			metaKey: true,
 			isComposing: true,
 			keyCode: 229,
 		});
 		assert.equal((await page.evaluate(() => window.suiming?.invoke("session.list", {})))?.sessions.length, 0);
-		await input.press("Meta+Enter");
+		await input.press("Enter");
 		await form.getByText("正在确认本次发送，可以继续输入。", { exact: true }).waitFor();
 		await input.fill("发送期间继续输入的补充要求。");
+		await input.press("Enter");
+		assert.equal(await input.inputValue(), "发送期间继续输入的补充要求。");
 		await openGate(app, "composer-reply-lost");
 		await form.getByText("测试：发送回包丢失", { exact: true }).waitFor();
 		await page.reload();
@@ -89,6 +93,7 @@ test("原生对话：引用与附件、IME、迟到回包及发送重试、消�
 		assert.ok(session);
 		const first = await page.evaluate((id) => window.suiming?.invoke("session.inbox", { sessionId: id }), session.id);
 		assert.equal(first?.length, 1);
+		assert.match(first?.[0]?.text ?? "", /请根据引用分析主角的选择。\n先说他担心什么。/);
 		assert.match(first?.[0]?.text ?? "", /尚未保存的设计补充/);
 		assert.match(first?.[0]?.text ?? "", /外部笔记只作为会话输入/);
 		assert.equal(await readFile(join(root, "outline/story/vol-0001/beat-0001.md"), "utf8"), original);

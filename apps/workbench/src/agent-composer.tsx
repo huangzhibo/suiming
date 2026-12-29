@@ -111,7 +111,8 @@ export function AgentComposer({
 	const update = (change: (draft: ComposerDraft) => ComposerDraft, persist = false) =>
 		updateComposer(draftKey, change, persist);
 	const active = isSessionActive(session);
-	const stopping = active && !composerText(composer);
+	const hasContent = Boolean(composerText(composer));
+	const stopping = active && !hasContent;
 	const sendLabel = stopping ? "停止" : "发送";
 	async function stop() {
 		if (!session || busy) return;
@@ -172,7 +173,8 @@ export function AgentComposer({
 	};
 	const attachments = composer.attachments;
 	const tooLarge = composerReferenceBytes(composer) > MAX_INPUT_BYTES;
-	const ready = !tooLarge && !attachments.some((item) => item.status !== "ready");
+	const canSend =
+		hasContent && !busy && !composer.pending && !tooLarge && attachments.every((item) => item.status === "ready");
 	const matches = book.data.files.filter((file) =>
 		`${book.title(file)} ${file.path} ${file.kind === "story-beat" ? "设计" : file.kind === "story-text" ? "正文" : ""}`
 			.normalize("NFKC")
@@ -471,6 +473,8 @@ export function AgentComposer({
 						}}
 						onKeyDown={(event) => {
 							if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+							// 即使命令菜单开着，也让输入框原生处理换行。
+							if (event.key === "Enter" && (event.shiftKey || event.altKey)) return;
 							if (menu.length > 0 && !event.metaKey && !event.ctrlKey) {
 								if (event.key === "ArrowDown" || event.key === "ArrowUp") {
 									event.preventDefault();
@@ -499,14 +503,9 @@ export function AgentComposer({
 								openPicker();
 								return;
 							}
-							if (
-								(event.metaKey || event.ctrlKey) &&
-								event.key === "Enter" &&
-								!event.nativeEvent.isComposing &&
-								event.keyCode !== 229
-							) {
+							if (event.key === "Enter") {
 								event.preventDefault();
-								if (!busy && !composer.pending && ready) event.currentTarget.form?.requestSubmit();
+								if (canSend && !event.repeat) event.currentTarget.form?.requestSubmit();
 							}
 						}}
 					/>
@@ -588,15 +587,15 @@ export function AgentComposer({
 								</Button>
 							</Hint>
 						)}
-						<Hint side="top" content={stopping ? "停止当前回复" : "发送消息\n⌘ / Ctrl + Enter 发送，Enter 换行"}>
+						<Hint side="top" content={stopping ? "停止当前回复" : "发送消息\nEnter 发送，Shift + Enter 换行"}>
 							<Button
 								type={stopping ? "button" : "submit"}
 								onClick={stopping ? () => void stop() : undefined}
 								size="icon-sm"
 								data-composer-submit
 								aria-label={sendLabel}
-								aria-keyshortcuts="Meta+Enter Control+Enter"
-								disabled={busy || (stopping ? false : !!composer.pending || !ready || !composerText(composer))}
+								aria-keyshortcuts={stopping ? undefined : "Enter Meta+Enter Control+Enter"}
+								disabled={stopping ? busy : !canSend}
 							>
 								{busy ? <Loader2 className="animate-spin" /> : stopping ? <Square /> : <ArrowUp />}
 							</Button>
