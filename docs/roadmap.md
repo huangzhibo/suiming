@@ -20,7 +20,7 @@ S0–S5 的产品主线见 [ADR-0011](adr/0011-desktop-product-and-autonomous-ru
 | M4 Cloud Runtime | 旧实现已删除，暂不实施 | 未来基于届时核心重新设计，见 [ADR-0030](adr/0030-remove-frozen-cloud.md) |
 | M5 Creative Loop | 领域能力完成，真实长篇未完成 | 已有局部真实创作与作者反馈；R / C 质量工作贯穿以下 S 阶段 |
 | S0–S4 桌面工作台与自主 Agent | 完成，已收敛到 Session 模型 | 见第 4 节；现在的形状以 Harness 设计、系统架构与作者工作台设计为准 |
-| S5 长篇、可视化与发行 | 进行中 | 2026-09-16 重构后第一次真实对话已存为基线；3 卷 30 Beat、作者选择、可视化深化与可安装桌面应用未完成 |
+| S5 长篇、可视化与发行 | 进行中 | 2026-09-16 重构后第一次真实对话已存为基线；3 卷 30 Beat、作者选择、可视化深化与独立机器下载首装待验 |
 | M6 Quality Proof | 题库 / 作者记录已有，正式 paired eval 未完成 | 足够样本后进行同输入、同模型、同预算的消融与策略晋级 |
 | M7 Cloud Web | 冻结 | 复用桌面工作台的后续远程入口，不重新竞争旗舰定位 |
 
@@ -109,7 +109,7 @@ Cloud Web 复用桌面已完成的 React 工作台与同一事件契约，不再
 
 升级 Pi 时同步检查消息、模型选项、委派、取消、压缩、进程重启和真实样例。换存储格式前必须保全原作品、会话与手稿，在副本上区分同格式替换和跨格式读取。上次验收见[当前状态](current-status.md)。
 
-升级 AG-UI 时核对 client、proto、Zod 与 RxJS 的版本关系，验证多行消息输入与发送、消息回放、快照接续与长历史交互。日常检查和工作台生产构建在 Ubuntu ARM64 上跑。桌面交互与生产包仍在 macOS 上验证，覆盖实际依赖位置、应用图标、首次启动、替换与回退。此前的依赖决定见 [ADR-0040](adr/0040-electron-security-upgrade-validation.md) 和 [ADR-0041](adr/0041-zod-agui-dependency-alignment.md)。签名、公证与独立机器首装仍按下方发行队列处理。
+升级 AG-UI 时核对 client、proto、Zod 与 RxJS 的版本关系，验证多行消息输入与发送、消息回放、快照接续与长历史交互。日常检查和工作台生产构建在 Ubuntu ARM64 上跑。桌面交互与生产包仍在 macOS 上验证，覆盖实际依赖位置、应用图标、首次启动、替换与回退。此前的依赖决定见 [ADR-0040](adr/0040-electron-security-upgrade-validation.md) 和 [ADR-0041](adr/0041-zod-agui-dependency-alignment.md)。独立机器首装与升级验证见下方发行队列。
 
 当时的任务顺序与验收出口保留如下。
 
@@ -254,7 +254,7 @@ Cloud Web 复用桌面已完成的 React 工作台与同一事件契约，不再
 - 在真实长篇负载下测量 Pi 文件增长、冷启动和历史读取。仅在发现可复现的保全或维护需求时增加对应功能。
 - 大材料：更长 Source 的按卷整合还没写进计划模板；全 Source 审稿的窗口需求、根 Agent 回读大量 subject 哈希与反复摘要的成本仍高（[大材料记录](validation/2026-10-15-large-source/README.md)）。
 - Agent 的界面展示能力（[ADR-0037](adr/0037-agent-workbench-context.md)）在真实创作里看模型是否恰当地选择展示时机。
-- **发行。** 通过 [Developer ID 和公证凭据预检](macos-preview.md#签名与公证准备)后独立标号，验证签名、公证、独立机器下载首次启动与支持的升级跨度。遇到 Story Language / Local / Pi 执行格式不兼容，先做具体转换或兼容旧版的恢复验证。真实服务商的授权撤销等专用测试账号，不撤销日常账号制造故障。
+- **发行。** 在独立的 Apple 芯片 Mac 上从 [GitHub Releases](https://github.com/huangzhibo/suiming/releases/tag/v0.2.0) 下载已公证的预览包，验证默认安全设置下的首次启动，再按[升级范围](macos-preview.md#数据位置与升级范围)验证旧作品副本的升级与回退。遇到 Story Language / Local / Pi 执行格式不兼容，先做具体转换或兼容旧版的恢复验证。真实服务商的授权撤销等专用测试账号，不撤销日常账号制造故障。
 
 每项结束更新能力证据、队列与变更记录，按明确子任务提交。仅规划不计实现完成。
 

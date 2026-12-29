@@ -1,10 +1,20 @@
 # macOS 预览安装、升级与回退
 
-目前提供本机架构的 `.app` 与 zip 构建。它们用于隔离预览验收，**尚未完成 Developer ID 签名与 Apple 公证，不是面向普通作者的正式发行包**。本机解压运行不等于通过下载隔离、Gatekeeper 或另一台机器的首次启动验证。发行边界见 [ADR-0028](adr/0028-macos-preview-delivery.md)，实际范围见[安装验收](validation/2026-10-15-macos-install/README.md)。
+[v0.2.0 开发预览](https://github.com/huangzhibo/suiming/releases/tag/v0.2.0) 提供已签名并通过 Apple 公证的 macOS arm64 安装包。应用要求 Apple 芯片和 macOS 13 或更高版本。可选的本地语义检索与精排使用 ONNX Runtime，要求 macOS 14 或更高版本。
 
 ## 构建与安装
 
-在 macOS 上执行 `npm ci`、`npm run check`，然后运行：
+从发布页下载 `Suiming-0.2.0-macOS-arm64-notarized.zip`，解压后把 `Suiming.app` 拖入「应用程序」。升级前请先阅读[替换安装](#替换安装)。
+
+如需校验下载内容，把同名的 `.zip.sha256` 文件和未解压的 ZIP 放在同一目录，在该目录执行以下命令。输出 `OK` 表示校验和一致。
+
+```sh
+shasum -a 256 -c Suiming-0.2.0-macOS-arm64-notarized.zip.sha256
+```
+
+### 从源码构建
+
+在 macOS 上执行 `npm ci`、`npm run check`，然后运行以下命令生成本机架构的未签名预览包。
 
 ```sh
 npm run package:mac
@@ -14,7 +24,7 @@ npm run package:mac
 
 解压 zip，将整个 `.app` 放入选择的应用目录后启动；隔离验证使用临时 `Applications`，不覆盖日常应用。不在 `.app` 内保存作品：首次启动选择空目录新建，或选择已有作品文件夹打开。应用内含 Electron / Node 与 SQLite 支持，不要求作者安装 Node、npm 或启动开发服务器。生产 Canon 使用 isomorphic-git，不要求系统 Git 才能打开作品。
 
-此阶段不要关闭系统安全检查来把本机预览当成正式发行。正式下载与首次启动必须在签名、公证完成后另验，依据 [Electron 发行说明](https://www.electronjs.org/docs/latest/tutorial/distribution-overview)与[签名说明](https://www.electronjs.org/docs/latest/tutorial/code-signing)。
+本机开发构建保留系统默认安全设置。发行边界见 [ADR-0028](adr/0028-macos-preview-delivery.md)，安装和数据保全流程见[安装验收](validation/2026-10-15-macos-install/README.md)。
 
 ## 数据位置与升级范围
 
@@ -44,9 +54,9 @@ npm run package:mac
 
 ## 签名与公证准备
 
-2026-12-27 已恢复发行条件检查。会员状态、本机可用签名身份和公证凭据须分开确认。预检通过前仅做本地演练，正式分发仍须验签、公证并在独立机器上从下载包验证首次启动。
+`0.2.0` 已用 Developer ID Application 签名。Apple 公证结果为 `Accepted`，日志未报告问题。装订票据后重新归档，应用与 ZIP 解压副本均通过 `stapler validate`、`codesign --verify --deep --strict --all-architectures` 和 `syspolicy_check distribution`。本机 Gatekeeper 返回 `accepted` 和 `Notarized Developer ID`。独立机器下载首装仍待验证。
 
-同一份预览 `.app` 可交给 `scripts/macos-release.mjs` 处理。脚本只复制到**尚不存在的新目录**，不覆盖输入、日常应用或作品；复用 `@electron/osx-sign` 与 Apple 命令，不引入发行服务。当前已完成本地签名演练与故障检查，正式 Developer ID / Apple 公证仍待身份就绪后实测，见[签名验收](validation/2026-10-15-macos-signing/README.md)。
+同一份预览 `.app` 可交给 `scripts/macos-release.mjs` 处理。脚本只复制到**尚不存在的新目录**，不覆盖输入、日常应用或作品；复用 `@electron/osx-sign` 与 Apple 命令，不引入发行服务。[早期签名验收](validation/2026-10-15-macos-signing/README.md)记录了 ad-hoc 演练与故障检查。**`npm run release:mac` 会在签名后直接上传公证**，只做本地签名时不要运行这条命令。
 
 维护者需要一次性在本机准备：
 
@@ -62,7 +72,7 @@ npm run check:mac-release
 npm run release:mac -- dist/macos/Suiming-darwin-arm64/Suiming.app dist/macos-release
 ```
 
-检查会验证可用 Developer ID 身份及 profile 的 Apple 认证；缺项即停止，不自动选其他身份或降级。正式模式启用 Hardened Runtime，只申请 Electron V8 所需的 `allow-jit`，要求安全时间戳；不启用 `get-task-allow`、任意未签名代码或库校验例外。该最小配置仍须用真实 Developer ID 包验收，不能由 ad-hoc 演练推定支持。
+检查会验证可用 Developer ID 身份及 profile 的 Apple 认证；缺项即停止，不自动选其他身份或降级。正式模式启用 Hardened Runtime，只申请 Electron V8 所需的 `allow-jit`，要求安全时间戳；不启用 `get-task-allow`、任意未签名代码或库校验例外。`0.2.0` 已用这一配置通过本机启动、替换安装与回退验收。
 
 流程依次签署所有嵌套代码、严格验证、上传公证、保存编号、等待 Accepted、获取日志、向 `.app` staple 票据，再验证票据、签名和 Gatekeeper。全部通过后才重新压缩成 `Suiming-notarized.zip` 并生成 SHA-256 校验文件；`submission.zip` 是公证输入，不能作为最终发行包。每次发布独立目录，文件名不替代应用内的正式版本号和源码标识。
 

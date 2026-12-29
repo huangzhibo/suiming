@@ -1,4 +1,7 @@
-<h1 align="center">燧明界 · Suiming</h1>
+<h1 align="center">
+  <img src="apps/workbench/public/suiming.png" width="112" height="112" alt=""><br>
+  燧明界 · Suiming
+</h1>
 
 <p align="center">
   <strong>本地优先的 AI 长篇小说工作台</strong><br>
@@ -6,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="#快速开始">快速开始</a>　·　<a href="#回查旧情节">回查旧情节</a>　·　<a href="#参与开发">参与开发</a>
+  <a href="https://github.com/huangzhibo/suiming/releases/download/v0.2.0/Suiming-0.2.0-macOS-arm64-notarized.zip"><strong>下载 macOS 版（Apple 芯片）</strong></a>　·　<a href="#快速开始">快速开始</a>　·　<a href="#回查旧情节">回查旧情节</a>　·　<a href="#参与开发">参与开发</a>
 </p>
 
 <p align="center">
@@ -20,20 +23,16 @@
 
 演示中的正文取自《三国演义》，人物关系和情节由 Agent 整理。[第五十回](examples/sanguo/text/beat-0440.md)，曹操在华容道问关羽「五关斩将之时，还能记否？」故事轴上的一条紫线连回[第二十八回](examples/sanguo/text/beat-0236.md)。那一回，被拦在路上的是关羽，派张辽来传令放行的是曹操。
 
-> **开发预览**　已在 macOS 上验证，暂未发布桌面安装包。[当前状态](docs/current-status.md) · [路线图](docs/roadmap.md)
+> **开发预览**　升级前请先[备份作品和对话](docs/macos-preview.md#数据位置与升级范围)，旧版对话可能无法直接打开。[当前状态](docs/current-status.md) · [路线图](docs/roadmap.md)
 
 ## 快速开始
 
-在 Mac 上装好 [Node.js 24](https://nodejs.org/zh-cn/download/archive/v24.24.0)，[下载并解压源码](https://github.com/huangzhibo/suiming/archive/refs/heads/main.zip)。在 `suiming-main` 文件夹里打开终端，用这一行命令启动工作台。
+**[下载燧明界 v0.2.0](https://github.com/huangzhibo/suiming/releases/download/v0.2.0/Suiming-0.2.0-macOS-arm64-notarized.zip)**　[版本说明](https://github.com/huangzhibo/suiming/releases/tag/v0.2.0) · [SHA-256 校验文件](https://github.com/huangzhibo/suiming/releases/download/v0.2.0/Suiming-0.2.0-macOS-arm64-notarized.zip.sha256)
 
-```sh
-npm ci && npm run dev:desktop
-```
+适用于搭载 Apple 芯片的 Mac（macOS 13 及以上）。安装包已签名并通过 Apple 公证。解压 ZIP，把 `Suiming.app` 拖进「应用程序」后打开，无需安装 Node.js。
 
-- **读《三国演义》**　把 `examples/sanguo` 文件夹复制到桌面。点「打开作品」，选择这份副本。阅读、编辑和浏览故事轴都不需要配置模型。
 - **写自己的书**　点「开始新作」，选择空文件夹。进入「写正文或接入旧稿」，可以直接写，也可以导入纯文本或 Markdown 文件，每个文件一章。
-
-下次在同一目录运行 `npm run dev:desktop` 即可。升级前请先[完整备份作品](docs/repository-recovery.md#完整备份与迁移)。
+- **读《三国演义》**　[下载含示例的源码包](https://github.com/huangzhibo/suiming/archive/refs/tags/v0.2.0.zip)，解压后把 `examples/sanguo` 文件夹复制到桌面。点「打开作品」，选择这份副本。阅读、编辑和浏览故事轴都不需要配置模型。
 
 ## 回查旧情节
 
@@ -47,7 +46,7 @@ Agent 写作时也能[回查原文](docs/story-language-and-retrieval.md)。默�
 <details>
 <summary>可选的本地语义检索与精排</summary>
 
-在源码目录运行第一条命令，给「找情节」加上语义检索。第二条安装精排模型。打开「精排」后会逐段比较候选，等待时间更长，默认关闭。
+这两项功能需要 macOS 14 及以上。准备好 [Node.js 24 和源码](#参与开发)后，在源码目录运行第一条命令，给「找情节」加上语义检索。第二条安装精排模型。打开「精排」后会逐段比较候选，等待时间更长，默认关闭。
 
 ```sh
 npm run install:embedding
@@ -69,7 +68,7 @@ npm run install:reranker
 <details>
 <summary>命令行和其他创作工具</summary>
 
-在源码目录构建并全局链接 `suim`。
+[安装开发依赖](#参与开发)后，在源码目录构建并全局链接 `suim`。
 
 ```sh
 npm run build
@@ -84,7 +83,14 @@ npm link -w @suiming/cli
 
 [![CI](https://github.com/huangzhibo/suiming/actions/workflows/ci.yml/badge.svg)](https://github.com/huangzhibo/suiming/actions/workflows/ci.yml)
 
-工作台使用 Electron 和 React，Agent 由 Pi Durable 执行。开发前请读[开发约定](AGENTS.md)。跨包测试会读取编译产物，请在仓库根目录先检查再测试。
+工作台使用 Electron 和 React，Agent 由 Pi Durable 执行。安装 [Node.js 24](https://nodejs.org/zh-cn/download/archive/v24.24.0)，[下载并解压源码](https://github.com/huangzhibo/suiming/archive/refs/heads/main.zip)，在仓库根目录运行以下命令启动开发版。
+
+```sh
+npm ci
+npm run dev:desktop
+```
+
+开发前请读[开发约定](AGENTS.md)。跨包测试会读取编译产物，请先检查再测试。
 
 ```sh
 npm run check
