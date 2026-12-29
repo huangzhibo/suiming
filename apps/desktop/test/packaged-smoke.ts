@@ -76,16 +76,18 @@ test("macOS 安装包：首次启动、新建、替换安装、启动拒绝与�
 		const errors = collectPageErrors(page);
 		await page.getByRole("button", { name: "开始新作", exact: true }).waitFor();
 		await page.getByRole("img", { name: "燧明界", exact: true }).evaluate((image) => image.decode());
-		report.runtime = await app.evaluate(({ app }) => ({
+		const runtime = await app.evaluate(({ app }) => ({
 			packaged: app.isPackaged,
 			version: app.getVersion(),
 			node: process.versions.node,
 			electron: process.versions.electron,
 		}));
-		assert.equal((report.runtime as { packaged: boolean }).packaged, true);
+		report.runtime = runtime;
+		assert.equal(runtime.packaged, true);
 		const desktop = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+		assert.equal(runtime.version, desktop.version, "验收包的应用版本必须与当前桌面工作区一致");
 		assert.equal(
-			(report.runtime as { electron: string }).electron,
+			runtime.electron,
 			desktop.devDependencies.electron,
 			"验收包必须使用当前锁定的 Electron，不能用旧安装包代替",
 		);
